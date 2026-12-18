@@ -118,7 +118,7 @@ fn count(name: &str, text: Option<&str>, default: usize, max: usize) -> Result<u
 /// The first whole millisecond at or after `t`. Readings are kept to the
 /// millisecond, so as a bound this selects exactly what `t` would.
 fn whole_ms(t: DateTime<Utc>) -> DateTime<Utc> {
-    let ms = t.timestamp_millis() + i64::from(t.timestamp_subsec_nanos() % 1_000_000 != 0);
+    let ms = t.timestamp_millis() + i64::from(!t.timestamp_subsec_nanos().is_multiple_of(1_000_000));
     DateTime::from_timestamp_millis(ms).unwrap_or(t)
 }
 
