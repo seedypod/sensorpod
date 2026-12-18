@@ -1285,6 +1285,7 @@ dependencies = [
  "clap",
  "embedded-graphics",
  "ezo",
+ "libc",
  "mipidsi",
  "png",
  "reqwest",
