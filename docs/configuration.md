@@ -17,11 +17,14 @@ and never overwrites it.
 The file is checked whole when it's loaded. Every problem is reported at
 once, in words that say what to change, and the daemon doesn't start with a
 bad file. Unknown keys are refused, so a typo is an error and not a silent
-default. The file is read at start only; after a change:
+default. The file is read at start only. After a change, check it with the
+service stopped, because `--check` talks to the probes and two processes on
+one bus garble each other's replies:
 
 ```sh
+sudo systemctl stop sensorsd
 sudo sensorsd --check --config /etc/sensorsd/config.toml
-sudo systemctl restart sensorsd
+sudo systemctl start sensorsd
 ```
 
 ## Keys
@@ -42,6 +45,11 @@ EC probe when an RTD is configured, rounded up to a whole second.
 |---|---|---|---|---|
 | `path` | string | `"/var/lib/sensorsd/history.db"` | a path the service can write | The SQLite database of readings, publisher positions and calibration times |
 | `retention_days` | integer | `365` | 1 or more | Readings older than this are deleted, at start and then hourly. Calibration records are kept |
+
+The service's sandbox lets it write only under `/var/lib/sensorsd`. A `path`
+anywhere else passes `--check` and then fails when the service starts, unless
+a drop-in (`sudo systemctl edit sensorsd`) adds `ReadWritePaths=` for its
+directory, which the `sensorsd` user must be able to write.
 
 ### `[api]`
 
@@ -70,11 +78,19 @@ consumer, and `"seedypod"` is the only one.
 |---|---|---|---|---|
 | `kind` | string | required | `"seedypod"` | Posts to seedypod core's `POST /api/readings` (core ADR 0033) |
 | `name` | string | required | not empty; unique among publishers | Names this publisher's position in the history. Renaming it starts it again from the oldest reading kept |
-| `url` | string | required | `http://` or `https://` with a host, no spaces | Core's base URL, e.g. `http://seedypod.local:3000` |
+| `url` | string | required | `http://` or `https://` with a host; a port and a path are fine; no query, fragment, user name or password | Core's base URL, e.g. `http://seedypod.local:3000`. `/api/readings` is added to its path |
 | `token` | string | required | not empty | The external source's token from seedypod's Settings. Never logged |
 | `batch` | integer | `500` | 1 to 1000 (core's limit) | Readings per request when catching up |
 
 The seedypod publisher sends only readings whose quality is `good`.
+
+The token is sent as it is, over whatever scheme `url` uses. Core serves
+plain HTTP on the LAN (core ADR 0033 accepts tokens in the clear there), so
+keep an `http://` url to a network you trust, or put core behind `https://`.
+
+A reply only counts as delivered when it is core's: a `2xx` that isn't JSON
+(a captive portal's page, another program at that address) is retried, and
+the publisher's state says to check the url.
 
 ### `[display]`
 

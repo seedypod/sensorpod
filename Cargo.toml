@@ -36,4 +36,8 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 strip = true
+# Kept on purpose: a panic anywhere ends the process, and systemd starts it
+# again (Restart=on-failure), so the daemon never runs on with a task missing.
+# A release build therefore never sees a panicked task's JoinError or a
+# poisoned lock; code that handles those only runs in tests and debug builds.
 panic = "abort"

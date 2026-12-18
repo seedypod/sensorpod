@@ -317,11 +317,10 @@ impl Config {
             }
             match publisher {
                 PublisherConfig::Seedypod(p) => {
-                    if !is_http_url(&p.url) {
+                    if let Err(why) = publisher_url(&p.url) {
                         problems.push(format!(
-                            "publisher \"{name}\": url = \"{}\" must start with http:// or https:// \
-                             and name a host, e.g. http://seedypod.local:3000",
-                            p.url
+                            "publisher \"{name}\": url {why}: give seedypod's address, \
+                             e.g. http://seedypod.local:3000"
                         ));
                     }
                     if p.token.expose().trim().is_empty() {
@@ -382,14 +381,29 @@ impl Config {
     }
 }
 
-fn is_http_url(url: &str) -> bool {
+/// A publisher's base URL, parsed the way the request will use it: http or
+/// https, a host, and nothing a path can't be added to. The error finishes
+/// the sentence "url …"; it leaves out a url that carries a password.
+pub(crate) fn publisher_url(url: &str) -> Result<reqwest::Url, String> {
     let rest = url
         .strip_prefix("http://")
         .or_else(|| url.strip_prefix("https://"));
-    rest.is_some_and(|rest| {
-        let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-        !host.is_empty() && !host.starts_with(':') && !url.contains(char::is_whitespace)
-    })
+    // The parser would read `http:///api` as the host `api`.
+    if rest.is_none_or(|rest| rest.starts_with(['/', '\\'])) {
+        return Err(format!(
+            "= \"{url}\" must start with http:// or https:// and name a host"
+        ));
+    }
+    let parsed = reqwest::Url::parse(url).map_err(|e| format!("= \"{url}\" isn't a URL ({e})"))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("must not carry a user name or password: the token goes in `token`".to_owned());
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err(format!(
+            "= \"{url}\" must not have a query (?…) or a fragment (#…): /api/readings is added to its path"
+        ));
+    }
+    Ok(parsed)
 }
 
 #[cfg(test)]
@@ -637,16 +651,36 @@ mod tests {
             "http://seedypod.local:3000",
             "https://example.org/base/",
             "http://192.168.1.20",
+            "http://[fe80::1]:3000/base",
         ] {
             assert!(config(url).parse::<Config>().is_ok(), "{url}");
         }
+        for (url, why) in [
+            ("http://[", "isn't a URL"),
+            ("http://", "isn't a URL"),
+            ("http://:3000", "isn't a URL"),
+            ("http://a:bad", "isn't a URL"),
+            ("http://a:99999", "isn't a URL"),
+            ("http://seedypod .local", "isn't a URL"),
+            ("http://a?x=1", "must not have a query"),
+            ("https://a/base#frag", "must not have a query"),
+            ("http://a?", "must not have a query"),
+            ("http://user@a", "must not carry a user name or password"),
+        ] {
+            assert!(
+                problem(&config(url)).contains(why),
+                "{url}: {}",
+                problem(&config(url))
+            );
+        }
+        let with_password = problem(&config("http://user:hunter2@a"));
+        assert!(with_password.contains("must not carry a user name or password"));
+        assert!(!with_password.contains("hunter2"), "{with_password}");
         for url in [
             "seedypod.local:3000",
             "ftp://seedypod.local",
-            "http://",
             "http:///api",
-            "http://:3000",
-            "http://seedypod .local",
+            "http:seedypod.local",
             "",
         ] {
             assert!(problem(&config(url)).contains("http:// or https://"), "{url}");

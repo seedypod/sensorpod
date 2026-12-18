@@ -1,13 +1,17 @@
 # sensorsd configuration. scripts/install copies this to /etc/sensorsd/config.toml
-# once and never overwrites it. After a change:
+# once and never overwrites it. After a change, with the service stopped
+# (--check talks to the probes, and two processes on one bus garble each other):
+#   sudo systemctl stop sensorsd
 #   sudo sensorsd --check --config /etc/sensorsd/config.toml
-#   sudo systemctl restart sensorsd
+#   sudo systemctl start sensorsd
 # Values shown are the defaults unless noted.
 
 # Seconds between readings.
 interval_s = 60
 
 [history]
+# The service can only write under /var/lib/sensorsd: a path elsewhere passes
+# --check but needs ReadWritePaths= in a drop-in for sensorsd.service.
 path = "/var/lib/sensorsd/history.db"
 # Readings older than this are dropped.
 retention_days = 365
@@ -37,7 +41,8 @@ address = 100
 # kind = "seedypod"
 # name = "seedypod"                    # names this publisher's place in the history; unique
 # url = "http://seedypod.local:3000"
-# token = "…"
+# token = "…"                          # sent as it is, over whatever scheme the url uses:
+#                                      # keep http:// to a trusted LAN, or use https://
 # batch = 500                          # readings per request when catching up; at most 1000
 
 # The ST7789 display on SPI.

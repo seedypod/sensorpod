@@ -7,7 +7,7 @@
 //! colour inversion on. Both are as Adafruit's own drivers set them.
 
 use anyhow::{anyhow, Context};
-use mipidsi::interface::SpiInterface;
+use mipidsi::interface::{Interface, InterfaceKind, SpiInterface};
 use mipidsi::models::ST7789;
 use mipidsi::options::{ColorInversion, Orientation, Rotation};
 use mipidsi::{Builder, Display};
@@ -27,8 +27,50 @@ const CHUNK: usize = 4096;
 const COLUMN_OFFSET: u16 = 35;
 
 pub struct St7789 {
-    display: Display<SpiInterface<'static, SimpleHalSpiDevice, OutputPin>, ST7789, OutputPin>,
+    display: Display<Spi4Wire, ST7789, OutputPin>,
     _backlight: OutputPin,
+}
+
+/// mipidsi's [`SpiInterface`] with a transfer buffer of its own. That one
+/// borrows its buffer for as long as the display lives, and the display is
+/// opened again after every failure, so a buffer leaked to satisfy the
+/// borrow would be another 4 KiB gone with each attempt.
+struct Spi4Wire {
+    spi: SimpleHalSpiDevice,
+    dc: OutputPin,
+    buffer: Box<[u8]>,
+}
+
+impl Spi4Wire {
+    fn borrowed(&mut self) -> SpiInterface<'_, &mut SimpleHalSpiDevice, &mut OutputPin> {
+        SpiInterface::new(&mut self.spi, &mut self.dc, &mut self.buffer)
+    }
+}
+
+impl Interface for Spi4Wire {
+    type Word = u8;
+    type Error = <SpiInterface<'static, SimpleHalSpiDevice, OutputPin> as Interface>::Error;
+
+    const KIND: InterfaceKind = InterfaceKind::Serial4Line;
+
+    fn send_command(&mut self, command: u8, args: &[u8]) -> Result<(), Self::Error> {
+        self.borrowed().send_command(command, args)
+    }
+
+    fn send_pixels<const N: usize>(
+        &mut self,
+        pixels: impl IntoIterator<Item = [Self::Word; N]>,
+    ) -> Result<(), Self::Error> {
+        self.borrowed().send_pixels(pixels)
+    }
+
+    fn send_repeated_pixel<const N: usize>(
+        &mut self,
+        pixel: [Self::Word; N],
+        count: u32,
+    ) -> Result<(), Self::Error> {
+        self.borrowed().send_repeated_pixel(pixel, count)
+    }
 }
 
 impl St7789 {
@@ -51,11 +93,11 @@ impl St7789 {
         let reset = pin(config.reset_pin, true)?;
         let backlight = pin(config.backlight_pin, config.backlight)?;
 
-        // Leaked once per successful open: the interface borrows its buffer
-        // for as long as the display lives, and a display is only reopened
-        // after a failed write.
-        let buffer: &'static mut [u8] = Box::leak(vec![0; CHUNK].into_boxed_slice());
-        let interface = SpiInterface::new(SimpleHalSpiDevice::new(spi), dc, buffer);
+        let interface = Spi4Wire {
+            spi: SimpleHalSpiDevice::new(spi),
+            dc,
+            buffer: vec![0; CHUNK].into_boxed_slice(),
+        };
         let rotation = match config.rotation {
             180 => Rotation::Deg270,
             _ => Rotation::Deg90,

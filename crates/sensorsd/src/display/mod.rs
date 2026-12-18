@@ -230,7 +230,8 @@ where
 
 /// Drive a panel: redraw on every round of readings and every
 /// `page_period`, when the page turns, until the loop's end of `latest` is
-/// dropped. `open` is called again `retry_after` a failure.
+/// dropped. `retry_after` a failure `open` is called again, without waiting
+/// for a round or a page turn.
 pub async fn run<P, O>(
     open: O,
     mut latest: watch::Receiver<Latest>,
@@ -267,6 +268,8 @@ pub async fn run<P, O>(
                 return;
             }
         };
+        // Armed by a failure and cleared by the next frame that shows.
+        let retry = worker.retry_at.map(tokio::time::Instant::from_std);
         tokio::select! {
             changed = latest.changed() => {
                 if changed.is_err() {
@@ -274,6 +277,12 @@ pub async fn run<P, O>(
                 }
             }
             _ = turns.tick() => page = page.next(),
+            _ = async {
+                match retry {
+                    Some(at) => tokio::time::sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            } => {}
         }
     }
     let _ = tokio::task::spawn_blocking(move || worker.stopped()).await;
@@ -448,6 +457,33 @@ mod tests {
         tx.send_replace(round(7.2));
         fake.wait_for_frames(2).await;
         assert!(fake.opens.load(Ordering::SeqCst) > opens);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn a_failed_panel_is_tried_again_without_a_new_reading_or_a_page_turn() {
+        let fake = Fake::default();
+        fake.unplugged.store(true, Ordering::SeqCst);
+        let (_tx, rx) = watch::channel(round(6.42));
+        let task = tokio::spawn(run(fake.opener(), rx, sources(), NEVER, SOON));
+
+        let retried = async {
+            while fake.opens.load(Ordering::SeqCst) < 3 {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), retried)
+            .await
+            .expect("the panel should be tried again every retry_after");
+        assert_eq!(fake.frames(), 0);
+
+        fake.unplugged.store(false, Ordering::SeqCst);
+        fake.wait_for_frames(1).await;
+
+        // Showing again, there is nothing to retry.
+        let opens = fake.opens.load(Ordering::SeqCst);
+        tokio::time::sleep(SOON * 5).await;
+        assert_eq!((fake.frames(), fake.opens.load(Ordering::SeqCst)), (1, opens));
         task.abort();
     }
 
