@@ -21,6 +21,15 @@ export const LIMITS = {
   // Polls that may go unanswered before the page says it has lost the box, and how often it then retries.
   lostAfterMisses: 2,
   retryLostS: 5,
+  // Calibration. A reading is steady when the highest and lowest of the last `windowS` seconds
+  // differ by less than `ph`, or for conductivity by less than `ecFraction` of the reading
+  // (never less than `ecFloor`, so a dry probe at zero can be steady too).
+  steady: { windowS: 10, keepS: 30, ph: 0.02, ecFraction: 0.01, ecFloor: 0.005 },
+  // A step that hasn't been steady for this long ends with advice.
+  giveUpS: 120,
+  // A steady reading further than this from its solution asks "is this the right cup?":
+  // pH units, a fraction of the solution's conductivity, and mS/cm for a dry probe.
+  rightCup: { ph: 1.0, ecFraction: 0.3, dry: 0.5 },
 };
 
 // Why the box doubts a reading (`flag` in the API), as the end of "… because".

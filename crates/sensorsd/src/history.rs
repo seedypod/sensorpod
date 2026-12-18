@@ -113,6 +113,10 @@ const MIGRATIONS: &[&str] = &[
         interval_s INTEGER NOT NULL
     );
 ",
+    "
+    ALTER TABLE calibrations ADD COLUMN reference REAL;
+    ALTER TABLE calibrations ADD COLUMN reading REAL;
+",
 ];
 
 /// The sensors that have rows, found by hopping along the `(sensor, ts_ms)`
@@ -153,13 +157,18 @@ pub struct IntervalChange {
 }
 
 /// One calibration event as it was recorded.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Calibration {
     pub sensor: SensorKind,
     /// `mid`, `low`, `high`, `dry`, `clear`, or `reset` (written before a
     /// `dry` or `clear` is sent, so a lost record can't leave old points standing).
     pub point: String,
     pub at: DateTime<Utc>,
+    /// The solution's value the point was stored against, in the sensor's
+    /// unit; `None` for a point that takes none and for older records.
+    pub reference: Option<f64>,
+    /// What the probe read just before the point was stored.
+    pub reading: Option<f64>,
 }
 
 /// What the health endpoint reports about the history.
@@ -455,11 +464,24 @@ impl History {
     /// `low`, `high`, `dry`), `clear` or `reset`. Unlike a reading, the record
     /// is on the card when this returns (`synchronous=FULL` for this commit).
     pub fn record_calibration(&self, sensor: SensorKind, point: &str, at: DateTime<Utc>) -> Result<()> {
+        self.record_calibration_point(sensor, point, at, None, None)
+    }
+
+    /// As [`History::record_calibration`], with the solution's value and what
+    /// the probe read in it just before, for the record a person looks back at.
+    pub fn record_calibration_point(
+        &self,
+        sensor: SensorKind,
+        point: &str,
+        at: DateTime<Utc>,
+        reference: Option<f64>,
+        reading: Option<f64>,
+    ) -> Result<()> {
         let conn = self.conn();
         conn.pragma_update(None, "synchronous", "FULL")?;
         let recorded = conn.execute(
-            "INSERT INTO calibrations (sensor, point, ts_ms) VALUES (?1, ?2, ?3)",
-            params![sensor.as_str(), point, at.timestamp_millis()],
+            "INSERT INTO calibrations (sensor, point, ts_ms, reference, reading) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![sensor.as_str(), point, at.timestamp_millis(), reference, reading],
         );
         // Back to NORMAL whether or not the insert went through; its error comes first.
         let restored = conn.pragma_update(None, "synchronous", "NORMAL");
@@ -477,7 +499,7 @@ impl History {
     pub fn last_calibrated(&self) -> Result<HashMap<SensorKind, DateTime<Utc>>> {
         let conn = self.conn();
         let mut stmt = conn.prepare_cached(
-            "SELECT sensor, point, ts_ms FROM calibrations
+            "SELECT sensor, point, ts_ms, reference, reading FROM calibrations
              WHERE id IN (SELECT max(id) FROM calibrations GROUP BY sensor) AND point NOT IN ('clear', 'reset')",
         )?;
         let rows = stmt.query_map([], calibration_columns)?;
@@ -536,8 +558,9 @@ impl History {
     /// The calibration log, most recently recorded first, `clear`s included.
     pub fn calibrations(&self, limit: usize) -> Result<Vec<Calibration>> {
         let conn = self.conn();
-        let mut stmt =
-            conn.prepare_cached("SELECT sensor, point, ts_ms FROM calibrations ORDER BY id DESC LIMIT ?1")?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT sensor, point, ts_ms, reference, reading FROM calibrations ORDER BY id DESC LIMIT ?1",
+        )?;
         let rows = stmt.query_map([sql_limit(limit)], calibration_columns)?;
         rows.map(|row| row?).collect()
     }
@@ -674,11 +697,14 @@ fn calibration_columns(row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<Calib
     let sensor: String = row.get(0)?;
     let point: String = row.get(1)?;
     let ts_ms: i64 = row.get(2)?;
+    let (reference, reading) = (row.get(3)?, row.get(4)?);
     Ok((|| {
         Ok(Calibration {
             sensor: sensor_from(&sensor)?,
             point,
             at: from_ms_utc(ts_ms)?,
+            reference,
+            reading,
         })
     })())
 }
@@ -1078,10 +1104,18 @@ mod tests {
             Calibration {
                 sensor: Ph,
                 point: "mid".into(),
-                at: at(9)
+                at: at(9),
+                reference: None,
+                reading: None,
             }
         );
         assert_eq!(log[1].point, "clear");
+        // A point recorded with its solution and what the probe read in it.
+        history
+            .record_calibration_point(Ph, "low", at(10), Some(4.0), Some(4.31))
+            .unwrap();
+        let low = &history.calibrations(1).unwrap()[0];
+        assert_eq!((low.reference, low.reading), (Some(4.0), Some(4.31)));
     }
 
     #[test]

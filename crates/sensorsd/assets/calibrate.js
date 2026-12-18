@@ -1,19 +1,22 @@
-// Calibration: what each circuit holds, the wizard that stores a point, and clearing.
+// Calibration: the record of what each circuit holds, the wizard that stores a
+// point, and clearing. The wizard is a small state machine per probe:
+//
+//   intro → settling ⇄ steady → (right cup?) → saving → saved → the next point … → done
+//                │                               └→ not saved → settling
+//                └→ won't settle (two minutes without a steady reading) → settling
+//
+// The save button only works on a steady reading, a point is only ever saved by a
+// tap, and Cancel is there in every state.
 
-import { $, el, icon, api, post, fmt, date, state, rowline, emit } from "./util.js";
+import { $, el, sv, icon, api, post, fmt, date, moment, state, LIMITS, emit } from "./util.js";
 
-// How many live readings must agree, and how closely, before a point may be saved.
-// Our own choice (the datasheets give none), to be tuned on the real probes.
-const STEADY_COUNT = 6;
-const STEADY = { ph: () => 0.02, ec: (mean) => Math.max(Math.abs(mean) * 0.01, 0.01) };
-const GIVE_UP_WAITING_S = 90;
-
-const WIZARDS = {
+const PLANS = {
   ph: {
+    name: "pH probe",
     title: "Calibrate the pH probe",
     intro: [
       "You need pH 7.00, 4.00 and 10.00 buffers at about room temperature, a cup of clean water for rinsing, and about ten minutes.",
-      "The 7.00 step replaces any earlier calibration, so the other two must be done again after it. You can stop after any step: one or two points are a valid, narrower calibration.",
+      "The 7.00 step replaces any earlier calibration, so the other two must be done again after it. Each point is saved on its own: you can stop after any of them, and one or two points are a valid, narrower calibration.",
     ],
     steps: [
       { point: "mid", label: "pH 7.00 buffer", ref: 7.0, lo: 6, hi: 8, todo: [
@@ -30,13 +33,16 @@ const WIZARDS = {
         "Stir once, gently, then leave it still." ] },
     ],
     refHint: "Buffers shift a little with temperature. If yours isn't near 25 °C, use the value from the table on the bottle.",
+    stuck: ["Stir once and let it stand: a probe just out of its storage solution can take a few minutes.", "Check the tip is fully under the surface and no bubble sits on the glass.", "An old or dried-out probe may never settle. Soak it in storage solution for an hour and try again."],
     done: "Rinse the probe and put it back in the tank. Keep the tip wet: store it in its soaker bottle whenever it's out of the water.",
+    partial: (n) => "Calibrated at " + n + " of 3 points: accurate near those, less so across the whole range.",
   },
   ec: {
+    name: "Conductivity probe",
     title: "Calibrate the conductivity probe",
     intro: [
       "You need the two calibration solutions, 12,880 and 80,000 µS/cm, at about room temperature, clean water, and a paper towel.",
-      "There are three steps, and they only count together: dry, then the low solution, then the high one.",
+      "There are three steps, and they only count together: dry, then the low solution, then the high one. Each is saved on its own, but the readings don't change until the last is in.",
     ],
     steps: [
       { point: "dry", label: "Dry, in air", todo: [
@@ -46,30 +52,36 @@ const WIZARDS = {
       { point: "low", label: "12,880 µS/cm solution", ref: 12.88, lo: 0, hi: 200, micro: true, todo: [
         "Stand the probe in the 12,880 µS/cm solution with the sensing area fully under the surface.",
         "Tap it lightly to free any air bubbles caught between the plates." ],
-        hint: "Before calibration the reading can be far from the value on the pouch. Wait for it to hold steady, not for it to be right. It won't change after this step either: the low point takes effect together with the high one." },
+        hint: "Before calibration the reading can be some way from the value on the pouch. Wait for it to hold steady, not for it to be right. It won't change after this step either: the low point takes effect together with the high one." },
       { point: "high", label: "80,000 µS/cm solution", ref: 80.0, lo: 0, hi: 200, micro: true, todo: [
         "Rinse the probe in clean water and dry it.",
         "Stand it in the 80,000 µS/cm solution, fully covered, and tap out any bubbles." ],
         hint: "Wait for the reading to hold steady, not for it to be right." },
     ],
     refHint: "If the solution is more than 5 °C away from 25 °C, use the value from the table on its packaging.",
+    stuck: ["Tap the probe to free any bubble caught between the plates.", "Check the sensing area is fully under the surface and not touching the cup.", "A reading of zero in a solution means the probe isn't measuring it: check that it's plugged in."],
     done: "Rinse the probe and put it back in the tank.",
+    partial: () => "The low and high solutions only take effect together: until the last step is saved, the circuit counts as uncalibrated.",
   },
 };
+const POINT = { mid: "Mid", low: "Low", high: "High", dry: "Dry" };
 
-// ---- calibration state ---------------------------------------------------
+// A solution's value as a person reads it off the bottle; the box keeps conductivity in mS/cm.
+const solution = (sensor, v) => (v == null ? "in air" : sensor === "ph" ? "pH " + v.toFixed(2) : Math.round(v * 1000).toLocaleString() + " µS/cm");
+const reading = (sensor, v) => (v == null ? "–" : fmt(sensor, v) + (sensor === "ph" ? "" : " " + (state.unitOf[sensor] || "")));
+
+// ---- the record ------------------------------------------------------------
 
 function nudge(s) {
   if (s.error) return ["bad", "The box can't ask the circuit right now: " + s.error];
   if (s.points === 0) return ["act", "Not calibrated. Don't rely on these readings until it is."];
   if (s.slope && s.slope.health === "check") return ["act", "The probe's response is off. It may be ageing, or a buffer was contaminated: calibrate again with fresh buffers, and replace the probe if this stays."];
-  if (s.sensor === "ph" && s.points < s.max_points) return ["", "Calibrated at " + s.points + " of 3 points: accurate near those, less so across the whole range."];
+  if (s.sensor === "ph" && s.points < s.max_points) return ["", PLANS.ph.partial(s.points)];
   if (s.sensor === "ec" && s.points < s.max_points) return ["", "Calibrated with a single solution: accurate near it, less so across the whole range."];
   if (s.last_calibrated == null) return ["", "Calibrated, but this box has no record of when. Calibrating again will start one."];
   if (s.recalibrate_after_days != null && s.age_days > s.recalibrate_after_days) return ["act", "Last calibrated over a year ago. It's time to calibrate again."];
   return ["", "Nothing to do."];
 }
-
 
 function showCalibration(data) {
   state.calibration = data;
@@ -77,24 +89,38 @@ function showCalibration(data) {
   root.replaceChildren();
   let act = false;
   for (const s of data.sensors) {
-    const name = s.sensor === "ph" ? "pH probe" : "Conductivity probe";
-    const rows = [];
-    rows.push(rowline("Points stored", s.points == null ? "Unknown" : s.points + " of " + s.max_points));
+    const plan = PLANS[s.sensor];
+    const rows = plan.steps.map((step) => {
+      const held = s.record.find((p) => p.point === step.point);
+      return el("tr", { class: held ? "" : "empty" },
+        el("th", { scope: "row", text: POINT[step.point] }),
+        el("td", { text: held ? solution(s.sensor, held.reference != null ? held.reference : step.ref) : solution(s.sensor, step.ref) }),
+        el("td", { class: "mono", text: held ? reading(s.sensor, held.reading) : "–" }),
+        el("td", { text: held ? moment(held.at) : "not saved" }));
+    });
+    const facts = [];
+    facts.push("On the circuit: " + (s.points == null ? "unknown" : s.points + " of " + s.max_points + (s.sensor === "ec" ? " (dry and low count with high)" : " points")));
     if (s.slope && s.slope.health) {
       const offset = s.slope.zero_mv == null ? "" : ", offset " + s.slope.zero_mv.toFixed(1) + " mV";
-      rows.push(rowline("Probe response", s.slope.health === "good" ? "Good" : "Needs a look",
-        "Acid side " + s.slope.acid_pct.toFixed(1) + " %, base side " + s.slope.base_pct.toFixed(1) + " %" + offset));
+      facts.push("Probe response " + (s.slope.health === "good" ? "good" : "needs a look") + ": acid side " + s.slope.acid_pct.toFixed(1) + " %, base side " + s.slope.base_pct.toFixed(1) + " %" + offset);
     }
-    rows.push(rowline("Last calibrated", s.last_calibrated == null ? "No record" : date(s.last_calibrated),
-      s.last_calibrated == null ? null : s.age_days === 0 ? "Today" : s.age_days + (s.age_days === 1 ? " day ago" : " days ago")));
+    if (s.points > 0 && s.record.length === 0) facts.push("These points weren't saved from this box, so it has no record of them.");
     const [tone, words] = nudge(s);
     act = act || tone !== "";
-    const open = el("button", { type: "button", class: "btn", text: "Calibrate…", "data-calibrate": s.sensor, onclick: () => openWizard(s.sensor, open) });
-    const clear = el("button", { type: "button", class: "btn quiet", text: "Clear…", onclick: () => askClear(s.sensor, name, clear) });
+    const open = el("button", { type: "button", class: "btn", text: "Calibrate…", "data-calibrate": s.sensor, disabled: !!wiz, onclick: () => openWizard(s.sensor) });
+    const clear = el("button", { type: "button", class: "btn quiet", text: "Clear…", disabled: !!wiz, onclick: () => askClear(s.sensor, plan.name, clear) });
     root.append(el("section", { class: "card panel", "aria-labelledby": "cal-" + s.sensor },
       el("div", { class: "panel-head" },
-        el("div", null, el("h2", { id: "cal-" + s.sensor, text: name })), el("div", { class: "row" }, clear, open)),
-      rows, el("p", { class: "nudge " + tone }, el("span", { class: "dot" }), el("span", { text: words }))));
+        el("div", null, el("h2", { id: "cal-" + s.sensor, text: plan.name }),
+          el("p", { class: "hint", text: s.last_calibrated == null ? "No calibration on record" : "Last calibrated " + date(s.last_calibrated) + (s.age_days === 0 ? ", today" : ", " + s.age_days + (s.age_days === 1 ? " day ago" : " days ago")) })),
+        el("div", { class: "row" }, clear, open)),
+      el("div", { class: "tablewrap" }, el("table", { class: "record" },
+        el("caption", { class: "sr", text: plan.name + ": the calibration in force" }),
+        el("thead", null, el("tr", null, ["Point", "Solution", "Read", "Saved"].map((h) => el("th", { scope: "col", text: h })))),
+        el("tbody", null, rows))),
+      facts.map((text) => el("p", { class: "hint fact", text })),
+      s.earlier.length ? el("p", { class: "hint fact", text: "Earlier calibrations: " + [...new Set(s.earlier.map(date))].join(", ") + "." }) : null,
+      el("p", { class: "nudge " + tone }, el("span", { class: "dot" }), el("span", { text: words }))));
   }
   if (data.sensors.length === 0) root.append(el("p", { class: "hint", text: "This box has no probe that is calibrated here." }));
   $("cal-dot").hidden = !act;
@@ -129,6 +155,7 @@ $("confirm-yes").addEventListener("click", async () => {
     await post("/api/calibration/" + clearing.sensor + "/clear");
     $("confirm").close();
     loadCalibration();
+    emit("recalibrated");
   } catch (e) {
     $("confirm-msg").className = "alert";
     $("confirm-msg").textContent = e.message;
@@ -136,206 +163,282 @@ $("confirm-yes").addEventListener("click", async () => {
   }
 });
 
-// ---- the calibration wizard ----------------------------------------------
+// ---- the steady rule ---------------------------------------------------------
 
-// `at`: -1 the introduction, 0.. a step, steps.length the end.
-let wiz = null;
-// Counts every change of step, across wizards, so a reading loop knows when it has been left behind.
-let runs = 0;
-
-function openWizard(sensor, opener) {
-  wiz = { sensor, plan: WIZARDS[sensor], at: -1, samples: [], saved: [], opener, busy: false };
-  showStep();
-  $("wizard").showModal();
-  $("wiz-title").focus();
+// Whether the watched reading has held still: the highest and lowest of the
+// last ten seconds differ by less than the probe's threshold. `samples` are the
+// box's own, each with the time the probe was read.
+export function judge(sensor, step, samples) {
+  const rule = LIMITS.steady;
+  if (!samples.length) return { steady: false, have: 0 };
+  const at = (s) => Date.parse(s.ts), newest = at(samples[samples.length - 1]);
+  const recent = samples.filter((s) => newest - at(s) <= rule.windowS * 1000);
+  const have = Math.min(rule.windowS, (newest - at(samples[0])) / 1000);
+  const values = recent.map((s) => s.value), mean = values.reduce((a, b) => a + b, 0) / values.length;
+  const spread = Math.max(...values) - Math.min(...values);
+  const limit = sensor === "ph" ? rule.ph : Math.max(Math.abs(mean) * rule.ecFraction, rule.ecFloor);
+  // Zero is right in air and nowhere else: in a solution it means the probe isn't measuring it.
+  const dead = sensor === "ec" && step.ref != null && mean <= 0;
+  return { steady: !dead && have >= rule.windowS - 1.5 && recent.length >= 4 && spread < limit, have, spread, mean, dead, value: values[values.length - 1] };
 }
 
+// Whether a steady reading is so far from the solution's value that the probe may be in the wrong cup.
+export function wrongCup(sensor, step, value, ref) {
+  const rule = LIMITS.rightCup;
+  if (sensor === "ph") return Math.abs(value - ref) > rule.ph;
+  if (ref == null) return Math.abs(value) > rule.dry;
+  return Math.abs(value - ref) > ref * rule.ecFraction;
+}
+
+// ---- the wizard --------------------------------------------------------------
+
+// { sensor, plan, at (-1 the introduction), screen, samples, saved [labels], … }
+let wiz = null;
+// Counts every change of screen, so a loop or a request left behind knows it.
+let turn = 0;
+const root = () => $("wizard");
+const phoneWide = window.matchMedia("(max-width: 899px)");
+
+function openWizard(sensor) {
+  wiz = { sensor, plan: PLANS[sensor], at: -1, screen: "intro", samples: [], saved: [], busy: false };
+  root().hidden = false;
+  $("cal-layout").classList.add("open");
+  hush();
+  for (const b of $("cal").querySelectorAll("button")) b.disabled = true;
+  // The screen stays on only where the browser allows it, which plain http doesn't; the introduction says so.
+  if (navigator.wakeLock) navigator.wakeLock.request("screen").then((lock) => { if (wiz) wiz.lock = lock; else lock.release(); }, () => {});
+  show("intro");
+}
+
+// On a phone the wizard is the whole screen, so everything behind it is out of reach.
+function hush() {
+  const cover = !!wiz && phoneWide.matches;
+  for (const node of [document.querySelector(".side"), document.querySelector(".tabbar"), $("cal"), document.querySelector("#tab-calibration .head")]) node.inert = cover;
+}
+phoneWide.addEventListener("change", hush);
+
 function closeWizard() {
-  if (!wiz) return;
-  runs++;
-  const { opener, sensor } = wiz;
+  if (!wiz || wiz.busy) return;
+  turn++;
+  const { sensor, lock } = wiz;
+  if (lock) lock.release();
   wiz = null;
-  // The calibration cards are drawn again, so the button that opened this is a new one.
+  root().hidden = true;
+  $("cal-layout").classList.remove("open");
+  hush();
+  // The record is drawn again, so the button that opened this is a new one.
   loadCalibration().then(() => {
-    const again = opener.isConnected ? opener : document.querySelector('[data-calibrate="' + sensor + '"]');
+    const again = document.querySelector('[data-calibrate="' + sensor + '"]');
     if (again) again.focus();
   });
   emit("recalibrated");
 }
-$("wiz-close").addEventListener("click", () => $("wizard").close());
-// Not while a point is being saved: the box finishes the step either way, and the page should show how it went.
-$("wizard").addEventListener("cancel", (event) => { if (wiz && wiz.busy) event.preventDefault(); });
-$("wizard").addEventListener("close", closeWizard);
+$("wiz-cancel").addEventListener("click", closeWizard);
+$("wiz-later").addEventListener("click", closeWizard);
 $("wiz-go").addEventListener("click", () => wiz && wiz.go && wiz.go());
+$("wiz-back").addEventListener("click", () => wiz && wiz.back && wiz.back());
+root().addEventListener("keydown", (event) => { if (event.key === "Escape" && wiz && !wiz.busy) closeWizard(); });
 
-function message(kind, text) {
-  $("wiz-msg").className = kind;
-  $("wiz-msg").textContent = text || "";
-}
+const para = (text, cls) => el("p", { class: cls || "gap", text });
 
-function showStep() {
-  const { plan, at, sensor } = wiz;
-  const body = $("wiz-body"), go = $("wiz-go");
-  runs++;
-  wiz.samples = [];
-  wiz.missed = 0;
-  wiz.liveError = null;
+// One screen: its heading, its body, what the big button does. Focus goes to the heading.
+function show(screen, detail) {
+  const { plan, sensor } = wiz, step = plan.steps[wiz.at];
+  const body = $("wiz-body"), go = $("wiz-go"), back = $("wiz-back"), later = $("wiz-later"), cancel = $("wiz-cancel");
+  turn++;
+  wiz.screen = screen;
+  root().dataset.state = screen;
   body.replaceChildren();
-  $("wiz-title").textContent = plan.title;
-  go.disabled = false;
+  $("wiz-say").textContent = "";
+  go.disabled = false; go.hidden = false; back.hidden = true;
+  later.hidden = wiz.saved.length === 0 || screen === "done";
+  cancel.hidden = wiz.saved.length > 0 || screen === "done";
+  cancel.disabled = false; later.disabled = false;
+  const steps = plan.steps.length;
+  const where = wiz.at < 0 ? "Before you start" : "Step " + Math.min(wiz.at + 1, steps) + " of " + steps;
+  let title = plan.title;
 
-  if (at < 0) {
-    $("wiz-sub").textContent = "Before you start";
-    for (const text of plan.intro) body.append(el("p", { text, class: "gap" }));
+  if (screen === "intro") {
+    for (const text of plan.intro) body.append(para(text));
+    body.append(para("Keep your phone's screen on while you work: the page can't hold it awake, and a sleeping phone stops watching the reading.", "hint gap"));
     go.textContent = "Start";
-    wiz.go = () => { wiz.at = 0; message(""); showStep(); };
-    return;
-  }
-  if (at >= plan.steps.length || wiz.finished) {
-    $("wiz-sub").textContent = "Finished";
-    body.append(el("p", { class: "ok", text: "Saved: " + wiz.saved.join(", ") + "." }));
-    body.append(el("p", { text: plan.done, class: "gap" }));
+    wiz.go = () => { wiz.at = 0; show("step"); };
+  } else if (screen === "step") {
+    title = step.label;
+    body.append(el("ol", null, step.todo.map((text) => el("li", { text }))));
+    if (step.hint) body.append(para(step.hint, "hint"));
+    wiz.num = el("span", { text: "–" });
+    wiz.sign = el("span", { class: "wiz-sign", "aria-hidden": "true" });
+    wiz.words = el("p", { class: "wiz-words", text: "Settling…" });
+    wiz.note = el("p", { class: "hint" });
+    wiz.trace = sv("polyline", { class: "trace" });
+    body.append(el("div", { class: "live", role: "group", "aria-label": "Live reading" },
+      el("div", { class: "live-now" }, wiz.sign,
+        el("div", null, el("p", { class: "value" }, wiz.num, " ", el("span", { class: "of", text: state.unitOf[sensor] || "" })), wiz.words)),
+      (() => { const svg = sv("svg", { class: "tracebox", viewBox: "0 0 300 44", preserveAspectRatio: "none", "aria-hidden": "true" }); svg.append(wiz.trace); return svg; })(),
+      wiz.note));
+    wiz.input = null;
+    if (step.ref != null) {
+      const shown = step.micro ? String(Math.round(step.ref * 1000)) : step.ref.toFixed(2);
+      wiz.input = el("input", { id: "wiz-ref", type: "number", inputmode: "decimal", step: step.micro ? "1" : "0.01", value: shown, "aria-describedby": "wiz-ref-hint wiz-ref-msg" });
+      wiz.refMsg = el("p", { id: "wiz-ref-msg", class: "alert", role: "alert" });
+      body.append(el("div", { class: "field" },
+        el("label", { for: "wiz-ref", text: step.micro ? "Solution value, µS/cm" : "Buffer value, pH" }), wiz.input,
+        el("p", { id: "wiz-ref-hint", class: "hint", text: plan.refHint }), wiz.refMsg));
+    }
+    go.textContent = "Save this point";
+    go.disabled = true;
+    wiz.go = () => save(false);
+    wiz.samples = [];
+    wiz.steady = false;
+    wiz.since = performance.now();
+    wiz.liveError = null;
+    watch(turn);
+  } else if (screen === "cup") {
+    title = step.ref == null ? "Is the probe dry?" : "Is this the right cup?";
+    body.append(para(step.ref == null
+      ? "The probe reads " + reading(sensor, detail.value) + ". In air it should read close to zero. Dry it again, between the plates too, and check it isn't touching anything."
+      : "The probe reads " + reading(sensor, detail.value) + ", a long way from " + solution(sensor, detail.ref) + ". Check the label on the bottle before saving."));
+    if (sensor === "ec" && step.ref != null) body.append(para("A conductivity probe that has never been calibrated can read some way off. If the bottle is right, save.", "hint gap"));
+    go.textContent = "Yes, save it";
+    wiz.go = () => save(true);
+    back.hidden = false; back.textContent = "Go back";
+    wiz.back = () => show("step");
+  } else if (screen === "saving") {
+    title = step.label;
+    body.append(para("Saving the point to the circuit. Leave the probe where it is."));
+    go.textContent = "Saving…";
+    go.disabled = true; cancel.disabled = true; later.disabled = true;
+  } else if (screen === "saved") {
+    title = "Saved: " + step.label;
+    body.append(el("p", { class: "wiz-done" }, icon("check"), el("span", { text: detail.read == null ? "The point is stored on the circuit." : "The probe read " + reading(sensor, detail.read) + " in it. The point is stored on the circuit." })));
+    for (const text of detail.warnings) body.append(para(text, "notice gap"));
+    const next = plan.steps[wiz.at + 1];
+    if (next) {
+      body.append(para("Next: " + next.label + ". " + (wiz.at + 1 < steps ? plan.partial(wiz.at + 1) : "")));
+      go.textContent = "Next: " + next.label;
+      wiz.go = () => { wiz.at++; show("step"); };
+    } else {
+      go.textContent = "Finish";
+      wiz.go = () => { wiz.at++; show("done"); };
+    }
+  } else if (screen === "stuck") {
+    title = "The reading won't settle";
+    body.append(para("It has moved for two minutes" + (detail && detail.spread != null ? " (the last ten seconds differ by " + fmt(sensor, detail.spread) + ")" : "") + ". Nothing was saved, and the calibration is as it was before this step."));
+    body.append(el("ul", null, plan.stuck.map((text) => el("li", { text }))));
+    go.textContent = "Try again";
+    wiz.go = () => show("step");
+  } else if (screen === "unsaved") {
+    title = "That point wasn't saved";
+    body.append(para(detail.message, "alert"));
+    body.append(para(detail.code === "unconfirmed" ? "The box can't tell whether the circuit took it. Trying again is harmless if it did."
+      : "Nothing changed on the circuit: the calibration is as it was before this step."));
+    go.textContent = "Try again";
+    wiz.go = () => show("step");
+  } else {
+    title = "Finished";
+    body.append(el("p", { class: "wiz-done" }, icon("check"), el("span", { text: "Saved: " + wiz.saved.join(", ") + "." })));
+    body.append(para(plan.done));
+    body.append(para("Readings taken in the last few minutes, and for five more, are marked as doubted and left out of the charts' figures.", "hint gap"));
     go.textContent = "Done";
-    wiz.go = () => $("wizard").close();
-    return;
+    wiz.go = closeWizard;
   }
-
-  const step = plan.steps[at];
-  const unit = state.unitOf[sensor] || "";
-  $("wiz-sub").textContent = "Step " + (at + 1) + " of " + plan.steps.length + ": " + step.label;
-  body.append(el("ol", null, step.todo.map((text) => el("li", { text }))));
-  if (step.hint) body.append(el("p", { class: "hint", text: step.hint }));
-
-  wiz.liveNum = el("span", { text: "–" });
-  wiz.liveState = el("p", { class: "status s-waiting" });
-  wiz.liveNote = el("p", { class: "hint" });
-  body.append(el("div", { class: "live", role: "group", "aria-label": "Live reading" },
-    el("p", { class: "label", text: "Live reading" }),
-    el("p", { class: "value" }, wiz.liveNum, " ", el("span", { class: "of", text: unit })),
-    wiz.liveState, wiz.liveNote));
-  steady();
-
-  wiz.input = null;
-  if (step.ref != null) {
-    const shown = step.micro ? String(Math.round(step.ref * 1000)) : step.ref.toFixed(2);
-    wiz.input = el("input", { id: "wiz-ref", type: "number", inputmode: "decimal", step: step.micro ? "1" : "0.01", value: shown, "aria-describedby": "wiz-ref-hint" });
-    body.append(el("div", { class: "field" },
-      el("label", { for: "wiz-ref", text: step.micro ? "Solution value, µS/cm" : "Buffer value, pH" }), wiz.input,
-      el("p", { id: "wiz-ref-hint", class: "hint", text: plan.refHint })));
-  }
-  if (wiz.saved.length && sensor === "ph") {
-    body.append(el("p", null, el("button", { type: "button", class: "btn quiet", text: "Finish with " + wiz.saved.length + (wiz.saved.length === 1 ? " point" : " points"),
-      onclick: () => { wiz.finished = true; message(""); showStep(); } })));
-  }
-  go.textContent = "Save this point";
-  go.disabled = true;
-  wiz.go = save;
-  wiz.since = performance.now();
-  poll(runs);
+  $("wiz-step").textContent = where;
+  $("wiz-title").textContent = title;
+  $("wiz-title").focus();
 }
 
-// Whether the last readings agree closely enough to calibrate on.
-function steady() {
-  const s = wiz.samples, need = STEADY_COUNT;
-  const set = (status, words, note) => {
-    wiz.liveState.className = "status s-" + status;
-    wiz.liveState.replaceChildren(icon(status), words);
-    wiz.liveNote.textContent = note;
-  };
-  let ok = false, dead = false;
-  if (wiz.liveError) set("error", "Not reading", wiz.liveError);
-  else if (s.length < need) set("waiting", "Settling", "Watching the reading: " + s.length + " of " + need + " so far.");
-  else {
-    const recent = s.slice(-need), mean = recent.reduce((a, b) => a + b, 0) / need;
-    const spread = Math.max(...recent) - Math.min(...recent);
-    // Zero is right in air and nowhere else: in a solution it means the probe isn't measuring it.
-    dead = wiz.sensor === "ec" && wiz.plan.steps[wiz.at].ref != null && mean <= 0;
-    ok = !dead && spread <= STEADY[wiz.sensor](mean);
-    if (dead) set("error", "No signal", "The probe reads zero, so it isn't measuring the solution. Check that it's plugged in, that the sensing area is under the surface, and that no air is caught between the plates.");
-    else if (ok) set("good", "Steady", "The last " + need + " readings agree. You can save this point.");
-    else set("waiting", "Settling", "Still moving (the last " + need + " readings differ by " + fmt(wiz.sensor, spread) + "). Give it a moment.");
-  }
-  const waited = (performance.now() - (wiz.since || performance.now())) / 1000;
-  const go = $("wiz-go");
-  if (wiz.busy) return;
-  if (ok) { go.disabled = false; go.textContent = "Save this point"; }
-  else if (!wiz.liveError && !dead && s.length >= need && waited > GIVE_UP_WAITING_S) {
-    // A person can see what the page can't; after a fair wait the choice is theirs.
-    go.disabled = false; go.textContent = "Save anyway";
-    wiz.liveNote.textContent += " If it won't settle, stir, check for bubbles, and look at the probe; you can save anyway, but a point saved on a moving reading drifts.";
-  } else { go.disabled = true; go.textContent = "Save this point"; }
+// The live reading, moved on by each answer: the number, the trace, and whether the button may be pressed.
+function tick() {
+  const { sensor, plan } = wiz, step = plan.steps[wiz.at], go = $("wiz-go");
+  const j = judge(sensor, step, wiz.samples);
+  const was = wiz.steady;
+  wiz.steady = j.steady && !wiz.liveError;
+  wiz.judged = j;
+  if (j.value != null) wiz.num.textContent = fmt(sensor, j.value);
+  const values = wiz.samples.map((s) => s.value);
+  if (values.length > 1) {
+    const lo = Math.min(...values), hi = Math.max(...values), room = Math.max(hi - lo, sensor === "ph" ? 0.1 : Math.max(Math.abs(hi) * 0.05, 0.02));
+    const t0 = Date.parse(wiz.samples[0].ts), t1 = Date.parse(wiz.samples[values.length - 1].ts);
+    wiz.trace.setAttribute("points", wiz.samples.map((s) => {
+      const x = 300 - ((t1 - Date.parse(s.ts)) / (LIMITS.steady.keepS * 1000)) * 300;
+      return x.toFixed(1) + "," + (40 - ((s.value - (hi + lo) / 2) / room + 0.5) * 36).toFixed(1);
+    }).join(" "));
+    wiz.trace.dataset.from = String(t0);
+  } else wiz.trace.setAttribute("points", "");
+  let words, note, sign = "waiting";
+  if (wiz.liveError) { words = "Not reading"; note = wiz.liveError; sign = "error"; }
+  else if (j.dead) { words = "No signal"; note = "The probe reads zero, so it isn't measuring the solution. Check that it's plugged in, that the sensing area is under the surface, and that no air is caught between the plates."; sign = "error"; }
+  else if (wiz.steady) { words = "Steady. Save now."; note = "The last ten seconds agree to within " + fmt(sensor, j.spread) + "."; sign = "check"; }
+  else if (j.have < LIMITS.steady.windowS - 1.5) { words = "Settling…"; note = "Watching the reading: " + Math.round(j.have) + " of " + LIMITS.steady.windowS + " seconds so far."; }
+  else { words = "Settling…"; note = "Still moving: the last ten seconds differ by " + fmt(sensor, j.spread) + ". Give it a moment."; }
+  if (wiz.words.textContent !== words) { wiz.words.textContent = words; wiz.sign.replaceChildren(icon(sign)); }
+  wiz.note.textContent = note;
+  root().dataset.state = wiz.steady ? "steady" : "step";
+  go.disabled = !wiz.steady;
+  if (wiz.steady && !was) $("wiz-say").textContent = "Steady. Save now.";
+  if (!wiz.steady && was) { $("wiz-say").textContent = ""; wiz.since = performance.now(); }
+  // Two minutes without a steady reading ends the step with advice, not a spinner.
+  if (!wiz.steady && !wiz.liveError && (performance.now() - wiz.since) / 1000 > LIMITS.giveUpS) show("stuck", j);
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Keep asking for fresh readings while this step is showing. One request at
-// a time; `wiz.reading` lets a save wait for the one in flight.
-async function poll(run) {
-  while (wiz && runs === run) {
-    let pause = 600;
-    wiz.reading = post("/api/readings/" + wiz.sensor + "/read").then((r) => ({ r }), (e) => ({ e }));
-    const { r, e } = await wiz.reading;
-    if (!wiz || runs !== run) return;
-    if (r) {
-      wiz.liveError = null;
-      wiz.missed = 0;
-      wiz.samples.push(r.value);
-      wiz.liveNum.textContent = fmt(wiz.sensor, r.value);
-    } else if (e.code !== "busy") {
-      wiz.liveError = e.message;
-      wiz.samples = [];
-      pause = 3000;
-    } else if (++wiz.missed >= 2) {
-      // Twice in a row without a turn at the probe: what was seen before is too old to call steady.
-      wiz.samples = [];
+// Once a second while a step is showing, ask the box what the watched probe has read.
+// The box does the reading; this only looks. Nothing is asked while the page is out of sight.
+async function watch(mine) {
+  while (wiz && turn === mine) {
+    if (!document.hidden && state.tab === "calibration") {
+      try {
+        const live = await post("/api/readings/" + wiz.sensor + "/live", null, 8);
+        if (!wiz || turn !== mine) return;
+        wiz.liveError = live.error;
+        wiz.samples = live.samples;
+      } catch (e) {
+        if (!wiz || turn !== mine) return;
+        wiz.liveError = e.message;
+        wiz.samples = [];
+      }
+      tick();
+      if (!wiz || turn !== mine) return;
     }
-    steady();
-    await sleep(pause);
-    while (wiz && runs === run && wiz.busy) await sleep(200);
+    await sleep(1000);
   }
 }
 
-async function save() {
-  // This wizard and its sensor, held from here on: by the time the reading in
-  // flight returns, `wiz` may be another probe's.
-  const mine = wiz, sensor = mine.sensor, step = mine.plan.steps[mine.at], go = $("wiz-go"), run = runs;
-  let body = {};
+async function save(sure) {
+  // This wizard and its step, held from here on: by the time the box answers, `wiz` may be another probe's.
+  const mine = wiz, sensor = mine.sensor, step = mine.plan.steps[mine.at];
+  if (!sure && !mine.steady) return;
+  let body = {}, ref = step.ref;
   if (mine.input) {
     const typed = Number(mine.input.value);
     const value = step.micro ? typed / 1000 : typed;
     // As the box checks it: a pH buffer may sit on either bound, a conductivity must be above zero.
     const low = step.micro ? value <= step.lo : value < step.lo;
     if (mine.input.value.trim() === "" || !Number.isFinite(value) || low || value > step.hi) {
-      message("alert", step.micro ? "Enter the solution's value in µS/cm, as printed on it (for example 12880)."
-        : "Enter the buffer's pH, between " + step.lo + " and " + step.hi + ".");
+      mine.refMsg.textContent = step.micro ? "Enter the solution's value in µS/cm, as printed on it (for example 12880)."
+        : "Enter the buffer's pH, between " + step.lo + " and " + step.hi + ".";
       mine.input.focus();
       return;
     }
     body = { reference: value };
+    ref = value;
   }
-  const current = () => wiz === mine && runs === run;
+  const value = mine.judged ? mine.judged.value : null;
+  if (!sure && value != null && wrongCup(sensor, step, value, ref)) { mine.asked = { value, ref }; return show("cup", { value, ref }); }
   mine.busy = true;
-  go.disabled = true; go.textContent = "Saving…";
-  $("wiz-close").disabled = true;
-  message("");
+  show("saving");
+  const now = turn;
   try {
-    await mine.reading;
-    if (!current()) return;
     const result = await post("/api/calibration/" + sensor + "/" + step.point, body, 40);
-    if (!current()) return;
     mine.busy = false;
+    if (wiz !== mine || turn !== now) return;
     mine.saved.push(step.label);
-    mine.at++;
-    showStep();
-    message("ok", "Saved: " + step.label + "." + (result.warnings.length ? " " + result.warnings.join(" ") : ""));
-    $("wiz-title").focus();
+    show("saved", { read: result.recorded.reading, warnings: result.warnings });
   } catch (e) {
-    if (!current()) return;
     mine.busy = false;
-    message("alert", e.message);
-    steady();
-  } finally {
-    mine.busy = false;
-    $("wiz-close").disabled = false;
+    if (wiz !== mine || turn !== now) return;
+    show("unsaved", e);
   }
 }

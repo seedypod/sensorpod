@@ -72,10 +72,26 @@
       <header class="head">
         <div class="head-text">
           <h1 id="cal-title">Calibration</h1>
-          <p class="sub">The points are stored on the probe circuits. Only this page changes them.</p>
+          <p class="sub">The points are stored on the probe circuits. Only this page changes them, one point at a time.</p>
         </div>
       </header>
-      <div class="stack" id="cal"><p class="hint">Asking the circuits…</p></div>
+      <div class="cal-layout" id="cal-layout">
+        <div class="stack" id="cal"><p class="hint">Asking the circuits…</p></div>
+        <section id="wizard" class="wizard card" aria-labelledby="wiz-title" hidden>
+          <p class="label" id="wiz-step"></p>
+          <h2 id="wiz-title" tabindex="-1"></h2>
+          <div id="wiz-body"></div>
+          <p class="sr" id="wiz-say" aria-live="assertive"></p>
+          <div class="wiz-actions">
+            <button type="button" class="btn big" id="wiz-go"></button>
+            <div class="row">
+              <button type="button" class="btn quiet" id="wiz-back" hidden></button>
+              <button type="button" class="btn quiet" id="wiz-later" hidden>Finish later</button>
+              <button type="button" class="btn quiet" id="wiz-cancel">Cancel</button>
+            </div>
+          </div>
+        </section>
+      </div>
     </section>
 
     <section id="tab-settings" class="tab" aria-labelledby="settings-title" hidden>
@@ -138,17 +154,6 @@
     </a>
   </nav>
 </div>
-
-<dialog id="wizard" aria-labelledby="wiz-title">
-  <h2 id="wiz-title" tabindex="-1"></h2>
-  <p id="wiz-sub" class="label"></p>
-  <div id="wiz-body"></div>
-  <p id="wiz-msg" role="alert"></p>
-  <div class="actions">
-    <button type="button" class="btn quiet" id="wiz-close">Close</button>
-    <button type="button" class="btn" id="wiz-go"></button>
-  </div>
-</dialog>
 
 <dialog id="confirm" aria-labelledby="confirm-title">
   <h2 id="confirm-title"></h2>

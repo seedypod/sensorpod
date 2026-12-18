@@ -1,0 +1,79 @@
+---
+type: "Decision record"
+title: "ADR 0008: Watching a probe during calibration"
+description: "The calibration wizard's once-a-second live reading comes from one watcher task on the box that reads the probe back to back and answers every request from memory; the calibration record keeps each point's solution and the reading it was saved on."
+status: "draft"
+generated: {"by": "claude/fable-5.2", "at": "2026-12-18T21:30:00+00:00"}
+sources: [{"resource": "./0005-readings-and-publishing.md", "title": "ADR 0005: Readings, calibration and publishing"}, {"resource": "./0007-what-the-page-is-told.md", "title": "ADR 0007: What the box says about a reading"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/live.rs", "title": "crates/sensorsd/src/api/live.rs: the watcher"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/probes.rs", "title": "crates/sensorsd/src/probes.rs: one thread owns the bus; HANDLED_FOR"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/knowledge/references/ezo-i2c-protocol.md", "title": "EZO I²C protocol: a read is a 900 ms wait (pH) or 600 ms (EC)"}, {"resource": "../api.md", "title": "Local API"}]
+---
+
+# ADR 0008: Watching a probe during calibration
+
+**Status:** Proposed
+**Date:** 2026-12-18
+
+## Context
+
+The rebuilt wizard decides by itself when a reading has settled: it wants a
+value about once a second, keeps thirty seconds of them, and lets a point be
+saved only while the last ten agree. One pH read is a 900 ms wait on the
+circuit and an EC read 600 ms, the bus has one owner (a thread that runs
+each command start to finish), and the reading loop's round must never be
+kept waiting for long (AGENTS.md). The page had been calling
+`POST /api/readings/{sensor}/read`, one read per request: two phones open on
+the wizard meant two streams of reads, and a poll that arrived late lost its
+sample.
+
+## Decision
+
+**The box watches; the page looks.** `POST /api/readings/{sensor}/live`
+starts a watcher for that probe if none is running and answers at once with
+the samples the watcher holds (up to thirty seconds, each with the time the
+probe was read). The request itself never touches the bus.
+
+- **One reader on the bus.** The watcher queues its next read only when the
+  last has answered. Commands run in the order they were queued, so a round
+  of readings waits behind at most one live read. The watcher never runs
+  ahead of anything.
+- **One watcher, one probe.** Asking to watch another probe ends the first.
+  Any number of pages polling share it.
+- **It gives way to a calibration step**, which holds the API's turn on the
+  bus; the watcher only tries for that turn.
+- **It stops five seconds after the last request.** A closed tab or a
+  sleeping phone costs nothing.
+- **Samples are never stored or published.** A live read already marks the
+  probe as handled, so the rounds stored meanwhile and for five minutes
+  after are `suspect` with `flag: "calibration"` (ADR 0007). That is where
+  "taken during calibration" is recorded.
+- **It is a `POST`**, although it reads. Watching has an effect (readings
+  are marked as doubted and kept from seedypod), and a `GET` could be sent
+  by any web page open on the LAN, as an image address for instance. A
+  `POST` must carry the JSON content type, which a browser only sends
+  cross-origin after a preflight the box never grants.
+
+**The steady rule runs in the page**, on the box's samples and their own
+timestamps: highest minus lowest over the last ten seconds under 0.02 pH, or
+under 1 % of the reading for conductivity. The thresholds, the two-minute
+give-up and the "right cup?" distances are named constants in `util.js`.
+A point is always saved by a tap, never by itself.
+
+**The record.** Each calibration event now keeps the solution's value and
+the reading the probe gave just before the point was stored (history schema
+3). The reading is the watcher's newest sample, if fresher than five
+seconds; no extra command goes to the circuit for it, and a point stored
+without a watch has none. The API derives from the log the calibration in
+force, point by point (`record`), and when each earlier one was begun
+(`earlier`).
+
+`POST /api/readings/{sensor}/read` stays for callers that want one reading.
+
+## Consequences
+
+- While a wizard step is open the bus is busy almost continuously with one
+  probe. The round still runs every interval; it is at most one read late.
+- The first poll of a step returns no samples; the wizard shows "Settling"
+  for at least ten seconds whatever the probe does.
+- A hostile program on the LAN can keep a watch open and so keep a probe's
+  readings doubted. It could already calibrate or clear the probe; nothing
+  here stops a LAN peer (see the trust statement in the API reference).
+- A history written by this version is schema 3.
