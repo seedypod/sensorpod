@@ -59,7 +59,7 @@ fn box_on(sensors: &[SensorKind], history: History, config: &str) -> Box {
 }
 
 /// How a browser on the LAN names the box when it has nothing better.
-const ADDRESS: &str = "192.168.1.20:8080";
+const ADDRESS: &str = "192.168.1.20";
 
 fn reading(sensor: SensorKind, value: f64, age: TimeDelta) -> Reading {
     Reading {
@@ -837,38 +837,120 @@ async fn health_carries_the_publishers_when_they_are_connected() {
     assert_eq!(body["publishers"], json!([{"name": "seedypod", "behind": 0}]));
 }
 
-#[tokio::test]
-async fn the_page_is_served_whole_and_may_not_be_framed() {
-    let b = the_box();
+/// A `GET` for the page or one of its files: status, headers, body.
+async fn fetch(b: &Box, path: &str, etag: Option<&str>) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    let mut request = Request::get(path).header(header::HOST, ADDRESS);
+    if let Some(etag) = etag {
+        request = request.header(header::IF_NONE_MATCH, etag);
+    }
     let response = b
         .app()
-        .oneshot(
-            Request::get("/")
-                .header(header::HOST, ADDRESS)
-                .body(Body::empty())
-                .unwrap(),
-        )
+        .oneshot(request.body(Body::empty()).unwrap())
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        response.headers()[header::CONTENT_TYPE],
-        "text/html; charset=utf-8"
-    );
-    let policy = response.headers()[header::CONTENT_SECURITY_POLICY]
-        .to_str()
-        .unwrap();
-    assert!(policy.contains("frame-ancestors 'none'") && policy.contains("default-src 'none'"));
+    let (status, headers) = (response.status(), response.headers().clone());
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap();
-    let page = String::from_utf8(bytes.to_vec()).unwrap();
+    (status, headers, bytes.to_vec())
+}
+
+#[tokio::test]
+async fn the_page_is_served_whole_and_may_not_be_framed() {
+    let b = the_box();
+    let (status, headers, bytes) = fetch(&b, "/", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "text/html; charset=utf-8");
+    let policy = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+    assert!(policy.contains("frame-ancestors 'none'") && policy.contains("default-src 'none'"));
+    // Nothing inline may run: scripts and styles come from the box's own files.
+    assert!(policy.contains("script-src 'self';") && !policy.contains("unsafe"));
+    let page = String::from_utf8(bytes).unwrap();
     assert!(page.starts_with("<!doctype html>"));
+    assert!(!page.contains("<style") && !page.contains("style=\""));
     // No build step and no network: nothing in it may point off the box.
-    let page = page.replace("http://www.w3.org/2000/svg", "");
     for external in ["http://", "https://", "src=\"//", "@import"] {
         assert!(!page.contains(external), "the page refers to {external}");
     }
+}
+
+#[tokio::test]
+async fn the_page_s_files_come_from_the_box_with_their_types() {
+    let b = the_box();
+    let (_, _, page) = fetch(&b, "/", None).await;
+    let mut text = String::from_utf8(page).unwrap();
+    for (path, mime, body) in page::files() {
+        let (status, headers, bytes) = fetch(&b, &format!("/assets/{path}"), None).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(headers[header::CONTENT_TYPE], mime, "{path}");
+        assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff", "{path}");
+        assert_eq!(headers[header::CACHE_CONTROL], "no-cache", "{path}");
+        assert_eq!(bytes, body, "{path}");
+        let by_ending = match path.rsplit('.').next().unwrap() {
+            "css" => "text/css; charset=utf-8",
+            "js" => "text/javascript; charset=utf-8",
+            "woff2" => "font/woff2",
+            other => panic!("{path}: no type known for .{other}"),
+        };
+        assert_eq!(mime, by_ending, "{path}");
+        // Our own files point nowhere else; a vendored one is as its authors wrote it.
+        if !path.starts_with("vendor/") {
+            let own = String::from_utf8(bytes).unwrap();
+            let checked = own.replace("http://www.w3.org/2000/svg", "");
+            for external in ["http://", "https://", "url(//", "url(\"//", "@import"] {
+                assert!(!checked.contains(external), "{path} refers to {external}");
+            }
+            text.push_str(&own);
+        }
+    }
+    // Every file is used, by the page or by one of its own files, under the path it is served at.
+    for (path, _, _) in page::files() {
+        let name = path.rsplit('/').next().unwrap();
+        assert!(text.contains(name), "nothing loads {path}");
+    }
+    for quoted in text
+        .split(['"', '\'', '(', ')'])
+        .filter(|s| s.starts_with("/assets/"))
+    {
+        let (status, _, _) = fetch(&b, quoted, None).await;
+        assert_eq!(status, StatusCode::OK, "{quoted} is referred to but not served");
+    }
+    let (status, headers, body) = fetch(&b, "/assets/vendor/three/LICENSE", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(headers[header::CONTENT_TYPE], "application/json");
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["error"], "not_found");
+    // The files answer to the box's names only, like everything else.
+    let rebound = Request::get("/assets/app.js")
+        .header(header::HOST, "evil.example")
+        .body(Body::empty())
+        .unwrap();
+    let response = b.app().oneshot(rebound).await.unwrap();
+    assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST);
+}
+
+#[tokio::test]
+async fn an_unchanged_file_is_not_sent_again() {
+    let b = the_box();
+    for path in ["/", "/assets/app.js", "/assets/vendor/three/three.module.min.js"] {
+        let (_, headers, _) = fetch(&b, path, None).await;
+        let tag = headers[header::ETAG].to_str().unwrap().to_owned();
+        assert!(
+            tag.starts_with(&format!("\"{}-", env!("CARGO_PKG_VERSION"))),
+            "{tag}"
+        );
+        let (status, headers, body) = fetch(&b, path, Some(&tag)).await;
+        assert_eq!(status, StatusCode::NOT_MODIFIED, "{path}");
+        assert!(body.is_empty() && headers[header::ETAG] == tag.as_str(), "{path}");
+        // Another build's copy, or a list that includes this one.
+        let (status, _, body) = fetch(&b, path, Some("\"0.0.0-0\"")).await;
+        assert!(status == StatusCode::OK && !body.is_empty(), "{path}");
+        let (status, _, _) = fetch(&b, path, Some(&format!("\"0.0.0-0\", {tag}"))).await;
+        assert_eq!(status, StatusCode::NOT_MODIFIED, "{path}");
+    }
+    let (_, page, _) = fetch(&b, "/", None).await;
+    let (_, script, _) = fetch(&b, "/assets/app.js", None).await;
+    assert_ne!(page[header::ETAG], script[header::ETAG]);
 }
 
 #[tokio::test]

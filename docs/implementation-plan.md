@@ -67,7 +67,7 @@ half is met; the second waits for Phase 1.
 |---|---|---|---|
 | 3.1 | JSON API on the LAN: current readings, history, calibration status, health | | done 2026-12-18; the pull API of ADR 0005, described in [Local API](api.md) |
 | 3.2 | Calibration API: pH mid, low, high; EC dry, low, high; clear; records each calibration's time | ∥ 3.1 | done 2026-12-18, on the fake; the box owns calibration |
-| 3.3 | Local page served by the daemon: readings, a trend per probe, a calibration wizard | ⛔ 3.1, 3.2 | done 2026-12-18: one static page, no build step; the wizard hasn't calibrated a real probe |
+| 3.3 | Local page served by the daemon: readings, a trend per probe, a calibration wizard | ⛔ 3.1, 3.2 | done 2026-12-18: static files in the binary, no build step; reworked the same day into tabs (readings with live three.js charts, calibration, settings, API) in seedypod's look, on port 80; the wizard hasn't calibrated a real probe |
 | 3.4 | `knowledge/`: calibration protocol for each probe, with Atlas's values and sources | ∥ 3.2 | done 2026-12-18; the 80,000 µS/cm temperature table wasn't found |
 
 ## Phase 4 — Publishers  ⏱ 2–3 days  ⛔ 2.5

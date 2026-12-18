@@ -2,115 +2,142 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
 <title>Water sensors</title>
 <link rel="icon" href="data:,">
-<style>
-:root {
-  --bg: #f5f4ef; --surface: #ffffff; --ink: #1b1d1a; --muted: #596058; --line: #d9d9d0;
-  --series: #2a6aa8; --good: #1d6b4f; --warn: #7d5200; --bad: #a1261d;
-  --btn: #1b1d1a; --btn-ink: #ffffff; --focus: #2a6aa8;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #131513; --surface: #1c1f1c; --ink: #e9eae5; --muted: #a3a99f; --line: #343933;
-    --series: #82b4e8; --good: #7fd0ad; --warn: #e3b55f; --bad: #f29186;
-    --btn: #e9eae5; --btn-ink: #131513; --focus: #82b4e8;
-  }
-}
-* { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
-body {
-  margin: 0; background: var(--bg); color: var(--ink);
-  font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-}
-.wrap { max-width: 44rem; margin: 0 auto; padding: 1rem 1rem 2rem; }
-h1 { font-size: 1.25rem; margin: 0; }
-h2 { font-size: 1rem; margin: 0; font-weight: 600; }
-h3 { font-size: 1rem; margin: 0 0 .5rem; }
-p { margin: 0; }
-.top { display: flex; flex-wrap: wrap; gap: .25rem 1rem; align-items: baseline; justify-content: space-between; margin-bottom: .75rem; }
-.muted { color: var(--muted); }
-.small { font-size: .875rem; }
-.banner { border: 1px solid var(--bad); border-left-width: 6px; border-radius: 8px; padding: .6rem .8rem; margin-bottom: .75rem; background: var(--surface); }
-.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 1rem; margin-bottom: .75rem; }
-.card-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
-.status { display: inline-flex; align-items: center; gap: .35rem; font-size: .875rem; font-weight: 600; white-space: nowrap; }
-.status svg { width: 1rem; height: 1rem; flex: none; }
-.s-good { color: var(--good); } .s-suspect, .s-stale { color: var(--warn); } .s-error { color: var(--bad); } .s-waiting { color: var(--muted); }
-.value { font-size: 3rem; line-height: 1.1; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: .25rem; }
-.value .unit { font-size: 1rem; font-weight: 400; color: var(--muted); }
-.value.dim { color: var(--muted); }
-.note { margin-top: .25rem; }
-.ranges { display: flex; align-items: center; gap: .5rem; margin: 0 0 .75rem; }
-.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface); }
-.seg button { border: 0; border-radius: 0; background: none; color: var(--ink); min-height: 44px; min-width: 3.5rem; padding: 0 .75rem; font: inherit; }
-.seg button + button { border-left: 1px solid var(--line); }
-.seg button[aria-pressed="true"] { background: var(--btn); color: var(--btn-ink); font-weight: 600; }
-.chart { display: block; width: 100%; height: 170px; margin-top: .75rem; touch-action: pan-y; }
-.chart text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-.chart .grid { stroke: var(--line); stroke-width: 1; }
-.chart .band { fill: var(--series); opacity: .2; }
-.chart .mean { fill: none; stroke: var(--series); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.chart .dot { fill: var(--series); }
-.chart .cross { stroke: var(--muted); stroke-width: 1; }
-.chart .mark { fill: var(--series); stroke: var(--surface); stroke-width: 2; }
-.readout { min-height: 1.3em; font-variant-numeric: tabular-nums; }
-dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: .25rem 1rem; }
-dt { color: var(--muted); } dd { margin: 0; }
-.nudge { margin: .75rem 0; padding: .5rem .75rem; border-left: 4px solid var(--line); }
-.nudge.act { border-left-color: var(--warn); }
-.nudge.bad { border-left-color: var(--bad); }
-.row { display: flex; flex-wrap: wrap; gap: .5rem; }
-button { font: inherit; cursor: pointer; }
-.btn { min-height: 44px; padding: 0 1rem; border-radius: 8px; border: 1px solid var(--btn); background: var(--btn); color: var(--btn-ink); font-weight: 600; }
-.btn.quiet { background: none; color: var(--ink); border-color: var(--line); font-weight: 400; }
-.btn.danger { background: var(--bad); border-color: var(--bad); color: var(--surface); }
-.btn:disabled { opacity: .45; cursor: not-allowed; }
-:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
-dialog { width: min(34rem, calc(100vw - 1rem)); max-height: calc(100dvh - 1rem); overflow: auto; border: 1px solid var(--line); border-radius: 12px; padding: 1.25rem; background: var(--surface); color: var(--ink); }
-dialog::backdrop { background: rgba(0, 0, 0, .55); }
-dialog h2 { font-size: 1.15rem; margin-bottom: .25rem; }
-dialog ol { padding-left: 1.25rem; margin: .75rem 0; }
-dialog li { margin-bottom: .35rem; }
-.live { border: 1px solid var(--line); border-radius: 10px; padding: .75rem; margin: .75rem 0; }
-.live .value { font-size: 2.5rem; margin: 0; }
-.field { margin: .75rem 0; }
-.field label { display: block; font-weight: 600; }
-.field input { font: inherit; width: 9rem; min-height: 44px; padding: 0 .6rem; margin-top: .25rem; border: 1px solid var(--muted); border-radius: 8px; background: var(--bg); color: var(--ink); }
-.alert { color: var(--bad); margin: .5rem 0; font-weight: 600; }
-.ok { color: var(--good); margin: .5rem 0; font-weight: 600; }
-.actions { display: flex; justify-content: space-between; gap: .5rem; margin-top: 1rem; }
-footer { margin-top: 1.5rem; }
-footer a { color: inherit; }
-</style>
+<link rel="stylesheet" href="/assets/app.css">
+<script type="module" src="/assets/app.js"></script>
 </head>
 <body>
-<div class="wrap">
-  <header class="top">
-    <h1>Water sensors</h1>
-    <p id="conn" class="small muted" role="status">Connecting…</p>
-  </header>
-  <noscript><p class="banner">This page needs JavaScript. The readings are also at <a href="/api/readings">/api/readings</a>.</p></noscript>
-  <div id="banner" class="banner" role="alert" hidden></div>
+<div class="shell">
+  <aside class="side">
+    <a class="brand" href="#readings">
+      <span class="mark" aria-hidden="true">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8c2.4 2.7 4.2 4.9 4.2 7.3a4.2 4.2 0 0 1-8.4 0c0-2.4 1.8-4.6 4.2-7.3z"/></svg>
+      </span>
+      <span class="brand-text">
+        <span class="brand-name">Water sensors</span>
+        <span class="brand-host mono" id="host"></span>
+      </span>
+    </a>
+    <div class="glance mono" id="glance" hidden></div>
+    <nav class="nav" aria-label="Sections">
+      <p class="label">Observe</p>
+      <a href="#readings" data-tab="readings">
+        <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8.5h2.6l1.8-5 3.2 9 1.9-4h3.5"/></svg>
+        <span>Readings</span>
+      </a>
+      <p class="label">Look after</p>
+      <a href="#calibration" data-tab="calibration">
+        <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 1.8h4"/><path d="M6.6 1.8v4.1L2.9 12.4a1.2 1.2 0 0 0 1 1.8h8.2a1.2 1.2 0 0 0 1-1.8L9.4 5.9V1.8"/><path d="M4.6 10h6.8"/></svg>
+        <span>Calibration</span>
+        <span class="dot" id="cal-dot" hidden></span>
+      </a>
+      <a href="#settings" data-tab="settings">
+        <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M1.8 4.5h6.4"/><path d="M12 4.5h2.2"/><circle cx="10.1" cy="4.5" r="1.8"/><path d="M1.8 11.5H4"/><path d="M7.8 11.5h6.4"/><circle cx="5.9" cy="11.5" r="1.8"/></svg>
+        <span>Settings</span>
+      </a>
+      <p class="label">Build on</p>
+      <a href="#api" data-tab="api">
+        <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5.6 2.2c-1.5 0-2 .7-2 2v1.9c0 .9-.5 1.6-1.6 1.9 1.1.3 1.6 1 1.6 1.9v1.9c0 1.3.5 2 2 2"/><path d="M10.4 2.2c1.5 0 2 .7 2 2v1.9c0 .9.5 1.6 1.6 1.9-1.1.3-1.6 1-1.6 1.9v1.9c0 1.3-.5 2-2 2"/></svg>
+        <span>API</span>
+      </a>
+    </nav>
+    <p class="unit" id="conn" role="status"><span class="dot off"></span><span>Connecting…</span></p>
+  </aside>
+
   <main>
-    <div class="ranges" id="ranges" hidden>
-      <span class="small muted" id="ranges-label">Trend</span>
-      <div class="seg" role="group" aria-labelledby="ranges-label"></div>
-    </div>
-    <div id="cards" aria-live="off"></div>
-    <section aria-labelledby="cal-title" id="cal-section" hidden>
-      <h2 id="cal-title" style="margin:1.25rem 0 .5rem">Calibration</h2>
-      <div id="cal"></div>
+    <noscript><p class="banner">This page needs JavaScript. The readings are also at <a href="/api/readings">/api/readings</a>.</p></noscript>
+    <div id="banner" class="banner" role="alert" hidden></div>
+
+    <section id="tab-readings" class="tab" aria-labelledby="readings-title">
+      <header class="head">
+        <div class="head-text">
+          <h1 id="readings-title">Readings</h1>
+          <p class="sub" id="summary">Waiting for the box…</p>
+        </div>
+        <div class="seg mono" id="ranges" role="group" aria-label="Time range" hidden></div>
+      </header>
+      <p class="notice" id="clock-note" hidden>The box's clock hasn't been set from the network since it started, so times may be wrong and new readings are marked suspect.</p>
+      <div class="cards" id="cards" aria-live="off"></div>
+      <p class="hint" id="gl-note" hidden></p>
+    </section>
+
+    <section id="tab-calibration" class="tab" aria-labelledby="cal-title" hidden>
+      <header class="head">
+        <div class="head-text">
+          <h1 id="cal-title">Calibration</h1>
+          <p class="sub">The points are stored on the probe circuits. Only this page changes them.</p>
+        </div>
+      </header>
+      <div class="stack" id="cal"><p class="hint">Asking the circuits…</p></div>
+    </section>
+
+    <section id="tab-settings" class="tab" aria-labelledby="settings-title" hidden>
+      <header class="head">
+        <div class="head-text">
+          <h1 id="settings-title">Settings</h1>
+          <p class="sub" id="settings-sub">This box</p>
+        </div>
+      </header>
+      <div class="stack" id="settings"><p class="hint">Asking the box…</p></div>
+    </section>
+
+    <section id="tab-api" class="tab" aria-labelledby="api-title" hidden>
+      <header class="head">
+        <div class="head-text">
+          <h1 id="api-title">API</h1>
+          <p class="sub">What the box answers, live. Anything on your network can ask the same.</p>
+        </div>
+        <div class="seg mono" id="api-picks" role="group" aria-label="Endpoint"></div>
+      </header>
+      <div class="card api">
+        <div class="api-bar">
+          <span class="tag mono">GET</span>
+          <code class="api-url mono" id="api-url" tabindex="0"></code>
+          <button type="button" class="btn quiet" id="api-copy">Copy URL</button>
+          <a class="btn quiet" id="api-open" target="_blank" rel="noopener">Open</a>
+        </div>
+        <div class="api-opts" id="api-opts" hidden>
+          <label>Probe <select id="api-sensor"></select></label>
+          <label>Span <select id="api-last"></select></label>
+        </div>
+        <div class="api-meta">
+          <p class="mono" id="api-status" role="status">–</p>
+          <button type="button" class="btn quiet" id="api-copy-json">Copy JSON</button>
+          <button type="button" class="btn quiet" id="api-pause" aria-pressed="false">Pause</button>
+        </div>
+        <pre class="json mono" id="api-json" tabindex="0" aria-label="Response body"></pre>
+        <p class="hint" id="api-note"></p>
+      </div>
+      <p class="hint">Only the endpoints that read are shown. The ones that calibrate a probe or take a reading on demand are <code class="mono">POST</code>s, and aren't sent from this view.</p>
     </section>
   </main>
-  <footer class="small muted" id="foot"></footer>
+
+  <nav class="tabbar" aria-label="Sections">
+    <a href="#readings" data-tab="readings">
+      <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8.5h2.6l1.8-5 3.2 9 1.9-4h3.5"/></svg>
+      <span>Readings</span>
+    </a>
+    <a href="#calibration" data-tab="calibration">
+      <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 1.8h4"/><path d="M6.6 1.8v4.1L2.9 12.4a1.2 1.2 0 0 0 1 1.8h8.2a1.2 1.2 0 0 0 1-1.8L9.4 5.9V1.8"/><path d="M4.6 10h6.8"/></svg>
+      <span>Calibration</span>
+    </a>
+    <a href="#settings" data-tab="settings">
+      <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.8 4.5h6.4"/><path d="M12 4.5h2.2"/><circle cx="10.1" cy="4.5" r="1.8"/><path d="M1.8 11.5H4"/><path d="M7.8 11.5h6.4"/><circle cx="5.9" cy="11.5" r="1.8"/></svg>
+      <span>Settings</span>
+    </a>
+    <a href="#api" data-tab="api">
+      <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.6 2.2c-1.5 0-2 .7-2 2v1.9c0 .9-.5 1.6-1.6 1.9 1.1.3 1.6 1 1.6 1.9v1.9c0 1.3.5 2 2 2"/><path d="M10.4 2.2c1.5 0 2 .7 2 2v1.9c0 .9.5 1.6 1.6 1.9-1.1.3-1.6 1-1.6 1.9v1.9c0 1.3-.5 2-2 2"/></svg>
+      <span>API</span>
+    </a>
+  </nav>
 </div>
 
 <dialog id="wizard" aria-labelledby="wiz-title">
   <h2 id="wiz-title" tabindex="-1"></h2>
-  <p id="wiz-sub" class="small muted"></p>
+  <p id="wiz-sub" class="label"></p>
   <div id="wiz-body"></div>
   <p id="wiz-msg" role="alert"></p>
   <div class="actions">
@@ -128,683 +155,5 @@ footer a { color: inherit; }
     <button type="button" class="btn danger" id="confirm-yes">Clear calibration</button>
   </div>
 </dialog>
-
-<script>
-"use strict";
-// One static page for the box's own API. No build step, nothing loaded from anywhere else.
-
-const SENSORS = {
-  ph: { name: "pH", digits: 2, minSpan: 0.5 },
-  ec: { name: "Conductivity (EC)", digits: 2, minSpan: 0.2 },
-  water_temp: { name: "Water temperature", digits: 1, minSpan: 2 },
-};
-const RANGES = [
-  { key: "24h", label: "24 h", words: "the last 24 hours", buckets: 240 },
-  { key: "7d", label: "7 d", words: "the last 7 days", buckets: 336 },
-  { key: "30d", label: "30 d", words: "the last 30 days", buckets: 360 },
-];
-const STATUS = {
-  good: "Good", suspect: "Suspect", stale: "Stale", error: "Not reading", waiting: "Waiting",
-};
-// How many live readings must agree, and how closely, before a point may be saved.
-// Our own choice (the datasheets give none), to be tuned on the real probes.
-const STEADY_COUNT = 6;
-const STEADY = { ph: () => 0.02, ec: (mean) => Math.max(Math.abs(mean) * 0.01, 0.01) };
-const GIVE_UP_WAITING_S = 90;
-
-const WIZARDS = {
-  ph: {
-    title: "Calibrate the pH probe",
-    intro: [
-      "You need pH 7.00, 4.00 and 10.00 buffers at about room temperature, a cup of clean water for rinsing, and about ten minutes.",
-      "The 7.00 step replaces any earlier calibration, so the other two must be done again after it. You can stop after any step: one or two points are a valid, narrower calibration.",
-    ],
-    steps: [
-      { point: "mid", label: "pH 7.00 buffer", ref: 7.0, lo: 6, hi: 8, todo: [
-        "Rinse the probe in clean water and shake off the drops.",
-        "Stand it in the pH 7.00 buffer with the tip fully covered.",
-        "Stir once, gently, then leave it still." ] },
-      { point: "low", label: "pH 4.00 buffer", ref: 4.0, lo: 1, hi: 6, todo: [
-        "Rinse the probe in clean water and shake off the drops, so no 7.00 buffer is carried over.",
-        "Stand it in the pH 4.00 buffer with the tip fully covered.",
-        "Stir once, gently, then leave it still." ] },
-      { point: "high", label: "pH 10.00 buffer", ref: 10.0, lo: 8, hi: 13, todo: [
-        "Rinse the probe in clean water and shake off the drops.",
-        "Stand it in the pH 10.00 buffer with the tip fully covered.",
-        "Stir once, gently, then leave it still." ] },
-    ],
-    refHint: "Buffers shift a little with temperature. If yours isn't near 25 °C, use the value from the table on the bottle.",
-    done: "Rinse the probe and put it back in the tank. Keep the tip wet: store it in its soaker bottle whenever it's out of the water.",
-  },
-  ec: {
-    title: "Calibrate the conductivity probe",
-    intro: [
-      "You need the two calibration solutions, 12,880 and 80,000 µS/cm, at about room temperature, clean water, and a paper towel.",
-      "There are three steps, and they only count together: dry, then the low solution, then the high one.",
-    ],
-    steps: [
-      { point: "dry", label: "Dry, in air", todo: [
-        "Take the probe out of the water and dry it completely, between the two plates too.",
-        "Hold it in the air, touching nothing." ],
-        hint: "The reading should sit at or near zero." },
-      { point: "low", label: "12,880 µS/cm solution", ref: 12.88, lo: 0, hi: 200, micro: true, todo: [
-        "Stand the probe in the 12,880 µS/cm solution with the sensing area fully under the surface.",
-        "Tap it lightly to free any air bubbles caught between the plates." ],
-        hint: "Before calibration the reading can be far from the value on the pouch. Wait for it to hold steady, not for it to be right. It won't change after this step either: the low point takes effect together with the high one." },
-      { point: "high", label: "80,000 µS/cm solution", ref: 80.0, lo: 0, hi: 200, micro: true, todo: [
-        "Rinse the probe in clean water and dry it.",
-        "Stand it in the 80,000 µS/cm solution, fully covered, and tap out any bubbles." ],
-        hint: "Wait for the reading to hold steady, not for it to be right." },
-    ],
-    refHint: "If the solution is more than 5 °C away from 25 °C, use the value from the table on its packaging.",
-    done: "Rinse the probe and put it back in the tank.",
-  },
-};
-
-const $ = (id) => document.getElementById(id);
-function el(tag, props, ...kids) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(props || {})) {
-    if (k === "class") node.className = v;
-    else if (k === "text") node.textContent = v;
-    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
-    else if (v !== false && v != null) node.setAttribute(k, v === true ? "" : v);
-  }
-  for (const kid of kids.flat()) if (kid != null) node.append(kid);
-  return node;
-}
-function sv(tag, attrs, text) {
-  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
-  for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
-  if (text != null) node.textContent = text;
-  return node;
-}
-// A different shape per status, so it never rests on colour alone.
-function icon(status) {
-  const svg = sv("svg", { viewBox: "0 0 16 16", "aria-hidden": "true", fill: "none", stroke: "currentColor",
-    "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round" });
-  const shapes = {
-    good: ["M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z", "M4.8 8.2l2.2 2.2l4.3-4.6"],
-    suspect: ["M8 2L14.8 14H1.2z", "M8 6.5v3.5", "M8 12v.2"],
-    stale: ["M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z", "M8 4.5V8l2.6 1.6"],
-    error: ["M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z", "M5.6 5.6l4.8 4.8", "M10.4 5.6l-4.8 4.8"],
-    waiting: ["M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z", "M5 8h.1", "M8 8h.1", "M11 8h.1"],
-  };
-  for (const d of shapes[status] || shapes.waiting) svg.append(sv("path", { d }));
-  return svg;
-}
-
-// A request the box doesn't answer in time counts as not reaching it. The
-// box itself gives up waiting for the probes after 10 s and says so.
-const TIMEOUT_S = 20;
-function giveUpAfter(seconds) {
-  if (typeof AbortSignal !== "undefined" && AbortSignal.timeout) return AbortSignal.timeout(seconds * 1000);
-  const stop = new AbortController();
-  setTimeout(() => stop.abort(), seconds * 1000);
-  return stop.signal;
-}
-async function api(path, options, seconds) {
-  const unreachable = { network: true, message: "Can't reach the box." };
-  let response;
-  try {
-    response = await fetch(path, { ...options, signal: giveUpAfter(seconds || TIMEOUT_S) });
-  } catch (e) {
-    throw unreachable;
-  }
-  let body = null;
-  try { body = await response.json(); } catch (e) {
-    // Cut off mid-answer is out of reach too; anything else isn't JSON and is handled below.
-    if (e && (e.name === "TimeoutError" || e.name === "AbortError")) throw unreachable;
-  }
-  if (!response.ok || body == null) {
-    throw { status: response.status, code: body && body.error,
-      message: (body && body.message) || "The box gave an answer this page can't read (" + response.status + ")." };
-  }
-  return body;
-}
-const post = (path, body, seconds) => api(path, {
-  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}),
-}, seconds);
-
-function fmt(sensor, value) {
-  const digits = (SENSORS[sensor] || { digits: 2 }).digits;
-  return value == null ? "–" : value.toFixed(digits);
-}
-function ago(seconds) {
-  if (seconds < 5) return "just now";
-  if (seconds < 90) return Math.round(seconds) + " s ago";
-  if (seconds < 5400) return Math.round(seconds / 60) + " min ago";
-  if (seconds < 129600) return Math.round(seconds / 3600) + " h ago";
-  return Math.round(seconds / 86400) + " days ago";
-}
-function span(seconds) {
-  if (seconds < 5400) return Math.max(1, Math.round(seconds / 60)) + " min";
-  if (seconds < 129600) return Math.round(seconds / 3600) + " h";
-  return Math.round(seconds / 86400) + " days";
-}
-const day = (t) => new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-const clock = (t) => new Date(t).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-const date = (t) => new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
-
-const state = { range: "24h", cards: {}, readings: null, fetchedAt: 0, interval: 60, unitOf: {}, online: null, asking: false, askedAt: 0, trends: 0 };
-
-// ---- current readings ----------------------------------------------------
-
-function card(sensor, unit) {
-  const meta = SENSORS[sensor] || { name: sensor };
-  const c = { sensor, unit, trend: null };
-  c.status = el("span", { class: "status" });
-  c.num = el("span", { text: "–" });
-  c.value = el("p", { class: "value" }, c.num, " ", el("span", { class: "unit", text: unit }));
-  c.note = el("p", { class: "note small muted" });
-  c.svg = sv("svg", { class: "chart", role: "img", tabindex: "0" });
-  c.svg.addEventListener("keydown", (event) => c.step && c.step(event));
-  c.readout = el("p", { class: "readout small muted", "aria-live": "polite" });
-  c.root = el("section", { class: "card", "aria-labelledby": "h-" + sensor },
-    el("div", { class: "card-head" }, el("h2", { id: "h-" + sensor, text: meta.name }), c.status),
-    c.value, c.note, c.svg, c.readout);
-  $("cards").append(c.root);
-  new ResizeObserver(() => drawChart(c)).observe(c.svg);
-  return c;
-}
-
-function showReadings() {
-  const data = state.readings;
-  if (!data) return;
-  const waited = (performance.now() - state.fetchedAt) / 1000;
-  for (const r of data.readings) {
-    const c = state.cards[r.sensor] || (state.cards[r.sensor] = card(r.sensor, r.unit));
-    const age = r.age_s == null ? null : r.age_s + waited;
-    // A reading grows old here too, whether or not the box has said so yet.
-    const own = (r.status === "good" || r.status === "suspect") && age > data.stale_after_s ? "stale" : r.status;
-    // While the box is out of reach the last values stay, marked as old.
-    const status = state.online === false && own !== "error" ? "stale" : own;
-    c.status.className = "status s-" + status;
-    c.status.replaceChildren(icon(status), STATUS[status] || status);
-    c.num.textContent = fmt(r.sensor, r.value);
-    c.value.classList.toggle("dim", status !== "good" && status !== "suspect");
-    const read = age == null ? "" : "Read " + ago(age) + ".";
-    let note = read;
-    if (own === "error") note = "The probe isn't answering: " + r.error + ". " + (read && "Last value " + ago(age) + ".");
-    else if (own === "stale") note = "No new reading for " + span(age) + ". " + "Showing the last one.";
-    else if (own === "suspect") note = read + " The box doubts this one: the value is outside what the probe can measure, or the box's clock isn't set yet.";
-    else if (own === "waiting") note = "Waiting for the first reading.";
-    c.note.textContent = note;
-  }
-}
-
-// How often the readings are asked for, in seconds: as often as the box
-// reads, within 2 to 10.
-const period = () => Math.max(2, Math.min(10, state.interval));
-
-async function loadReadings() {
-  if (state.asking) return;
-  state.asking = true;
-  state.askedAt = performance.now();
-  try {
-    const data = await api("/api/readings", null, 10);
-    state.readings = data;
-    state.fetchedAt = performance.now();
-    state.interval = data.interval_s;
-    for (const r of data.readings) state.unitOf[r.sensor] = r.unit;
-    $("ranges").hidden = false;
-    const back = setOnline(true);
-    showReadings();
-    if (back) { loadTrends(); loadCalibration(); loadHealth(); }
-  } catch (e) {
-    setOnline(false, e.message);
-    showReadings();
-  } finally {
-    state.asking = false;
-  }
-}
-
-// Returns whether the box has just come within reach (again).
-function setOnline(online, why) {
-  const back = online && state.online !== true;
-  state.online = online;
-  $("conn").textContent = online ? "Live, updates every " + period() + " s" : "Offline";
-  $("banner").hidden = online;
-  if (!online) $("banner").textContent = (why || "Can't reach the box.") + " Check that it has power and that you're on the same network. Trying again…";
-  return back;
-}
-
-// ---- trends ----------------------------------------------------------------
-
-function niceTicks(lo, hi, about) {
-  const raw = (hi - lo) / about;
-  const pow = Math.pow(10, Math.floor(Math.log10(raw)));
-  const step = [1, 2, 5, 10].map((m) => m * pow).find((s) => s >= raw);
-  const ticks = [];
-  for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step) ticks.push(v);
-  return { ticks, digits: Math.max(0, -Math.floor(Math.log10(step) + 1e-9)) };
-}
-
-function drawChart(c) {
-  const svg = c.svg, data = c.trend;
-  const W = Math.max(260, Math.round(svg.clientWidth || 320)), H = 170;
-  svg.setAttribute("viewBox", "0 0 " + W + " " + H);
-  svg.replaceChildren();
-  const range = c.range || RANGES.find((r) => r.key === state.range);
-  const name = (SENSORS[c.sensor] || { name: c.sensor }).name;
-  if (!data) { svg.setAttribute("aria-label", name + " trend: loading"); return; }
-  const m = { l: 40, r: 10, t: 10, b: 28 };
-  const t0 = Date.parse(data.from), t1 = Date.parse(data.to);
-  const half = data.bucket_s * 500;
-  const pts = data.buckets.map((b) => ({ t: Date.parse(b.start) + half, mean: b.mean, min: b.min, max: b.max, count: b.count }));
-  if (!pts.length) {
-    svg.append(sv("text", { x: W / 2, y: H / 2, "text-anchor": "middle" }, "No readings in " + range.words + " yet"));
-    svg.setAttribute("aria-label", name + " trend: no readings in " + range.words);
-    c.summary = "";
-    c.readout.textContent = "";
-    c.step = null;
-    return;
-  }
-  const low = Math.min(...pts.map((p) => p.min)), high = Math.max(...pts.map((p) => p.max));
-  let lo = low, hi = high;
-  const minSpan = (SENSORS[c.sensor] || { minSpan: 1 }).minSpan;
-  if (hi - lo < minSpan) { const mid = (hi + lo) / 2; lo = mid - minSpan / 2; hi = mid + minSpan / 2; }
-  else { const pad = (hi - lo) * 0.08; lo -= pad; hi += pad; }
-  const x = (t) => m.l + ((t - t0) / (t1 - t0)) * (W - m.l - m.r);
-  const y = (v) => m.t + (1 - (v - lo) / (hi - lo)) * (H - m.t - m.b);
-
-  const { ticks, digits } = niceTicks(lo, hi, 4);
-  for (const v of ticks) {
-    svg.append(sv("line", { class: "grid", x1: m.l, x2: W - m.r, y1: y(v), y2: y(v) }));
-    svg.append(sv("text", { x: m.l - 6, y: y(v) + 4, "text-anchor": "end" }, v.toFixed(digits)));
-  }
-  const label = range.key === "24h" ? clock : day;
-  const stops = W < 420 ? [0, 1 / 2, 1] : [0, 1 / 4, 1 / 2, 3 / 4, 1];
-  stops.forEach((f) => {
-    const t = t0 + f * (t1 - t0);
-    svg.append(sv("text", { x: x(t), y: H - 4, "text-anchor": f === 0 ? "start" : f === 1 ? "end" : "middle" }, label(t)));
-  });
-
-  // A hole in the data is a hole in the line, never a straight line across it.
-  const gap = Math.max(data.bucket_s, state.interval) * 2500;
-  const stretches = [];
-  for (const p of pts) {
-    const run = stretches[stretches.length - 1];
-    if (run && p.t - run[run.length - 1].t <= gap) run.push(p); else stretches.push([p]);
-  }
-  const at = (p, v) => x(p.t).toFixed(1) + "," + y(v).toFixed(1);
-  for (const run of stretches) {
-    if (run.length === 1) { svg.append(sv("circle", { class: "dot", cx: x(run[0].t), cy: y(run[0].mean), r: 2 })); continue; }
-    const top = run.map((p) => at(p, p.max)), bottom = run.slice().reverse().map((p) => at(p, p.min));
-    svg.append(sv("path", { class: "band", d: "M" + top.join("L") + "L" + bottom.join("L") + "Z" }));
-    svg.append(sv("path", { class: "mean", d: "M" + run.map((p) => at(p, p.mean)).join("L") }));
-  }
-
-  const unit = c.unit;
-  c.summary = "Over " + range.words + ": low " + fmt(c.sensor, low) + ", high " + fmt(c.sensor, high) + " " + unit + ". The band shows each period's lowest and highest reading.";
-  c.readout.textContent = c.summary;
-  svg.setAttribute("aria-label", name + " over " + range.words + ": latest " + fmt(c.sensor, pts[pts.length - 1].mean) +
-    ", low " + fmt(c.sensor, low) + ", high " + fmt(c.sensor, high) + " " + unit + ". The left and right arrow keys step through it.");
-
-  const cross = sv("line", { class: "cross", y1: m.t, y2: H - m.b, visibility: "hidden" });
-  const mark = sv("circle", { class: "mark", r: 4, visibility: "hidden" });
-  const hit = sv("rect", { x: m.l, y: 0, width: W - m.l - m.r, height: H, fill: "transparent" });
-  svg.append(cross, mark, hit);
-  let picked = -1;
-  const pick = (index) => {
-    picked = index;
-    const best = pts[index];
-    cross.setAttribute("x1", x(best.t)); cross.setAttribute("x2", x(best.t));
-    mark.setAttribute("cx", x(best.t)); mark.setAttribute("cy", y(best.mean));
-    cross.setAttribute("visibility", "visible"); mark.setAttribute("visibility", "visible");
-    const spread = best.count > 1 ? " (" + fmt(c.sensor, best.min) + " to " + fmt(c.sensor, best.max) + ")" : "";
-    c.readout.textContent = day(best.t) + ", " + clock(best.t) + ": " + fmt(c.sensor, best.mean) + " " + unit + spread;
-  };
-  const unpick = () => {
-    picked = -1;
-    cross.setAttribute("visibility", "hidden"); mark.setAttribute("visibility", "hidden");
-    c.readout.textContent = c.summary;
-  };
-  const point = (event) => {
-    const box = svg.getBoundingClientRect();
-    const px = ((event.clientX - box.left) / box.width) * W;
-    let best = 0;
-    pts.forEach((p, i) => { if (Math.abs(x(p.t) - px) < Math.abs(x(pts[best].t) - px)) best = i; });
-    pick(best);
-  };
-  // From the keyboard: arrows step a period at a time from the newest, Home and End jump, Escape lets go.
-  c.step = (event) => {
-    const last = pts.length - 1;
-    const to = { ArrowLeft: picked < 0 ? last : Math.max(0, picked - 1), ArrowRight: picked < 0 ? last : Math.min(last, picked + 1), Home: 0, End: last }[event.key];
-    if (to != null) { pick(to); event.preventDefault(); }
-    else if (event.key === "Escape" && picked >= 0) unpick();
-  };
-  // A finger leaves as soon as it lifts; what it picked stays until the next tap.
-  const leave = (event) => { if (event.pointerType === "mouse") unpick(); };
-  hit.addEventListener("pointermove", point);
-  hit.addEventListener("pointerdown", point);
-  hit.addEventListener("pointerleave", leave);
-}
-
-async function loadTrends() {
-  const range = RANGES.find((r) => r.key === state.range);
-  // A reply that a newer request (another range, a refresh) has overtaken is dropped.
-  const asked = ++state.trends;
-  await Promise.all(Object.values(state.cards).map(async (c) => {
-    try {
-      const trend = await api("/api/history/" + c.sensor + "/buckets?last=" + range.key + "&buckets=" + range.buckets);
-      if (asked !== state.trends) return;
-      c.trend = trend;
-      c.range = range;
-      drawChart(c);
-    } catch (e) {
-      if (!e.network && asked === state.trends) c.readout.textContent = "The trend couldn't be loaded: " + e.message;
-    }
-  }));
-}
-
-function buildRanges() {
-  const group = $("ranges").querySelector(".seg");
-  for (const r of RANGES) {
-    group.append(el("button", { type: "button", "aria-pressed": String(r.key === state.range), text: r.label,
-      "aria-label": "Show " + r.words, onclick: (event) => {
-        state.range = r.key;
-        for (const b of group.children) b.setAttribute("aria-pressed", String(b === event.currentTarget));
-        loadTrends();
-      } }));
-  }
-}
-
-// ---- calibration state ---------------------------------------------------
-
-function nudge(s) {
-  if (s.error) return ["bad", "The box can't ask the circuit right now: " + s.error];
-  if (s.points === 0) return ["act", "Not calibrated. Don't rely on these readings until it is."];
-  if (s.slope && s.slope.health === "check") return ["act", "The probe's response is off. It may be ageing, or a buffer was contaminated: calibrate again with fresh buffers, and replace the probe if this stays."];
-  if (s.sensor === "ph" && s.points < s.max_points) return ["", "Calibrated at " + s.points + " of 3 points: accurate near those, less so across the whole range."];
-  if (s.sensor === "ec" && s.points < s.max_points) return ["", "Calibrated with a single solution: accurate near it, less so across the whole range."];
-  if (s.last_calibrated == null) return ["", "Calibrated, but this box has no record of when. Calibrating again will start one."];
-  if (s.recalibrate_after_days != null && s.age_days > s.recalibrate_after_days) return ["act", "Last calibrated over a year ago. It's time to calibrate again."];
-  return ["", "Nothing to do."];
-}
-
-function showCalibration(data) {
-  const root = $("cal");
-  root.replaceChildren();
-  for (const s of data.sensors) {
-    const name = s.sensor === "ph" ? "pH probe" : "Conductivity probe";
-    const rows = [];
-    rows.push(el("dt", { text: "Points stored" }), el("dd", { text: s.points == null ? "Unknown" : s.points + " of " + s.max_points }));
-    if (s.slope && s.slope.health) {
-      const offset = s.slope.zero_mv == null ? "" : ", offset " + s.slope.zero_mv.toFixed(1) + " mV";
-      rows.push(el("dt", { text: "Probe response" }), el("dd", { text: (s.slope.health === "good" ? "Good" : "Needs a look") +
-        " (acid side " + s.slope.acid_pct.toFixed(1) + " %, base side " + s.slope.base_pct.toFixed(1) + " %" + offset + ")" }));
-    }
-    rows.push(el("dt", { text: "Last calibrated" }), el("dd", { text: s.last_calibrated == null ? "No record" :
-      date(s.last_calibrated) + (s.age_days === 0 ? " (today)" : " (" + s.age_days + (s.age_days === 1 ? " day ago)" : " days ago)")) }));
-    const [tone, words] = nudge(s);
-    const open = el("button", { type: "button", class: "btn", text: "Calibrate…", "data-calibrate": s.sensor, onclick: () => openWizard(s.sensor, open) });
-    const clear = el("button", { type: "button", class: "btn quiet", text: "Clear…", onclick: () => askClear(s.sensor, name, clear) });
-    root.append(el("section", { class: "card", "aria-labelledby": "cal-" + s.sensor },
-      el("h3", { id: "cal-" + s.sensor, text: name }), el("dl", null, rows),
-      el("p", { class: "nudge " + tone, text: words }), el("div", { class: "row" }, open, clear)));
-  }
-  $("cal-section").hidden = data.sensors.length === 0;
-}
-
-async function loadCalibration() {
-  try {
-    showCalibration(await api("/api/calibration"));
-  } catch (e) {
-    if (!e.network) { $("cal-section").hidden = false; $("cal").replaceChildren(el("p", { class: "alert", text: "Calibration state couldn't be loaded: " + e.message })); }
-  }
-}
-
-async function loadHealth() {
-  try {
-    const h = await api("/api/health");
-    const parts = ["sensorsd " + h.version, "running for " + span(h.uptime_s)];
-    if (h.history.rows != null) parts.push(h.history.rows.toLocaleString() + " readings kept" + (h.history.oldest ? " since " + date(h.history.oldest) : ""));
-    const foot = $("foot");
-    foot.replaceChildren(el("p", { text: parts.join(" · ") }));
-    if (!h.clock_synchronized) foot.append(el("p", { text: "The box's clock hasn't been set from the network since it started, so times may be wrong and new readings are marked suspect." }));
-    foot.append(el("p", null, "Data as JSON: ", el("a", { href: "/api/readings", text: "/api/readings" }), ", ", el("a", { href: "/api/health", text: "/api/health" })));
-  } catch (e) { /* the footer is a nicety */ }
-}
-
-// ---- clearing --------------------------------------------------------------
-
-let clearing = null;
-function askClear(sensor, name, opener) {
-  clearing = { sensor, opener };
-  $("confirm-title").textContent = "Clear the " + name.toLowerCase() + "'s calibration?";
-  $("confirm-text").textContent = "The circuit forgets every stored point, and readings are uncalibrated until you calibrate again. This can't be undone.";
-  $("confirm-msg").textContent = ""; $("confirm-msg").className = "";
-  $("confirm-yes").disabled = false;
-  $("confirm").showModal();
-}
-$("confirm-no").addEventListener("click", () => $("confirm").close());
-$("confirm").addEventListener("close", () => { if (clearing && clearing.opener.isConnected) clearing.opener.focus(); });
-$("confirm-yes").addEventListener("click", async () => {
-  $("confirm-yes").disabled = true;
-  try {
-    await post("/api/calibration/" + clearing.sensor + "/clear");
-    $("confirm").close();
-    loadCalibration();
-  } catch (e) {
-    $("confirm-msg").className = "alert";
-    $("confirm-msg").textContent = e.message;
-    $("confirm-yes").disabled = false;
-  }
-});
-
-// ---- the calibration wizard ----------------------------------------------
-
-// `at`: -1 the introduction, 0.. a step, steps.length the end.
-let wiz = null;
-// Counts every change of step, across wizards, so a reading loop knows when it has been left behind.
-let runs = 0;
-
-function openWizard(sensor, opener) {
-  wiz = { sensor, plan: WIZARDS[sensor], at: -1, samples: [], saved: [], opener, busy: false };
-  showStep();
-  $("wizard").showModal();
-  $("wiz-title").focus();
-}
-
-function closeWizard() {
-  if (!wiz) return;
-  runs++;
-  const { opener, sensor } = wiz;
-  wiz = null;
-  // The calibration cards are drawn again, so the button that opened this is a new one.
-  loadCalibration().then(() => {
-    const again = opener.isConnected ? opener : document.querySelector('[data-calibrate="' + sensor + '"]');
-    if (again) again.focus();
-  });
-  loadReadings();
-}
-$("wiz-close").addEventListener("click", () => $("wizard").close());
-// Not while a point is being saved: the box finishes the step either way, and the page should show how it went.
-$("wizard").addEventListener("cancel", (event) => { if (wiz && wiz.busy) event.preventDefault(); });
-$("wizard").addEventListener("close", closeWizard);
-$("wiz-go").addEventListener("click", () => wiz && wiz.go && wiz.go());
-
-function message(kind, text) {
-  $("wiz-msg").className = kind;
-  $("wiz-msg").textContent = text || "";
-}
-
-function showStep() {
-  const { plan, at, sensor } = wiz;
-  const body = $("wiz-body"), go = $("wiz-go");
-  runs++;
-  wiz.samples = [];
-  wiz.missed = 0;
-  wiz.liveError = null;
-  body.replaceChildren();
-  $("wiz-title").textContent = plan.title;
-  go.disabled = false;
-
-  if (at < 0) {
-    $("wiz-sub").textContent = "Before you start";
-    for (const text of plan.intro) body.append(el("p", { text, style: "margin:.6rem 0" }));
-    go.textContent = "Start";
-    wiz.go = () => { wiz.at = 0; message(""); showStep(); };
-    return;
-  }
-  if (at >= plan.steps.length || wiz.finished) {
-    $("wiz-sub").textContent = "Finished";
-    body.append(el("p", { class: "ok", text: "Saved: " + wiz.saved.join(", ") + "." }));
-    body.append(el("p", { text: plan.done, style: "margin:.6rem 0" }));
-    go.textContent = "Done";
-    wiz.go = () => $("wizard").close();
-    return;
-  }
-
-  const step = plan.steps[at];
-  const unit = state.unitOf[sensor] || "";
-  $("wiz-sub").textContent = "Step " + (at + 1) + " of " + plan.steps.length + ": " + step.label;
-  body.append(el("ol", null, step.todo.map((text) => el("li", { text }))));
-  if (step.hint) body.append(el("p", { class: "small muted", text: step.hint }));
-
-  wiz.liveNum = el("span", { text: "–" });
-  wiz.liveState = el("p", { class: "status s-waiting" });
-  wiz.liveNote = el("p", { class: "small muted" });
-  body.append(el("div", { class: "live", role: "group", "aria-label": "Live reading" },
-    el("p", { class: "small muted", text: "Live reading" }),
-    el("p", { class: "value" }, wiz.liveNum, " ", el("span", { class: "unit", text: unit })),
-    wiz.liveState, wiz.liveNote));
-  steady();
-
-  wiz.input = null;
-  if (step.ref != null) {
-    const shown = step.micro ? String(Math.round(step.ref * 1000)) : step.ref.toFixed(2);
-    wiz.input = el("input", { id: "wiz-ref", type: "number", inputmode: "decimal", step: step.micro ? "1" : "0.01", value: shown, "aria-describedby": "wiz-ref-hint" });
-    body.append(el("div", { class: "field" },
-      el("label", { for: "wiz-ref", text: step.micro ? "Solution value, µS/cm" : "Buffer value, pH" }), wiz.input,
-      el("p", { id: "wiz-ref-hint", class: "small muted", text: plan.refHint })));
-  }
-  if (wiz.saved.length && sensor === "ph") {
-    body.append(el("p", { class: "small" }, el("button", { type: "button", class: "btn quiet", text: "Finish with " + wiz.saved.length + (wiz.saved.length === 1 ? " point" : " points"),
-      onclick: () => { wiz.finished = true; message(""); showStep(); } })));
-  }
-  go.textContent = "Save this point";
-  go.disabled = true;
-  wiz.go = save;
-  wiz.since = performance.now();
-  poll(runs);
-}
-
-// Whether the last readings agree closely enough to calibrate on.
-function steady() {
-  const s = wiz.samples, need = STEADY_COUNT;
-  const set = (status, words, note) => {
-    wiz.liveState.className = "status s-" + status;
-    wiz.liveState.replaceChildren(icon(status), words);
-    wiz.liveNote.textContent = note;
-  };
-  let ok = false, dead = false;
-  if (wiz.liveError) set("error", "Not reading", wiz.liveError);
-  else if (s.length < need) set("waiting", "Settling", "Watching the reading: " + s.length + " of " + need + " so far.");
-  else {
-    const recent = s.slice(-need), mean = recent.reduce((a, b) => a + b, 0) / need;
-    const spread = Math.max(...recent) - Math.min(...recent);
-    // Zero is right in air and nowhere else: in a solution it means the probe isn't measuring it.
-    dead = wiz.sensor === "ec" && wiz.plan.steps[wiz.at].ref != null && mean <= 0;
-    ok = !dead && spread <= STEADY[wiz.sensor](mean);
-    if (dead) set("error", "No signal", "The probe reads zero, so it isn't measuring the solution. Check that it's plugged in, that the sensing area is under the surface, and that no air is caught between the plates.");
-    else if (ok) set("good", "Steady", "The last " + need + " readings agree. You can save this point.");
-    else set("waiting", "Settling", "Still moving (the last " + need + " readings differ by " + fmt(wiz.sensor, spread) + "). Give it a moment.");
-  }
-  const waited = (performance.now() - (wiz.since || performance.now())) / 1000;
-  const go = $("wiz-go");
-  if (wiz.busy) return;
-  if (ok) { go.disabled = false; go.textContent = "Save this point"; }
-  else if (!wiz.liveError && !dead && s.length >= need && waited > GIVE_UP_WAITING_S) {
-    // A person can see what the page can't; after a fair wait the choice is theirs.
-    go.disabled = false; go.textContent = "Save anyway";
-    wiz.liveNote.textContent += " If it won't settle, stir, check for bubbles, and look at the probe; you can save anyway, but a point saved on a moving reading drifts.";
-  } else { go.disabled = true; go.textContent = "Save this point"; }
-}
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-// Keep asking for fresh readings while this step is showing. One request at
-// a time; `wiz.reading` lets a save wait for the one in flight.
-async function poll(run) {
-  while (wiz && runs === run) {
-    let pause = 600;
-    wiz.reading = post("/api/readings/" + wiz.sensor + "/read").then((r) => ({ r }), (e) => ({ e }));
-    const { r, e } = await wiz.reading;
-    if (!wiz || runs !== run) return;
-    if (r) {
-      wiz.liveError = null;
-      wiz.missed = 0;
-      wiz.samples.push(r.value);
-      wiz.liveNum.textContent = fmt(wiz.sensor, r.value);
-    } else if (e.code !== "busy") {
-      wiz.liveError = e.message;
-      wiz.samples = [];
-      pause = 3000;
-    } else if (++wiz.missed >= 2) {
-      // Twice in a row without a turn at the probe: what was seen before is too old to call steady.
-      wiz.samples = [];
-    }
-    steady();
-    await sleep(pause);
-    while (wiz && runs === run && wiz.busy) await sleep(200);
-  }
-}
-
-async function save() {
-  // This wizard and its sensor, held from here on: by the time the reading in
-  // flight returns, `wiz` may be another probe's.
-  const mine = wiz, sensor = mine.sensor, step = mine.plan.steps[mine.at], go = $("wiz-go"), run = runs;
-  let body = {};
-  if (mine.input) {
-    const typed = Number(mine.input.value);
-    const value = step.micro ? typed / 1000 : typed;
-    // As the box checks it: a pH buffer may sit on either bound, a conductivity must be above zero.
-    const low = step.micro ? value <= step.lo : value < step.lo;
-    if (mine.input.value.trim() === "" || !Number.isFinite(value) || low || value > step.hi) {
-      message("alert", step.micro ? "Enter the solution's value in µS/cm, as printed on it (for example 12880)."
-        : "Enter the buffer's pH, between " + step.lo + " and " + step.hi + ".");
-      mine.input.focus();
-      return;
-    }
-    body = { reference: value };
-  }
-  const current = () => wiz === mine && runs === run;
-  mine.busy = true;
-  go.disabled = true; go.textContent = "Saving…";
-  $("wiz-close").disabled = true;
-  message("");
-  try {
-    await mine.reading;
-    if (!current()) return;
-    const result = await post("/api/calibration/" + sensor + "/" + step.point, body, 40);
-    if (!current()) return;
-    mine.busy = false;
-    mine.saved.push(step.label);
-    mine.at++;
-    showStep();
-    message("ok", "Saved: " + step.label + "." + (result.warnings.length ? " " + result.warnings.join(" ") : ""));
-    $("wiz-title").focus();
-  } catch (e) {
-    if (!current()) return;
-    mine.busy = false;
-    message("alert", e.message);
-    steady();
-  } finally {
-    mine.busy = false;
-    $("wiz-close").disabled = false;
-  }
-}
-
-// ---- go --------------------------------------------------------------------
-
-buildRanges();
-loadReadings();
-setInterval(() => { if (!document.hidden && performance.now() - state.askedAt >= period() * 1000 - 100) loadReadings(); }, 1000);
-setInterval(() => { if (!document.hidden && state.online) showReadings(); }, 1000);
-setInterval(() => { if (!document.hidden && state.online) { loadTrends(); loadHealth(); } }, 300000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { loadReadings(); if (state.online) loadTrends(); } });
-</script>
 </body>
 </html>

@@ -4,7 +4,7 @@ title: "Local API"
 description: "The JSON API sensorsd serves on the LAN: current readings, history, calibration and health, with each route's parameters, response shape, status codes and errors, the calibration order rules, and the cross-origin and Host guards."
 status: "draft"
 generated: {"by": "claude/fable-5.2", "at": "2026-12-18T07:25:00+00:00"}
-sources: [{"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/mod.rs", "title": "crates/sensorsd/src/api/mod.rs: router, trust model, cross-origin guard"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/readings.rs", "title": "crates/sensorsd/src/api/readings.rs: current readings and read-now"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/history.rs", "title": "crates/sensorsd/src/api/history.rs: raw and bucketed history"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/calibration.rs", "title": "crates/sensorsd/src/api/calibration.rs: calibration status, points and order rules"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/health.rs", "title": "crates/sensorsd/src/api/health.rs: health"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/error.rs", "title": "crates/sensorsd/src/api/error.rs: error codes and statuses"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/tests.rs", "title": "crates/sensorsd/src/api/tests.rs: the behaviour the tests pin"}, {"resource": "./adr/0005-readings-and-publishing.md", "title": "ADR 0005: Readings, calibration and publishing"}]
+sources: [{"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/mod.rs", "title": "crates/sensorsd/src/api/mod.rs: router, trust model, cross-origin guard"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/page.rs", "title": "crates/sensorsd/src/api/page.rs: the local page's files, their types and caching"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/readings.rs", "title": "crates/sensorsd/src/api/readings.rs: current readings and read-now"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/history.rs", "title": "crates/sensorsd/src/api/history.rs: raw and bucketed history"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/calibration.rs", "title": "crates/sensorsd/src/api/calibration.rs: calibration status, points and order rules"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/health.rs", "title": "crates/sensorsd/src/api/health.rs: health"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/error.rs", "title": "crates/sensorsd/src/api/error.rs: error codes and statuses"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/tests.rs", "title": "crates/sensorsd/src/api/tests.rs: the behaviour the tests pin"}, {"resource": "./adr/0005-readings-and-publishing.md", "title": "ADR 0005: Readings, calibration and publishing"}]
 ---
 
 # Local API
@@ -13,10 +13,11 @@ sources: [{"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sens
 > running the daemon on its simulated bus (`--fake-bus`). The example
 > responses were captured that way.
 
-`sensorsd` serves one page at `/` and a JSON API under `/api/`, on
-`api.listen` ([Configuration](configuration.md); `0.0.0.0:8080` by default).
-This is the pull API of [ADR 0005](adr/0005-readings-and-publishing.md) and
-what the page itself uses.
+`sensorsd` serves its local page at `/` and a JSON API under `/api/`, on
+`api.listen` ([Configuration](configuration.md); `0.0.0.0:80` by default, so
+the page is at `http://<the box>/`). This is the pull API of
+[ADR 0005](adr/0005-readings-and-publishing.md) and what the page itself
+uses. The page's API tab shows the `GET` endpoints' answers as they come.
 
 ## Trust
 
@@ -35,11 +36,14 @@ program on the LAN, which can send any headers it likes.
   cross-origin after a preflight.
 - No CORS headers are ever sent and `OPTIONS` is answered `405`, so the
   preflight fails.
-- The page is served with a Content-Security-Policy that forbids framing it.
+- The page is served with a Content-Security-Policy that forbids framing it
+  and lets it load scripts, styles and fonts from the box alone, with nothing
+  inline.
 
 **DNS rebinding** (a page's own domain re-pointed at the box, so its
 requests count as same-origin). Every request, to the page and the API
-alike, must name the box in its `Host` header, with any port:
+alike, must name the box in its `Host` header, with any port or none (a
+browser leaves the port out when it is 80):
 
 - an IP address (`192.168.1.20`, `[fe80::1]`),
 - `localhost`,
@@ -62,6 +66,8 @@ daemon starts.
 - `{sensor}` is `ph`, `ec` or `water_temp`, and must be a probe this box has
   configured; otherwise `404 not_found`.
 - API responses carry `Cache-Control: no-store`.
+- Examples that need an address use `http://sensors.local`. With another
+  port in `api.listen`, add it: `http://sensors.local:8080`.
 - A request body may be at most 4096 bytes.
 
 ## Routes
@@ -69,6 +75,7 @@ daemon starts.
 | Method | Path | What it does |
 |---|---|---|
 | `GET` | `/` | The local page (HTML) |
+| `GET` | `/assets/{file}` | The page's stylesheet, scripts, fonts and three.js ([The page's files](#the-pages-files)) |
 | `GET` | `/api/readings` | Where every probe stands now |
 | `GET` | `/api/readings/{sensor}` | One probe's entry from the above |
 | `POST` | `/api/readings/{sensor}/read` | Read one probe now; nothing is stored |
@@ -364,3 +371,23 @@ A publisher entry:
 | `last_refusal` | The most recent refused reading, as `sensor: reason` |
 | `lag` | Readings stored after this publisher's position, including ones it will pass over |
 | `delivered`, `refused`, `dropped`, `lost` | Counts since the daemon started: taken by the consumer, refused for good, dropped as unparsable, pruned before delivery |
+
+## The page's files
+
+The page is static files built into the binary: `index.html`, a stylesheet,
+two scripts, three font files and three.js, which draws the charts. There is
+no build step, and nothing is fetched from anywhere but the box
+([ADR 0004](adr/0004-software-stack.md)); what isn't ours is listed in
+[Third-party material](third-party.md).
+
+`/` and each `/assets/{file}` answer with the file's own `Content-Type`,
+`X-Content-Type-Options: nosniff`, `Cache-Control: no-cache` and an `ETag`
+made of the daemon's version and a hash of the file. A browser keeps its
+copy and asks each time whether it still stands: a request whose
+`If-None-Match` carries that tag gets `304` with no body, so after an
+upgrade the new files are fetched once and an unchanged box sends them only
+the first time. A path that isn't one of the files is `404 not_found`, as
+JSON. The `Host` guard above applies to them as well.
+
+Without WebGL, or if three.js can't be loaded, the page draws the same
+charts as SVG and says so.

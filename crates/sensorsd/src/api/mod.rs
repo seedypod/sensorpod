@@ -1,5 +1,5 @@
 //! The box on its LAN: the pull API of ADR 0005, the calibration API, and the
-//! one static page that uses both. Everything is under `/api/` as JSON, with
+//! static page that uses both. Everything is under `/api/` as JSON, with
 //! timestamps in RFC 3339 UTC and errors as `{"error": <code>, "message": …}`.
 //!
 //! **Trust.** There is no authentication: whoever is on the LAN may read the
@@ -15,7 +15,7 @@
 //!   domain in `Host`, so every request must come under a name the box goes
 //!   by ([`Hosts`]); any other gets `421`.
 //!
-//! The page forbids being framed. None of this is a defence against a person
+//! The page forbids being framed and loads nothing from anywhere else. None of this is a defence against a person
 //! or a program on the LAN, which can send whatever headers it likes.
 //!
 //! **The bus.** Reading never depends on this module. Handlers reach the
@@ -31,6 +31,7 @@ mod calibration;
 mod error;
 mod health;
 mod history;
+mod page;
 mod readings;
 #[cfg(test)]
 mod tests;
@@ -58,8 +59,6 @@ use crate::reading::SensorKind;
 use crate::sampler::Latest;
 
 use error::ApiError;
-
-const PAGE: &str = include_str!("../../assets/index.html");
 
 /// How long a request waits for another request's turn on the bus. Each
 /// turn can itself sit behind a round of readings, a few seconds long.
@@ -233,29 +232,12 @@ pub fn router(state: ApiState) -> Router {
         .layer(middleware::from_fn(json_posts_only))
         .layer(DefaultBodyLimit::max(MAX_BODY));
     Router::new()
-        .route("/", get(page))
+        .route("/", get(page::page))
+        .route("/assets/{*path}", get(page::asset))
         .nest("/api", api)
         .fallback(no_such_endpoint)
         .layer(middleware::from_fn_with_state(state.clone(), known_hosts_only))
         .with_state(state)
-}
-
-async fn page() -> Response {
-    (
-        [
-            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-cache"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            // Everything is inline and talks only to this box; no other page may frame it.
-            (
-                header::CONTENT_SECURITY_POLICY,
-                "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; \
-                 connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-            ),
-        ],
-        PAGE,
-    )
-        .into_response()
 }
 
 async fn no_such_endpoint() -> ApiError {

@@ -2,6 +2,9 @@
 
 ## 2026-12-18
 
+- **Creation**: [Third-party material](third-party.md): three.js 0.170.0 (MIT) and the Hanken Grotesk and IBM Plex Mono fonts (OFL 1.1) vendored for the local page, with paths, versions and checksums.
+- **Update**: [ADR 0004](adr/0004-software-stack.md) amended: the local page is static files built into the binary with no build step, three.js and the fonts are vendored so nothing comes from the network, and the page is on port 80 with `CAP_NET_BIND_SERVICE` as the service's only capability.
+- **Update**: [Local API](api.md), [Configuration](configuration.md), [Display wiring](hardware/display.md) and the [implementation plan](implementation-plan.md): `api.listen` defaults to `0.0.0.0:80`; the page's files under `/assets/` with their caching; the page's tabs; running by hand needs a port above 1023.
 - **Update**: [Implementation plan](implementation-plan.md): the core track is written and open as core#335; the publisher has delivered to it from the fake bus through an outage and a revoked token; Home Assistant and HomeKit don't show external readings yet.
 - **Update**: [Configuration](configuration.md) and [Local API](api.md): `--fake-bus` refuses the default history path and `--publish` runs the publishers on simulated readings; `clock_synchronized` is `false` when the kernel can't be asked.
 - **Update**: [Local API](api.md) and [Configuration](configuration.md) after review: the `Host` allowlist and `[api] allowed_hosts`, `next_from` for walking raw history, the `reset` entry in the calibration log, `interval_s` capped at a day, the publisher url rules and that the token travels as-is, and stopping the service before `--check`.
