@@ -43,3 +43,10 @@ address = 100
 # The ST7789 display on SPI.
 [display]
 enabled = false
+# Turn SPI on first: sudo raspi-config nonint do_spi 0
+# rotation = 0                         # 0 or 180
+# backlight = true
+# page_s = 8                           # seconds each page shows
+# dc_pin = 25                          # BCM numbers; wiring in docs/hardware/display.md
+# reset_pin = 24
+# backlight_pin = 18
