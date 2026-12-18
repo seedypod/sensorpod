@@ -11,3 +11,4 @@ Format follows [seedypod/core](https://github.com/seedypod/core/tree/dev/docs/ad
 - [0007 What the box says about a reading](0007-what-the-page-is-told.md) — proposed
 - [0008 Watching a probe during calibration](0008-watching-a-probe.md) — proposed
 - [0009 Events from other systems, pulled for the charts](0009-events-from-other-systems.md) — proposed
+- [0008 Self-update from the local page](0008-self-update.md) — proposed

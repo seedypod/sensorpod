@@ -3,8 +3,8 @@ type: "Reference"
 title: "Configuration"
 description: "Every key of sensorsd's TOML config with its type, default, valid range and effect, plus the command-line flags and the paths the daemon uses on the Pi."
 status: "draft"
-generated: {"by": "claude/fable-5.2", "at": "2026-12-18T07:25:00+00:00"}
-sources: [{"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/config.rs", "title": "crates/sensorsd/src/config.rs: the config's types, defaults and validation"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/main.rs", "title": "crates/sensorsd/src/main.rs: command-line flags and logging"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/packaging/config.example.toml", "title": "packaging/config.example.toml: the config the installer writes"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/packaging/sensorsd.service", "title": "packaging/sensorsd.service: the systemd unit"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/scripts/install", "title": "scripts/install: paths, user and groups"}, {"resource": "./hardware/display.md", "title": "Display wiring"}]
+generated: {"by": "claude/fable-5.2", "at": "2026-12-18T16:00:00+00:00"}
+sources: [{"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/config.rs", "title": "crates/sensorsd/src/config.rs: the config's types, defaults and validation"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/main.rs", "title": "crates/sensorsd/src/main.rs: command-line flags and logging"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/packaging/config.example.toml", "title": "packaging/config.example.toml: the config the installer writes"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/packaging/sensorsd.service", "title": "packaging/sensorsd.service: the systemd unit"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/scripts/install", "title": "scripts/install: paths, user and groups"}, {"resource": "./hardware/display.md", "title": "Display wiring"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/packaging/sensorsd-update", "title": "packaging/sensorsd-update: the update helper and its paths"}, {"resource": "./adr/0008-self-update.md", "title": "ADR 0008: Self-update from the local page"}]
 ---
 
 # Configuration
@@ -66,6 +66,24 @@ machine, for one), set `listen` to a port above 1023, such as
 `"127.0.0.1:8080"`; otherwise the daemon logs that it can't listen and reads
 on without the page. Any other port works under the service too, and the
 display then shows it in the page's address.
+
+### `[update]`
+
+Self-update from the page's Software card ([ADR 0008](adr/0008-self-update.md),
+[Local API](api.md#update)). It needs the update helper, which
+`scripts/install` puts in place.
+
+| Key | Type | Default | Valid | |
+|---|---|---|---|---|
+| `channel` | string | `"stable"` | `"stable"` or `"dev"` | Which builds the box updates to: `stable` is the newest release, `dev` the rolling build of the `dev` branch. Nothing else can be named here; where builds come from is fixed in the helper |
+| `auto` | boolean | `false` | | `true` installs a build when a check finds one, without being asked. `sensorsd` restarts, so a round of readings can be missed. A build that had to be rolled back isn't tried again |
+| `check_interval_h` | integer | `24` | 0 to 720 | Hours between checks for a newer build: one small download from GitHub. A check that fails (no network) is tried again after an hour. `0` checks only when asked from the page |
+
+The root update helper reads `channel` from this file too, with a plainer
+parser than the daemon's. Write it as in the example, `channel = "dev"` on a
+line of its own under `[update]`; if the two ever read it differently,
+`GET /api/update` says so in `problem`. `scripts/install --channel dev` adds
+the section to a config that has none.
 
 ### `[[probes]]`
 
@@ -168,7 +186,8 @@ sensorsd [--config <path>] [--check] [--fake-bus [--publish]]
 | `--check` | Validate the config, ask each configured circuit what it is (`i`), print a line per probe, and exit: 0 if all answered as configured, 1 otherwise. No reading is taken and nothing is stored. Stop the service first: two processes on one bus garble each other's replies |
 | `--fake-bus` | Run against a simulated bus with one circuit per configured probe, as slow as the real ones. For development; works with `--check` too. The simulated readings are stored in the history as if they were real, so it refuses to start while `[history] path` is the default, `/var/lib/sensorsd/history.db`: point it somewhere else. The configured publishers are not started |
 | `--publish` | Only with `--fake-bus`: start the configured publishers anyway, so the simulated readings are posted as if they were real. For testing against a development seedypod, never one whose readings matter |
-| `--version`, `--help` | |
+| `--version` | The build: version and the commit it was built from, e.g. `sensorsd 0.1.0+989ccdc` |
+| `--help` | |
 
 Without `--fake-bus`, a build without the `hardware` feature exits with an
 error saying it can't reach an I²C bus.
@@ -184,9 +203,13 @@ finished and stored first.
 |---|---|
 | `/usr/local/bin/sensorsd` | The binary |
 | `/etc/sensorsd/config.toml` | The config; `0640 root:sensorsd`, because it holds the publisher's token |
-| `/var/lib/sensorsd/history.db` | The history, with SQLite's `-wal` and `-shm` files beside it. The only place the service writes |
+| `/var/lib/sensorsd/history.db` | The history, with SQLite's `-wal` and `-shm` files beside it. Its directory is the only place the service writes |
 | `/run/sensorsd/listen` | The address the API is bound to, such as `0.0.0.0:80`, written by the service for the [SSH login banner](login-banner.md#finding-sensorsd), which can't read the config. `0644`; kept while the service is stopped |
 | `/etc/profile.d/sensorsd-login.sh`, `/usr/local/share/sensorsd/` | The [SSH login banner](login-banner.md) |
 | `/etc/systemd/system/sensorsd.service` | The unit; runs as user `sensorsd` with groups `i2c`, `spi` and `gpio`, and one capability, `CAP_NET_BIND_SERVICE`, for port 80 |
+| `/usr/local/sbin/sensorsd-update` | The update helper: root's, started by systemd, never by the daemon ([ADR 0008](adr/0008-self-update.md)) |
+| `/etc/systemd/system/sensorsd-update.path`, `sensorsd-update.service` | The path unit that watches for the daemon's requests, and the oneshot that runs the helper as root |
+| `/var/lib/sensorsd/update-request-check`, `update-request-start` | The daemon's requests to the helper: empty of meaning beyond their names, gone as soon as the helper takes them |
+| `/var/lib/sensorsd-update/` | The helper's own directory, root's and readable by all: `status.json`, `check.json`, `check-failed.json`, `update.log`, and `previous/`, the binary and unit from before the last update |
 | `/dev/i2c-1` | The Pi's I²C bus, which the installer enables |
 | `/dev/spidev0.0` | SPI0 for the display; not enabled by the installer |
