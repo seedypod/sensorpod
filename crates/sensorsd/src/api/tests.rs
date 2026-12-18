@@ -1792,6 +1792,12 @@ async fn events_are_pulled_from_the_source_and_served_in_the_agreed_shape() {
     assert_eq!(core.asked().len(), 1, "asked again within the cache's life");
     assert_eq!(pumps["kinds"], json!(["pump"]));
     assert_eq!(pumps["events"].as_array().unwrap().len(), 1);
+    let (_, every) = b.get("/api/events?last=6h&kinds=").await;
+    assert_eq!(
+        every["kinds"],
+        json!(["light", "pump"]),
+        "an empty kinds is every kind"
+    );
     // An event is given whole when it overlaps the span, not clipped to it.
     let (_, lit) = b.get("/api/events?last=6h&kinds=light").await;
     assert_eq!(lit["events"][0]["start"], "2026-12-16T14:00:00Z");

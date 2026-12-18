@@ -435,7 +435,7 @@ their answers and serves them in the shape those sources use
 | `to` | now | RFC 3339 time |
 | `from` | `last` before `to` | RFC 3339 time; not together with `last` |
 | `last` | `24h` | As for [history](#history): `90m`, `24h`, `7d` |
-| `kinds` | every kind | Comma-separated: `light,pump`. A kind nobody has is not an error |
+| `kinds` | every kind | Comma-separated: `light,pump`. Empty is every kind. A kind nobody has is not an error |
 
 The span may be at most 400 days.
 
@@ -459,6 +459,9 @@ not clipped. `end: null` means it was still going when the source answered.
 source gave none. Events are sorted by `start`, then `kind`. `kinds` lists
 the kinds the sources reported. `truncated` is `true` when a source dropped
 its oldest events to stay within its limit, or the box did (5000 a source).
+
+A stretch with no event means the source has nothing recorded for it, not
+that the light was off: sources only report what they were watching.
 
 With no sources configured, or none answering, the reply is still `200`,
 with no events: a chart without shading is still the chart. Why a source
