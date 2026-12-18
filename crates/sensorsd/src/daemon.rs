@@ -9,6 +9,7 @@ use std::time::Duration;
 use ezo::{Delay, I2cBus};
 use tokio::sync::watch;
 
+use crate::api::{self, ApiState};
 use crate::config::Config;
 use crate::display::{
     self,
@@ -21,6 +22,8 @@ use crate::reading::ReadingSink;
 use crate::sampler::{self, Latest};
 
 const PRUNE_EVERY: Duration = Duration::from_secs(3600);
+/// How long requests in flight get to finish when the daemon stops.
+const API_DRAIN: Duration = Duration::from_secs(5);
 
 /// What `sensorsd --check` found: a line per probe, and whether all answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,13 +76,20 @@ where
 
     let (latest_tx, latest) = watch::channel(Latest::default());
 
-    // SEAM (API): spawn the HTTP server on `config.api.listen` with the history,
-    // `_latest` and a clone of `probes` (calibration goes through the handle).
-
     // Each publisher catches up from the history on its own task; none of them
     // touches the loop below. The status is for the API and the display.
     let (publish_status, _publishers) =
         publish::spawn_all(&config.publishers, history.clone(), config.interval_s);
+
+    let (stop_api, api_stopped) = tokio::sync::oneshot::channel::<()>();
+    let api_state =
+        ApiState::new(&config, history.clone(), latest.clone(), probes.clone()).with_publishers({
+            let status = publish_status.clone();
+            Arc::new(move || serde_json::json!(status.snapshot()))
+        });
+    let api = tokio::spawn(api::serve(config.api.listen, api_state, async {
+        let _ = api_stopped.await;
+    }));
 
     let display = display::spawn(
         &config,
@@ -98,6 +108,8 @@ where
         // Long enough for it to leave "stopped" on the panel.
         let _ = tokio::time::timeout(Duration::from_secs(2), display).await;
     }
+    drop(stop_api);
+    let _ = tokio::time::timeout(API_DRAIN, api).await;
     tracing::info!("stopped");
     Ok(())
 }
@@ -199,7 +211,10 @@ mod tests {
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("history.db");
-        let text = format!("{TWO_PROBES}[history]\npath = {:?}\n", path.to_str().unwrap());
+        let text = format!(
+            "{TWO_PROBES}[history]\npath = {:?}\n[api]\nlisten = \"127.0.0.1:0\"\n",
+            path.to_str().unwrap()
+        );
         let daemon = tokio::spawn(run(config(&text), bus.clone(), bus.delay(), async {
             let _ = stopped.await;
         }));

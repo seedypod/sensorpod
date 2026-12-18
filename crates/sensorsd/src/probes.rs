@@ -147,6 +147,7 @@ type Reply<T> = oneshot::Sender<T>;
 
 enum Command {
     ReadAll(Reply<Vec<Result<Reading, ProbeError>>>),
+    ReadOne(SensorKind, Reply<Result<Reading, ProbeError>>),
     Calibrate(SensorKind, CalPoint, Reply<Result<CalStatus, ProbeError>>),
     CalStatus(SensorKind, Reply<Result<CalStatus, ProbeError>>),
     Check(Reply<Vec<(SensorKind, Result<String, ProbeError>)>>),
@@ -227,6 +228,15 @@ impl ProbeHandle {
         }
     }
 
+    /// One reading from one probe, now: what a person watches settle while
+    /// calibrating. Only that circuit is touched; no temperature is sent, so
+    /// the circuit compensates with whatever the last round left it.
+    pub async fn read_one(&self, sensor: SensorKind) -> Result<Reading, ProbeError> {
+        self.request(|reply| Command::ReadOne(sensor, reply))
+            .await
+            .unwrap_or(Err(ProbeError::Stopped(sensor)))
+    }
+
     /// Store a calibration point on the sensor's circuit and return what the
     /// circuit then holds. A point the circuit doesn't have, or an
     /// implausible reference, is refused before anything is sent.
@@ -269,6 +279,7 @@ impl<B: I2cBus, D: Delay, C: Clock, T: TimeSync> Worker<B, D, C, T> {
     fn run(&mut self, command: Command) {
         match command {
             Command::ReadAll(reply) => drop(reply.send(self.read_all())),
+            Command::ReadOne(sensor, reply) => drop(reply.send(self.read_one(sensor))),
             Command::Calibrate(sensor, point, reply) => drop(reply.send(self.calibrate(sensor, point))),
             Command::CalStatus(sensor, reply) => drop(reply.send(self.cal_status(sensor))),
             Command::Check(reply) => drop(reply.send(self.check())),
@@ -327,6 +338,12 @@ impl<B: I2cBus, D: Delay, C: Clock, T: TimeSync> Worker<B, D, C, T> {
             results[i] = Some(self.read(probe, compensated, clock_synced));
         }
         results.into_iter().flatten().collect()
+    }
+
+    fn read_one(&mut self, sensor: SensorKind) -> Result<Reading, ProbeError> {
+        let probe = self.configured(sensor)?;
+        let clock_synced = self.time_sync.synchronized();
+        self.read(probe, true, clock_synced)
     }
 
     fn read(
@@ -701,6 +718,37 @@ mod tests {
                 source: EzoError::Malformed(_)
             })
         ));
+    }
+
+    #[tokio::test]
+    async fn reading_one_probe_touches_only_its_circuit() {
+        let bus = fake_bus(&WITH_RTD);
+        bus.set_value(EC, 12_880.0);
+        let probes = handle(&bus, &WITH_RTD);
+
+        let reading = probes.read_one(Ec).await.unwrap();
+        assert_eq!(
+            reading,
+            Reading {
+                sensor: Ec,
+                value: 12.88,
+                ts: start() + Duration::from_millis(900),
+                quality: Quality::Good
+            }
+        );
+        // No temperature goes out: calibration wants the circuit left alone.
+        assert_eq!(commands(&bus), [sent(EC, "R")]);
+
+        bus.set_offline(EC, true);
+        assert!(matches!(
+            probes.read_one(Ec).await,
+            Err(ProbeError::Ezo {
+                sensor: Ec,
+                source: EzoError::Bus(_)
+            })
+        ));
+        let none = handle(&bus, &BOX).read_one(WaterTemp).await;
+        assert_eq!(none, Err(ProbeError::NotConfigured(WaterTemp)));
     }
 
     #[tokio::test]
