@@ -125,7 +125,14 @@ enable_i2c() {
     echo i2c-dev > "$MODULES_CONF"
     modprobe i2c-dev 2>/dev/null || true
   fi
-  [ -e /dev/i2c-1 ] || REBOOT=1
+  [ -e /dev/i2c-1 ] || { REBOOT=1; return 0; }
+  # The node appears as root's alone and udev hands it to the i2c group a moment later.
+  command -v udevadm >/dev/null 2>&1 && udevadm settle --timeout=5 || true
+  local tries=0
+  until runuser -u "$SVC_USER" -- test -r /dev/i2c-1 -a -w /dev/i2c-1 || [ "$tries" -ge 10 ]; do
+    tries=$((tries + 1))
+    sleep 0.5
+  done
 }
 
 # Run as the service user, so it also shows that user can reach the bus and the config.
