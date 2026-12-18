@@ -19,6 +19,8 @@ pub const MAX_BATCH: usize = 1000;
 /// The longest interval between readings: a day. Past that the box isn't
 /// monitoring anything, and a number near `u64::MAX` overflows the timers.
 pub const MAX_INTERVAL_S: u64 = 86_400;
+/// Where the installed service keeps its history; `--fake-bus` refuses to write there.
+pub const DEFAULT_HISTORY_PATH: &str = "/var/lib/sensorsd/history.db";
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -149,7 +151,7 @@ fn default_batch() -> usize {
 impl Default for HistoryConfig {
     fn default() -> Self {
         Self {
-            path: "/var/lib/sensorsd/history.db".into(),
+            path: DEFAULT_HISTORY_PATH.into(),
             retention_days: 365,
         }
     }

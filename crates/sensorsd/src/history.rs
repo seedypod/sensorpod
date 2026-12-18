@@ -38,7 +38,11 @@
 //! - `synchronous=NORMAL`: fsync at checkpoints, not at every commit. A power
 //!   cut can lose the last few commits (seconds of readings), always as a
 //!   suffix, never a hole or a corrupt file. `FULL` would fsync every minute
-//!   for readings the box takes again a minute later.
+//!   for readings the box takes again a minute later. A calibration record
+//!   is the exception ([`History::record_calibration`]): it is committed with
+//!   `FULL`, one fsync for something a person does a few times a year,
+//!   because the calibration API relies on a record still being there after
+//!   a power cut (the `reset` it writes before it changes a circuit).
 //! - `busy_timeout`: a second process on the file (`sqlite3`, a backup) makes
 //!   a write wait instead of failing.
 //! - One transaction per `insert` batch, and pruning in chunks of
@@ -417,12 +421,19 @@ impl History {
     }
 
     /// Records one calibration event. `point` is the EZO point's name (`mid`,
-    /// `low`, `high`, `dry`), `clear` or `reset`.
+    /// `low`, `high`, `dry`), `clear` or `reset`. Unlike a reading, the record
+    /// is on the card when this returns (`synchronous=FULL` for this commit).
     pub fn record_calibration(&self, sensor: SensorKind, point: &str, at: DateTime<Utc>) -> Result<()> {
-        self.conn().execute(
+        let conn = self.conn();
+        conn.pragma_update(None, "synchronous", "FULL")?;
+        let recorded = conn.execute(
             "INSERT INTO calibrations (sensor, point, ts_ms) VALUES (?1, ?2, ?3)",
             params![sensor.as_str(), point, at.timestamp_millis()],
-        )?;
+        );
+        // Back to NORMAL whether or not the insert went through; its error comes first.
+        let restored = conn.pragma_update(None, "synchronous", "NORMAL");
+        recorded?;
+        restored?;
         Ok(())
     }
 
@@ -1098,6 +1109,29 @@ mod tests {
             (mode.as_str(), synchronous, version),
             ("wal", 1, MIGRATIONS.len() as i64)
         );
+    }
+
+    fn synchronous(history: &History) -> i64 {
+        history
+            .conn()
+            .pragma_query_value(None, "synchronous", |row| row.get(0))
+            .unwrap()
+    }
+
+    // That the record survives a power cut can't be shown here; this shows
+    // the FULL commit is for the calibration alone.
+    #[test]
+    fn a_calibration_record_leaves_the_history_back_at_synchronous_normal() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = History::open(&dir.path().join("history.db"), YEAR).unwrap();
+
+        history.record_calibration(Ec, "reset", at(1)).unwrap();
+        assert_eq!(synchronous(&history), 1, "NORMAL again for readings");
+        assert_eq!(history.calibrations(10).unwrap()[0].point, "reset");
+
+        history.conn().execute_batch("DROP TABLE calibrations").unwrap();
+        assert!(history.record_calibration(Ec, "dry", at(2)).is_err());
+        assert_eq!(synchronous(&history), 1, "and after a record that failed");
     }
 
     #[test]
