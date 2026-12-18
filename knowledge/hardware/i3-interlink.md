@@ -30,7 +30,7 @@ sources: [{"resource": "https://files.atlas-scientific.com/i3-interlink-datashee
 | Size | 65 × 64.5 mm overall, mounting holes on a 58 × 49 mm rectangle, 23.6 mm tall from the bottom of its header socket to the top of its pins |
 | Current | 56 mA with nothing fitted: each isolated channel draws 28 mA all the time. An isolated channel with an EZO-pH draws 44 mA, with an EZO-EC 55 mA |
 
-So the shield has **two isolated slots, not three**. The BOM and ADR 0003 describe three isolated slots; that's wrong by Atlas's datasheet and product page.
+So the shield has **two isolated slots, not three**. ADR 0003's original text said three isolated slots, which is wrong by Atlas's datasheet and product page; its 2026-12-18 amendment corrects it, and the BOM now lists two isolated slots and one that isn't.
 
 For this box it makes no practical difference:
 
