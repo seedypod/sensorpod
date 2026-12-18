@@ -37,7 +37,8 @@
 //!   [`HOLD`], state `rejected`.
 //!
 //! **Readings pruned before they were delivered** are gone: the publisher
-//! continues from what remains and logs how many it lost.
+//! continues from what remains, or from the newest id when nothing remains,
+//! and logs how many it lost.
 //!
 //! **Which readings.** A publisher says which readings it wants
 //! ([`Publisher::wants`]); the cursor moves past the others without sending
@@ -343,6 +344,10 @@ impl<P: Publisher> Runner<P> {
             Err(e) => return self.transient(format!("reading the history: {e:#}")),
         };
         let Some(&(last_id, _)) = page.last() else {
+            // Ids were given out past the cursor and none is left: all pruned.
+            if self.newest > cursor {
+                self.advance(self.newest, lag(self.newest, cursor));
+            }
             self.caught_up();
             return self.pace.poll;
         };
@@ -439,8 +444,11 @@ impl<P: Publisher> Runner<P> {
                 cursor
             }
         };
-        let page = self.history.after(cursor, self.limit)?;
+        // Before the page, so an id it counts is one the page would hold if
+        // the reading were still there; a reading stored in between has a
+        // higher id and waits for the next page.
         self.newest = self.history.last_id()?;
+        let page = self.history.after(cursor, self.limit)?;
         self.slot.update(|s| s.lag = lag(self.newest, cursor));
         Ok((cursor, page))
     }
@@ -503,12 +511,15 @@ impl<P: Publisher> Runner<P> {
     }
 
     /// Log what was refused, once per sensor and reason while it keeps
-    /// happening, and return how many readings that was.
+    /// happening, and return how many readings that was. A reading refused
+    /// twice in one answer counts once, under its first reason.
     fn note_refusals(&mut self, sent: &[Reading], refused: &[Refusal]) -> u64 {
         let mut counts: HashMap<(SensorKind, String), u64> = HashMap::new();
+        let mut seen = HashSet::new();
         let mut last = None;
         for refusal in refused {
             match sent.get(refusal.index) {
+                Some(_) if !seen.insert(refusal.index) => {}
                 Some(reading) => {
                     *counts
                         .entry((reading.sensor, refusal.reason.clone()))
@@ -538,9 +549,8 @@ impl<P: Publisher> Runner<P> {
         if last.is_some() {
             self.slot.update(|s| s.last_refusal = last);
         }
-        let total = counts.values().sum();
         self.refusals = counts.into_keys().collect();
-        total
+        seen.len() as u64
     }
 
     /// A failure only a person can fix: ask again every `hold`, cursor kept.
@@ -634,6 +644,8 @@ mod tests {
         taken: Vec<Reading>,
         /// Refuses every reading of this sensor.
         refuses: Option<SensorKind>,
+        /// Says each refusal this many times.
+        repeats: usize,
         /// Can't parse a batch with this reading in it.
         chokes_on: Option<Reading>,
         /// Answers "too large" to more readings than this.
@@ -661,6 +673,7 @@ mod tests {
                     calls: Vec::new(),
                     taken: Vec::new(),
                     refuses: None,
+                    repeats: 1,
                     chokes_on: None,
                     max: usize::MAX,
                     calibrated: HashMap::new(),
@@ -732,10 +745,11 @@ mod tests {
             let mut refused = Vec::new();
             for (index, reading) in batch.readings.iter().enumerate() {
                 if consumer.refuses == Some(reading.sensor) {
-                    refused.push(Refusal {
+                    let refusal = Refusal {
                         index,
                         reason: "another source owns this quantity".into(),
-                    });
+                    };
+                    refused.extend(std::iter::repeat_n(refusal, consumer.repeats));
                 } else {
                     consumer.taken.push(reading.clone());
                 }
@@ -867,6 +881,24 @@ mod tests {
             status.last_refusal.as_deref(),
             Some("ec: another source owns this quantity")
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_reading_refused_twice_in_one_answer_counts_once() {
+        let history = history();
+        history.insert(&rounds(0..1)).unwrap();
+        let fake = Fake::new("core", 100);
+        fake.consumer().refuses = Some(Ec);
+        fake.consumer().repeats = 3;
+        let running = run(&fake, &history);
+        sleep(POLL).await;
+
+        let status = running.status();
+        assert_eq!(
+            (status.state, status.delivered, status.refused),
+            (State::Ok, 1, 1)
+        );
+        assert!(!running.task.is_finished());
     }
 
     #[tokio::test(start_paused = true)]
@@ -1004,6 +1036,34 @@ mod tests {
         let status = running.status();
         assert_eq!((status.lost, status.delivered, status.lag), (6, 6, 0));
         assert_eq!(history.cursor("core").unwrap(), 16);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn when_everything_unread_was_pruned_the_loss_is_counted_and_nothing_is_left_waiting() {
+        let history = History::open_in_memory(DAY).unwrap();
+        history.insert(&rounds(0..5)).unwrap();
+        history.set_cursor("core", 4).unwrap();
+        assert_eq!(history.prune(start() + 10 * DAY).unwrap(), 10);
+
+        let fake = Fake::new("core", 50);
+        let running = run(&fake, &history);
+        sleep(POLL).await;
+
+        assert!(fake.calls().is_empty());
+        let status = running.status();
+        assert_eq!((status.state, status.lost, status.lag), (State::Ok, 6, 0));
+        assert_eq!(history.cursor("core").unwrap(), 10);
+
+        // The next reading is delivered, and the loss isn't counted again.
+        let next = Reading {
+            ts: start() + 10 * DAY,
+            ..reading(Ph, 0)
+        };
+        history.insert(std::slice::from_ref(&next)).unwrap();
+        sleep(POLL + POLL).await;
+        assert_eq!(fake.taken(), [next]);
+        let status = running.status();
+        assert_eq!((status.lost, status.delivered, status.lag), (6, 1, 0));
     }
 
     #[tokio::test(start_paused = true)]
