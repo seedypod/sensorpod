@@ -25,6 +25,7 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 axum = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rppal = "0.22"
+tempfile = "3"
 
 [profile.release]
 opt-level = "z"
