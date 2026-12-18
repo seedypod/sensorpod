@@ -10,3 +10,5 @@ pub mod probes;
 pub mod publish;
 pub mod reading;
 pub mod sampler;
+pub mod update;
+pub mod version;

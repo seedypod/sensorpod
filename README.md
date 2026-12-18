@@ -31,15 +31,28 @@ The full parts list, with prices and calibration supplies, is in
 On a Raspberry Pi running Raspberry Pi OS (64-bit):
 
 ```sh
-curl -fsSL https://github.com/seedypod/sensors/releases/latest/download/install | sudo bash
+curl -fsSL https://github.com/seedypod/sensors/releases/download/dev-latest/install | sudo bash
 ```
 
-There is no release yet, so this doesn't work until the first one is cut
-from `main`. The installer puts `sensorsd` in `/usr/local/bin`, writes
-`/etc/sensorsd/config.toml` if there isn't one, enables I²C and starts the
-service. The local page is then at `http://<the Pi>/` (port 80). An SSH
-login to the box opens with a logo and its live readings, calibration and
-health ([SSH login banner](docs/login-banner.md)).
+That installs the newest build of the `dev` branch and has the box follow
+it. There is no stable release yet; once the first is cut from `main`,
+`…/releases/latest/download/install` installs that instead. The installer
+puts `sensorsd` in `/usr/local/bin`, writes `/etc/sensorsd/config.toml` if
+there isn't one, enables I²C and starts the service. The local page is then
+at `http://<the Pi>/` (port 80). An SSH login to the box opens with a logo
+and its live readings, calibration and health
+([SSH login banner](docs/login-banner.md)).
+
+## Update
+
+After that one install the box updates itself: on its page, **Settings**,
+then **Software**, shows the build it runs and the newest on its channel,
+with a button to check and one to install. A new build is downloaded from
+this repository's releases, checked, swapped in, and taken out again if it
+doesn't come up healthy. `[update]` in the config picks the channel
+(`stable` or `dev`) and whether updates install by themselves
+([Configuration](docs/configuration.md#update)); how it works and who is
+trusted with what is in [ADR 0011](docs/adr/0011-self-update.md).
 
 ## Develop
 

@@ -28,6 +28,16 @@ listen = "0.0.0.0:80"
 # If you reach it by another name (your own DNS, a reverse proxy), list that name:
 # allowed_hosts = ["sensors.example.net"]
 
+# Updates, from the Software card on the page's Settings tab (docs/adr/0011-self-update.md).
+[update]
+# "stable" follows releases; "dev" follows the rolling build of the dev branch.
+# Keep this line in this form, on its own: the update helper reads it too.
+channel = "stable"
+# true installs a newer build when a check finds one, without being asked.
+auto = false
+# Hours between checks for a newer build; 0 checks only when you press the button.
+check_interval_h = 24
+
 # One block per EZO circuit on the shield. `address` is the circuit's I²C address
 # in decimal, and defaults to Atlas's: ph 99 (0x63), ec 100 (0x64), water_temp 102 (0x66).
 [[probes]]

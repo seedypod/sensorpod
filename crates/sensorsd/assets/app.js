@@ -6,6 +6,7 @@ import { Chart, loadThree } from "./chart.js";
 import { $, el, icon, api, meta, fmt, ago, span, day, clock, why, TABS, LIMITS, state, on } from "./util.js";
 import { loadCalibration } from "./calibrate.js";
 import { showSettings } from "./settings.js";
+import { loadUpdate, updating, watching } from "./update.js";
 import { buildApi, showApi, fillApiSensors, tickApi } from "./api.js";
 
 const RANGES = [
@@ -78,6 +79,8 @@ const sentence = (text) => (text.startsWith("pH") ? text : text.charAt(0).toUppe
 function verdict() {
   const data = state.readings;
   if (state.online === false) {
+    // sensorsd restarts in the middle of an update; that silence is expected.
+    if (updating()) return { tone: "quiet", icon: "waiting", title: "The box is restarting to finish an update", more: "This page carries on by itself when it answers." };
     const last = state.answeredAt ? "The last answer was at " + clock(state.answeredAt) + ", " + ago((Date.now() - state.answeredAt) / 1000) + ". " : "";
     return { tone: "quiet", icon: "lost", title: "Lost contact with the box", more: last + "Trying again every " + LIMITS.retryLostS + " seconds." };
   }
@@ -248,7 +251,7 @@ async function loadReadings() {
     showReadings();
     for (const r of data.readings) arrived(state.cards[r.sensor], r, now);
     showReadings();
-    if (back) { loadTrends(); loadHours(); loadCalibration(); loadHealth(); }
+    if (back) { loadTrends(); loadHours(); loadCalibration(); loadHealth(); loadUpdate(); }
     // One question per reading: ask again just after the box is due to have read, and
     // sooner only if this answer had nothing new in it.
     const newest = Math.max(0, ...data.readings.map((r) => (r.ts ? Date.parse(r.ts) : 0)));
@@ -446,7 +449,7 @@ function showTab() {
   if (tab === "readings") charts().then(() => Object.values(state.cards).forEach((c) => c.chart.draw()));
   if (!state.online) return;
   if (tab === "calibration") loadCalibration();
-  if (tab === "settings") loadHealth();
+  if (tab === "settings") { loadHealth(); loadUpdate(); }
   if (tab === "api") showApi();
 }
 
@@ -470,8 +473,10 @@ async function go() {
     showReadings();
     if (state.online && state.tab === "api") tickApi();
   }, 1000);
-  setInterval(() => { if (seen() && state.online && state.tab === "settings") loadHealth(); }, 10000);
-  setInterval(() => { if (seen() && state.online) { loadTrends(); loadHealth(); } }, 300000);
+  setInterval(() => { if (seen() && state.online && state.tab === "settings") { loadHealth(); loadUpdate(); } }, 10000);
+  setInterval(() => { if (seen() && state.online) { loadTrends(); loadHealth(); loadUpdate(); } }, 300000);
+  // An update or a check in progress is followed closely, through the restart in the middle of it.
+  setInterval(() => { if (seen() && watching()) loadUpdate(); }, 1000);
   document.addEventListener("visibilitychange", () => { if (seen()) { loadReadings(); if (state.online) loadTrends(); } });
   // The charts take their colours from the page's, which follow the system's light or dark.
   window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => Object.values(state.cards).forEach((c) => drawChart(c)));

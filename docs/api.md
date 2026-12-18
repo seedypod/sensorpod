@@ -1,10 +1,10 @@
 ---
 type: "API reference"
 title: "Local API"
-description: "The JSON API sensorsd serves on the LAN: current readings, history, calibration and health, with each route's parameters, response shape, status codes and errors, the calibration order rules, and the cross-origin and Host guards."
+description: "The JSON API sensorsd serves on the LAN: current readings, history, calibration, health and self-update, with each route's parameters, response shape, status codes and errors, the calibration order rules, and the cross-origin and Host guards."
 status: "draft"
-generated: {"by": "claude/fable-5.2", "at": "2026-12-18T07:25:00+00:00"}
-sources: [{"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/mod.rs", "title": "crates/sensorsd/src/api/mod.rs: router, trust model, cross-origin guard"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/page.rs", "title": "crates/sensorsd/src/api/page.rs: the local page's files, their types and caching"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/readings.rs", "title": "crates/sensorsd/src/api/readings.rs: current readings and read-now"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/history.rs", "title": "crates/sensorsd/src/api/history.rs: raw and bucketed history"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/calibration.rs", "title": "crates/sensorsd/src/api/calibration.rs: calibration status, points and order rules"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/health.rs", "title": "crates/sensorsd/src/api/health.rs: health"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/error.rs", "title": "crates/sensorsd/src/api/error.rs: error codes and statuses"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/tests.rs", "title": "crates/sensorsd/src/api/tests.rs: the behaviour the tests pin"}, {"resource": "./adr/0005-readings-and-publishing.md", "title": "ADR 0005: Readings, calibration and publishing"}]
+generated: {"by": "claude/fable-5.2", "at": "2026-12-18T16:00:00+00:00"}
+sources: [{"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/mod.rs", "title": "crates/sensorsd/src/api/mod.rs: router, trust model, cross-origin guard"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/page.rs", "title": "crates/sensorsd/src/api/page.rs: the local page's files, their types and caching"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/readings.rs", "title": "crates/sensorsd/src/api/readings.rs: current readings and read-now"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/history.rs", "title": "crates/sensorsd/src/api/history.rs: raw and bucketed history"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/calibration.rs", "title": "crates/sensorsd/src/api/calibration.rs: calibration status, points and order rules"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/health.rs", "title": "crates/sensorsd/src/api/health.rs: health"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/error.rs", "title": "crates/sensorsd/src/api/error.rs: error codes and statuses"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/tests.rs", "title": "crates/sensorsd/src/api/tests.rs: the behaviour the tests pin"}, {"resource": "./adr/0005-readings-and-publishing.md", "title": "ADR 0005: Readings, calibration and publishing"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/update.rs", "title": "crates/sensorsd/src/api/update.rs: the update routes"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/update.rs", "title": "crates/sensorsd/src/update.rs: what GET /api/update reports"}, {"resource": "./adr/0011-self-update.md", "title": "ADR 0011: Self-update from the local page"}]
 ---
 
 # Local API
@@ -25,7 +25,9 @@ that endpoint. It sends no `POST`.
 ## Trust
 
 There is no authentication. Anyone who can reach the box on the LAN can read
-it and calibrate it. Don't expose the port beyond the LAN.
+it, calibrate it, and have it install the official build for its configured
+update channel ([Update](#update)); nothing else can be installed that way.
+Don't expose the port beyond the LAN.
 
 Two guards keep a web page from somewhere else, open in a browser on the
 LAN, from using the box behind its owner's back. Neither stops a person or a
@@ -90,6 +92,9 @@ daemon starts.
 | `POST` | `/api/calibration/{sensor}/{point}` | Store a calibration point, or clear the calibration |
 | `GET` | `/api/events` | When the light was on and the pump ran, pulled from the configured event sources |
 | `GET` | `/api/health` | Version, uptime, probes, history, publishers, event sources |
+| `GET` | `/api/update` | The build running, the channel's newest, and how the last update went |
+| `POST` | `/api/update/check` | Ask the update helper to look for a newer build |
+| `POST` | `/api/update/start` | Ask the update helper to install the channel's newest build |
 | `GET` | `/api/login-summary` | What the SSH login banner shows, flat, without going to the probes |
 
 ## Errors
@@ -106,7 +111,7 @@ person:
 | 400 | `bad_request` | A query parameter, body or calibration reference that can't be used; a body over 4096 bytes |
 | 404 | `not_found` | No such endpoint, a sensor this box doesn't have, a point the sensor doesn't have, calibrating `water_temp` |
 | 405 | `method_not_allowed` | The path exists but not with that method |
-| 409 | `busy` | Another request has held the probes for more than 10 s; try again |
+| 409 | `busy` | Another request has held the probes for more than 10 s; try again. Or, on the update routes, an update is already queued or running |
 | 409 | `out_of_order` | A calibration point asked for before the one it depends on |
 | 415 | `unsupported_media_type` | A `POST` without `Content-Type: application/json` |
 | 421 | `unknown_host` | The request's `Host` isn't a name the box goes by ([Trust](#trust)) |
@@ -114,6 +119,8 @@ person:
 | 500 | `internal` | A calibration step stopped unexpectedly; check the calibration state |
 | 502 | `probe_unavailable` | The circuit didn't answer, or gave an answer the box can't use |
 | 503 | `probe_unavailable` | The circuit was still busy, or the daemon has stopped talking to its probes; waiting can help |
+| 500 | `update_failed` | The box couldn't leave its request for the update helper, or read the helper's state |
+| 503 | `update_unavailable` | The update helper isn't installed on this box; run `scripts/install` on it once |
 | 502, or the status of the failed query | `unconfirmed` | A calibration point was sent but the box can't tell whether it was stored; repeat the step |
 
 ## Readings
@@ -538,11 +545,122 @@ The calibration is the box's to change ([ADR 0005](adr/0005-readings-and-publish
 so the remembered point count only goes wrong if something else writes to a
 circuit, and then for at most ten minutes.
 
+## Update
+
+The box updates itself: the page's Software card, under Settings, uses these
+three routes. What happens behind them, and who is trusted with what, is
+[ADR 0011](adr/0011-self-update.md). In short: the daemon has no privileges
+and only leaves a request; a root helper downloads the official build for
+the channel in the config's `[update]` section
+([Configuration](configuration.md#update)), checks it, swaps it in, and puts
+the previous build back if the new one doesn't answer `GET /api/health`.
+
+Neither `POST` takes parameters, and a body is ignored. A request can't name
+a channel, a version or a place to download from, so the most a caller can
+cause is the configured channel's official build being installed.
+
+### `GET /api/update`
+
+```json
+{
+  "available": true,
+  "current": {
+    "version": "0.1.0",
+    "commit": "3333333333333333333333333333333333333333",
+    "build": "0.1.0+3333333"
+  },
+  "channel": "dev",
+  "auto": false,
+  "check_interval_h": 24,
+  "latest": {
+    "version": "0.1.0",
+    "commit": "3333333333333333333333333333333333333333",
+    "build": "0.1.0+3333333",
+    "built": "2026-12-18T20:53:44Z",
+    "checked": "2026-12-18T20:56:19Z"
+  },
+  "update_available": false,
+  "check": {
+    "running": false,
+    "at": "2026-12-18T20:56:19Z",
+    "error": null
+  },
+  "state": "idle",
+  "running": false,
+  "last": {
+    "state": "done",
+    "at": "2026-12-18T20:56:31Z",
+    "channel": "dev",
+    "from": {
+      "version": "0.1.0",
+      "commit": "2222222"
+    },
+    "to": {
+      "version": "0.1.0",
+      "commit": "3333333333333333333333333333333333333333"
+    },
+    "code": null,
+    "message": "updated to 0.1.0+3333333"
+  },
+  "problem": null
+}
+```
+
+| Field | |
+|---|---|
+| `available` | Whether this box can update itself: the helper is installed. `false` on a box installed before the helper existed, and on a development machine |
+| `current` | The build answering: `version`, the full `commit` it was built from (`null` if the build doesn't know), and `build`, which is what `sensorsd --version` prints |
+| `channel`, `auto`, `check_interval_h` | The config's `[update]` section |
+| `latest` | The channel's newest build as of the last check that got through, with `built` (when CI built it) and `checked` (when the box saw it); `null` before the first one, and after the channel is changed |
+| `update_available` | `latest` is a different commit from `current`. Different, not newer: the published build is the one to run |
+| `check` | The last attempt to check: `running` while one is under way, `at`, and `error` when it didn't get through (no network, no build on the channel yet). A failed check keeps the `latest` it had |
+| `state` | `idle`; `queued` (asked for, the helper hasn't begun); or the helper's step: `downloading`, `verifying`, `swapping`, `starting`, `health`, `rolling-back` |
+| `running` | `state` isn't `idle` |
+| `last` | The helper's account of the run in progress or the last one, or `null`: `state` (a step, or how it ended), `at`, `channel`, `from` and `to` (each a `version` and `commit`; `from`'s commit is the short one), `code` and `message` |
+| `problem` | Something about the update machinery that needs a person, or `null` |
+
+How a run ends, in `last.state`:
+
+| `last.state` | |
+|---|---|
+| `done` | The new build is running and answered its health check |
+| `refused` | Nothing on the box changed or restarted. `code` says why: `up_to_date`, `offline`, `no_release` (the channel has no build yet), `download`, `checksum` (a file doesn't match the release's manifest), `wrong_build`, `arch`, `not_installed`, `manifest`, `internal` |
+| `rolled-back` | The new build was put in place and taken out again, and the previous one is running. `code` is `unhealthy` (it didn't answer within 90 s), `swap`, `interrupted`, or `manual` (`sudo sensorsd-update --rollback` on the box) |
+| `rollback-failed` | The same, but the previous build isn't answering either; the box needs a look (`journalctl -u sensorsd`) |
+| `interrupted` | The helper stopped reporting part-way for 15 minutes, as after a power cut |
+
+While an update restarts `sensorsd`, these routes don't answer for a few
+seconds; a rollback is a second restart. Keep asking: `state` returns to
+`idle` and `last` says how it went. If `current.build` has changed, the page
+you hold is the old build's and should be reloaded; the local page does that
+by itself.
+
+### `POST /api/update/check`
+
+Leaves the request and answers `202` with the same body as
+`GET /api/update`, where `check.running` is now `true`. The result shows
+there within a few seconds: `latest` and `check.at` on success,
+`check.error` otherwise. If the helper hasn't taken the request after two
+minutes it is dropped.
+
+### `POST /api/update/start`
+
+Leaves the request and answers `202` with the same body, `state: "queued"`.
+The helper checks the channel itself, so this works without a check first;
+when there is nothing to install it ends as `refused` with `up_to_date`.
+
+Both answer `409 busy` while an update is queued or running, and
+`503 update_unavailable` on a box without the helper.
+
+```sh
+curl -X POST -H 'Content-Type: application/json' http://sensors.local/api/update/start
+```
+
 ## The page's files
 
 The page is static files built into the binary: `index.html`, a stylesheet,
 one script per view (`app.js` for the shell and Readings, `calibrate.js`,
-`settings.js`, `api.js`, with what they share in `util.js`), the charts
+`settings.js`, `update.js`, `api.js`, with what they share in `util.js`), the charts
 (`chart.js` lays a chart out, `chart-gl.js` and `chart-svg.js` draw it),
 `logo.svg`, three font files and three.js, which draws the charts.
 `logo.svg` is the page's whole logo slot: the mark beside the name (the

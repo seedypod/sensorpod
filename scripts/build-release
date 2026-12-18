@@ -1,38 +1,83 @@
 #!/usr/bin/env bash
-# Builds a release's assets into release-assets/. semantic-release runs this once
-# it knows the version (.releaserc.json), so `sensorsd --version` matches the tag.
-# Usage: scripts/build-release <version>    e.g. scripts/build-release 1.2.3
+# Builds a release's assets into release-assets/: the binary, the files the installer and the
+# update helper lay down, and the manifest that names each with its SHA-256 (ADR 0011).
+# Usage: scripts/build-release <version>   a release from main, e.g. scripts/build-release 1.2.3;
+#                                          semantic-release runs this once it knows the version
+#                                          (.releaserc.json), so `sensorsd --version` matches the tag
+#        scripts/build-release dev         the rolling build of the dev branch (dev-release.yml):
+#                                          the version stays the workspace's, the commit tells builds apart
+#   --binary <path>   package this sensorsd instead of building one (for the update tests);
+#                     with it, SENSORSD_COMMIT names the commit the binary was built with
 set -euo pipefail
 
-version="${1:?usage: scripts/build-release <version>}"
+what="${1:?usage: scripts/build-release <version>|dev [--binary <path>]}"
+prebuilt=""
+if [ "${2:-}" = --binary ]; then prebuilt="${3:?--binary needs the path to a sensorsd binary}"; fi
 target=aarch64-unknown-linux-gnu
 binary="sensorsd-$target"
 cd "$(dirname "$0")/.."
 
 # The workspace version is the one line of Cargo.toml that starts with `version`.
-# Stamped in the working tree only; nothing commits it.
 if [ "$(grep -c '^version = "' Cargo.toml)" -ne 1 ]; then
   echo "build-release: expected one workspace version line in Cargo.toml" >&2
   exit 1
 fi
-sed -i.bak "s/^version = \".*\"/version = \"$version\"/" Cargo.toml
-rm -f Cargo.toml.bak
-cargo metadata --no-deps --format-version 1 \
-  | jq -e --arg v "$version" '.packages[] | select(.name == "sensorsd") | .version == $v' >/dev/null \
-  || { echo "build-release: sensorsd isn't at $version after stamping Cargo.toml" >&2; exit 1; }
+if [ "$what" = dev ]; then
+  channel=dev
+  version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)"
+else
+  channel=stable
+  version="$what"
+  if [ -z "$prebuilt" ]; then
+    # Stamped in the working tree only; nothing commits it.
+    sed -i.bak "s/^version = \".*\"/version = \"$version\"/" Cargo.toml
+    rm -f Cargo.toml.bak
+    cargo metadata --no-deps --format-version 1 \
+      | jq -e --arg v "$version" '.packages[] | select(.name == "sensorsd") | .version == $v' >/dev/null \
+      || { echo "build-release: sensorsd isn't at $version after stamping Cargo.toml" >&2; exit 1; }
+  fi
+fi
 
-cross build --release --target "$target" -p sensorsd --features hardware
+# The commit goes into the binary (crates/sensorsd/build.rs) and the manifest: it is how a box
+# tells whether the channel has a build other than the one it runs.
+commit="${SENSORSD_COMMIT:-$(git rev-parse HEAD)}"
+[[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "build-release: $commit isn't a full commit hash" >&2; exit 1; }
+export SENSORSD_COMMIT="$commit"
+
+if [ -z "$prebuilt" ]; then
+  cross build --release --target "$target" -p sensorsd --features hardware
+  prebuilt="target/$target/release/sensorsd"
+fi
 
 rm -rf release-assets
 mkdir release-assets
-cp "target/$target/release/sensorsd" "release-assets/$binary"
+cp "$prebuilt" "release-assets/$binary"
 # scripts/install refuses a binary it can't check.
 (cd release-assets && sha256sum "$binary" > "$binary.sha256")
 cp packaging/sensorsd.service packaging/config.example.toml release-assets/
 # The SSH login banner, which scripts/install lays down from the release.
 cp scripts/login-logo/login-logo scripts/login-logo/login-stats scripts/login-logo/logo.frames \
   scripts/login-logo/sensorsd-login.sh release-assets/
-# A release's installer installs that release.
-sed "s/^STAMPED_VERSION=\"\"\$/STAMPED_VERSION=\"v$version\"/" scripts/install > release-assets/install
-grep -q "^STAMPED_VERSION=\"v$version\"\$" release-assets/install \
-  || { echo "build-release: couldn't stamp the version into scripts/install" >&2; exit 1; }
+cp packaging/sensorsd-update packaging/sensorsd-update.service packaging/sensorsd-update.path release-assets/
+# A release's installer installs that release; the dev build's installs the dev build and follows it.
+if [ "$channel" = dev ]; then
+  sed 's/^STAMPED_CHANNEL=""$/STAMPED_CHANNEL="dev"/' scripts/install > release-assets/install
+  grep -q '^STAMPED_CHANNEL="dev"$' release-assets/install \
+    || { echo "build-release: couldn't stamp the channel into scripts/install" >&2; exit 1; }
+else
+  sed "s/^STAMPED_VERSION=\"\"\$/STAMPED_VERSION=\"v$version\"/" scripts/install > release-assets/install
+  grep -q "^STAMPED_VERSION=\"v$version\"\$" release-assets/install \
+    || { echo "build-release: couldn't stamp the version into scripts/install" >&2; exit 1; }
+fi
+
+# What the update helper and the installer check their downloads against. The helper refuses a
+# release without it, and installs nothing the manifest doesn't name.
+(
+  cd release-assets
+  printf 'format 1\nversion %s\ncommit %s\nchannel %s\nbuilt %s\n' \
+    "$version" "$commit" "$channel" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  for file in "$binary" sensorsd.service sensorsd-update sensorsd-update.service sensorsd-update.path \
+    config.example.toml install; do
+    printf 'sha256 %s  %s\n' "$(sha256sum "$file" | cut -d' ' -f1)" "$file"
+  done
+) > release-assets/sensorsd-manifest.txt

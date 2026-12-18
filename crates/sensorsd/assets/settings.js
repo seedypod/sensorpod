@@ -1,6 +1,7 @@
 // Settings: what the box says about itself.
 
 import { $, el, meta, fmt, span, bytes, moment, state, rowline, panel, flag } from "./util.js";
+import { softwarePanel } from "./update.js";
 
 const PUBLISHER = {
   ok: ["", "Delivering"], backing_off: ["warn", "Retrying"], unauthorized: ["bad", "Token refused"],
@@ -56,7 +57,7 @@ export function showSettings() {
         el("p", { class: "hint", text: s.last_success ? "last answered " + moment(s.last_success) : s.state === "idle" ? "not asked yet: it is asked when a chart is shown" : "hasn't answered yet" }),
         s.last_error ? el("p", { class: "hint", text: "Last error: " + s.last_error }) : null),
       flag(s.state === "failing" ? "warn" : s.state === "idle" ? "off" : "", s.state === "failing" ? "Not answering" : s.state === "idle" ? "Idle" : "Answering"))));
-  const config = el("p", { class: "hint" }, "Nothing is changed from this page. The settings are in ",
+  const config = el("p", { class: "hint" }, "Apart from installing an update, nothing is changed from this page. The settings are in ",
     el("code", { class: "mono", text: "/etc/sensorsd/config.toml" }), " on the box, read when sensorsd starts.");
-  root.replaceChildren(box, probes, history, publishers, sources, config);
+  root.replaceChildren(box, softwarePanel(), probes, history, publishers, sources, config);
 }
