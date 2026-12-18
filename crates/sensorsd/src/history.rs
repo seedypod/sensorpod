@@ -8,7 +8,9 @@
 //! as integer milliseconds UTC so comparisons are exact and served by the
 //! `(sensor, ts_ms)` index. The two orders usually agree, but the Pi has no
 //! RTC and the clock steps when NTP syncs after boot, so nothing here assumes
-//! readings arrive in time order. Timestamps are truncated to the millisecond.
+//! readings arrive in time order. Timestamps are truncated to the millisecond,
+//! and a query's bounds are rounded up to it, so `from <= ts < to` selects
+//! exactly the stored timestamps inside the interval that was asked for.
 //!
 //! **Cursors.** A publisher's cursor is the id of the last row it delivered,
 //! 0 before its first. Ids are written without gaps, so a gap in the ids a
@@ -163,6 +165,8 @@ pub struct History {
     /// For the reads that can be long. The same connection as `conn` in memory.
     reader: Arc<Mutex<Connection>>,
     retention: Duration,
+    /// Why the reading loop's last round couldn't be stored, until one is.
+    store_error: Arc<Mutex<Option<String>>>,
 }
 
 impl History {
@@ -202,6 +206,7 @@ impl History {
             reader: conn.clone(),
             conn,
             retention,
+            store_error: Arc::default(),
         })
     }
 
@@ -276,12 +281,7 @@ impl History {
              ORDER BY ts_ms, id LIMIT ?4",
         )?;
         let rows = stmt.query_map(
-            params![
-                sensor.as_str(),
-                from.timestamp_millis(),
-                to.timestamp_millis(),
-                sql_limit(limit)
-            ],
+            params![sensor.as_str(), ceil_ms(from), ceil_ms(to), sql_limit(limit)],
             reading_columns,
         )?;
         rows.map(|row| row?).collect()
@@ -289,9 +289,9 @@ impl History {
 
     /// A sensor's readings with `from <= ts < to` reduced to at most
     /// `max_buckets` points, oldest first. The span is cut into equal buckets
-    /// of `ceil((to - from) / max_buckets)` milliseconds starting at `from`;
-    /// buckets with no readings are left out, so a gap in the data is a gap
-    /// in the result.
+    /// of `ceil((to - from) / max_buckets)` milliseconds starting at `from`,
+    /// both bounds first rounded up to the millisecond; buckets with no
+    /// readings are left out, so a gap in the data is a gap in the result.
     pub fn buckets(
         &self,
         sensor: SensorKind,
@@ -299,7 +299,7 @@ impl History {
         to: DateTime<Utc>,
         max_buckets: usize,
     ) -> Result<Vec<Bucket>> {
-        let (from_ms, to_ms) = (from.timestamp_millis(), to.timestamp_millis());
+        let (from_ms, to_ms) = (ceil_ms(from), ceil_ms(to));
         if to_ms <= from_ms {
             return Ok(Vec::new());
         }
@@ -454,9 +454,12 @@ impl History {
         rows.map(|row| row?).collect()
     }
 
-    /// Counts for the health endpoint. Counting rows walks the whole index.
+    /// Counts for the health endpoint, all from one snapshot, so a prune
+    /// running beside it can't leave a count without its bounds. Counting
+    /// rows walks the whole index.
     pub fn stats(&self) -> Result<Stats> {
-        let conn = self.reader();
+        let mut reader = self.reader();
+        let conn = reader.transaction()?;
         let rows: i64 = conn.query_row("SELECT count(*) FROM readings", [], |row| row.get(0))?;
         let (oldest, newest): (Option<i64>, Option<i64>) = conn.query_row(
             &format!(
@@ -490,9 +493,24 @@ impl History {
     }
 }
 
+impl History {
+    /// Why the reading loop's last round couldn't be stored: `None` once a
+    /// round has been, and before the first. While it's set the box is
+    /// reading but keeping no history, which reading the history can't show.
+    pub fn store_error(&self) -> Option<String> {
+        self.store_error
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
 impl ReadingSink for History {
     fn store(&self, readings: &[Reading]) -> Result<()> {
-        self.insert(readings)
+        let stored = self.insert(readings);
+        *self.store_error.lock().unwrap_or_else(PoisonError::into_inner) =
+            stored.as_ref().err().map(|e| format!("{e:#}"));
+        stored
     }
 }
 
@@ -514,6 +532,12 @@ fn migrate(conn: &mut Connection) -> Result<()> {
 
 fn sql_limit(limit: usize) -> i64 {
     i64::try_from(limit).unwrap_or(i64::MAX)
+}
+
+/// The first whole millisecond at or after `t`: the bound that keeps
+/// `from <= ts` and `ts < to` true for timestamps stored in milliseconds.
+fn ceil_ms(t: DateTime<Utc>) -> i64 {
+    t.timestamp_millis() + i64::from(!t.timestamp_subsec_nanos().is_multiple_of(1_000_000))
 }
 
 fn from_ms_utc(ms: i64) -> Result<DateTime<Utc>> {
@@ -960,6 +984,49 @@ mod tests {
         let sink: &dyn ReadingSink = &history;
         sink.store(&[reading(Ph, 6.0, 0)]).unwrap();
         assert_eq!(history.clone().latest().unwrap(), vec![reading(Ph, 6.0, 0)]);
+    }
+
+    #[test]
+    fn a_round_that_could_not_be_stored_is_remembered_until_one_is() {
+        let history = memory();
+        let sink: &dyn ReadingSink = &history;
+        assert_eq!(history.store_error(), None);
+
+        assert!(sink.store(&[reading(Ph, f64::NAN, 0)]).is_err());
+        let error = history.clone().store_error().unwrap();
+        assert!(error.contains("storing a ph reading"), "{error}");
+        // Reading the history still works, which is why this is kept apart.
+        assert!(history.stats().is_ok());
+
+        sink.store(&[reading(Ph, 6.0, 1)]).unwrap();
+        assert_eq!(history.store_error(), None);
+    }
+
+    #[test]
+    fn bounds_finer_than_a_millisecond_keep_the_interval_they_describe() {
+        let history = memory();
+        let ms = |n: i64| at(0) + chrono::Duration::milliseconds(n);
+        let us = |n: i64| at(0) + chrono::Duration::microseconds(n);
+        let stored = |value: f64, n: i64| Reading {
+            ts: ms(n),
+            ..reading(Ph, value, 0)
+        };
+        history
+            .insert(&[stored(0.0, 0), stored(1.0, 1), stored(2.0, 2)])
+            .unwrap();
+
+        // 0.9 ms to 1.1 ms holds the reading at 1 ms and not the one at 0.
+        assert_eq!(values(&history.range(Ph, us(900), us(1100), 10).unwrap()), [1.0]);
+        assert_eq!(values(&history.range(Ph, us(1), us(2000), 10).unwrap()), [1.0]);
+        assert_eq!(
+            values(&history.range(Ph, ms(0), us(2001), 10).unwrap()),
+            [0.0, 1.0, 2.0]
+        );
+
+        let buckets = history.buckets(Ph, us(900), us(2100), 1).unwrap();
+        assert_eq!(buckets.len(), 1);
+        assert_eq!((buckets[0].start, buckets[0].count), (ms(1), 2));
+        assert!(history.buckets(Ph, us(100), us(900), 4).unwrap().is_empty());
     }
 
     #[test]
