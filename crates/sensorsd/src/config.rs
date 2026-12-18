@@ -16,6 +16,10 @@ use crate::reading::SensorKind;
 /// The most readings core's ingest endpoint takes in one request (core ADR 0033).
 pub const MAX_BATCH: usize = 1000;
 
+/// The longest interval between readings: a day. Past that the box isn't
+/// monitoring anything, and a number near `u64::MAX` overflows the timers.
+pub const MAX_INTERVAL_S: u64 = 86_400;
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -88,9 +92,18 @@ pub struct SeedypodConfig {
 
 /// A secret from the config. `Debug` never shows it, so a config can be
 /// logged or put in an error whole; [`Token::expose`] is the one way to it.
-#[derive(Clone, PartialEq, Eq, Deserialize)]
-#[serde(transparent)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Token(String);
+
+/// Where and why the file didn't parse. It carries the parser's message and
+/// the position, never the line itself, which `toml` would print: the line
+/// with the mistake may be the one with a token on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseError {
+    message: String,
+    /// Line and column, from 1.
+    at: Option<(usize, usize)>,
+}
 
 /// The ST7789 on SPI0 (CE0). The pins are BCM GPIO numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -116,7 +129,7 @@ pub enum ConfigError {
         source: std::io::Error,
     },
     #[error("not valid TOML for sensorsd: {0}")]
-    Parse(#[from] toml::de::Error),
+    Parse(ParseError),
     /// Every problem found, one per entry.
     #[error("{}", .0.join("\n"))]
     Invalid(Vec<String>),
@@ -210,11 +223,47 @@ impl fmt::Debug for Token {
     }
 }
 
+impl<'de> Deserialize<'de> for Token {
+    /// A value of the wrong type is refused without being quoted, as serde's own message would.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer)
+            .map(Token)
+            .map_err(|_| serde::de::Error::custom("the token must be a string in quotes"))
+    }
+}
+
+impl ParseError {
+    fn new(error: &toml::de::Error, text: &str) -> Self {
+        let at = error.span().and_then(|span| {
+            let before = text.get(..span.start)?;
+            let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+            Some((
+                before.matches('\n').count() + 1,
+                before[line_start..].chars().count() + 1,
+            ))
+        });
+        Self {
+            message: error.message().lines().collect::<Vec<_>>().join(", "),
+            at,
+        }
+    }
+}
+
+impl fmt::Display for ParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.at {
+            Some((line, column)) => write!(f, "line {line}, column {column}: {}", self.message),
+            None => f.write_str(&self.message),
+        }
+    }
+}
+
 impl std::str::FromStr for Config {
     type Err = ConfigError;
 
     fn from_str(text: &str) -> Result<Self, ConfigError> {
-        let config: Config = toml::from_str(text)?;
+        let config: Config =
+            toml::from_str(text).map_err(|e| ConfigError::Parse(ParseError::new(&e, text)))?;
         config.validate()?;
         Ok(config)
     }
@@ -237,6 +286,12 @@ impl Config {
     /// whole seconds. Each read is a 900 ms wait and each compensation
     /// update a 300 ms one, and the driver waits once more on a circuit
     /// that's still processing, so a round can take twice its usual time.
+    ///
+    /// First contact with a circuit (see `probes`) adds up to 1.8 s to the
+    /// round it happens in, at start and after a circuit has failed. That
+    /// isn't counted: it fits in the margin above unless every circuit is
+    /// also slow, and a round that does overrun only makes the next one
+    /// late, once.
     pub fn min_interval_s(&self) -> u64 {
         let compensated = self.probes.iter().any(|p| p.sensor == SensorKind::WaterTemp);
         let round: Duration = self
@@ -298,6 +353,13 @@ impl Config {
                     1 => "1 probe".to_owned(),
                     n => format!("{n} probes"),
                 },
+            ));
+        }
+
+        if self.interval_s > MAX_INTERVAL_S {
+            problems.push(format!(
+                "interval_s = {} is too long: use {MAX_INTERVAL_S} (one reading a day) or less",
+                self.interval_s
             ));
         }
 
@@ -519,6 +581,58 @@ mod tests {
         assert!(problem(&format!("interval_s = 6\n{with_rtd}")).contains("use 7 or more"));
 
         assert!(problem("interval_s = 0\n[[probes]]\nsensor = \"ph\"\n").contains("1 probe "));
+    }
+
+    #[test]
+    fn the_interval_is_at_most_a_day() {
+        assert!(format!("interval_s = 86400\n{TWO_PROBES}")
+            .parse::<Config>()
+            .is_ok());
+        for interval in [86_401, u64::MAX / 2, i64::MAX as u64] {
+            let long = problem(&format!("interval_s = {interval}\n{TWO_PROBES}"));
+            assert!(
+                long.contains(&format!("interval_s = {interval} is too long"))
+                    && long.contains("86400 (one reading a day) or less"),
+                "{long}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_syntax_error_says_where_without_quoting_the_line() {
+        let shown = |text: &str| match text.parse::<Config>() {
+            Err(e @ ConfigError::Parse(_)) => format!("{e} {e:?}"),
+            other => panic!("expected a parse error, got {other:?}"),
+        };
+        for token_line in [
+            "token = \"s3cret-token\" oops",
+            "token = \"s3cret-token",
+            "token = s3cret-token",
+            "token = 's3cret-token' = 5",
+            "token = 5337712345",
+            "token = [\"s3cret-token\"]",
+            "token == \"s3cret-token\"",
+        ] {
+            let said = shown(&publisher(&format!(
+                "name = \"a\"\nurl = \"http://a\"\n{token_line}\n"
+            )));
+            assert!(
+                !said.contains("s3cret") && !said.contains("5337712345"),
+                "{token_line}: {said}"
+            );
+            // A value of the wrong type is reported at its [[publishers]] block.
+            assert!(
+                said.contains("line 9, column ") || said.contains("line 5, column 1: the token must be"),
+                "{token_line}: {said}"
+            );
+            assert_eq!(said.lines().count(), 1, "{said}");
+        }
+
+        let said = shown("interval_s = 60\n[[probes]\nsensor = \"ph\"\n");
+        assert!(
+            said.starts_with("not valid TOML for sensorsd: line 2, column 10: unclosed array table"),
+            "{said}"
+        );
     }
 
     #[test]
