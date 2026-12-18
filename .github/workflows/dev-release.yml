@@ -1,0 +1,75 @@
+name: Dev Release
+
+# The rolling build of `dev`, published as the prerelease `dev-latest` (not `dev`: a tag and a
+# branch of one name collide). It is what a box on the dev channel updates itself to (ADR 0007),
+# and it needs no release from `main` to exist.
+
+on:
+  push:
+    branches:
+      - dev
+
+# A newer push replaces a build still running: only the newest commit's build is wanted.
+concurrency:
+  group: dev-release
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # to move the dev-latest tag and publish the prerelease
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # The token reaches the publishing step through its env alone, so the build finds
+          # none in .git/config.
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: aarch64-unknown-linux-gnu
+      - uses: taiki-e/install-action@cross
+
+      # The binary, the files the installer and the update helper lay down, and the manifest
+      # that names each with its sha256, in release-assets/.
+      - name: Build the assets
+        run: scripts/build-release dev
+
+      - name: Check the assets against their manifest
+        working-directory: release-assets
+        run: |
+          grep -x "commit $GITHUB_SHA" sensorsd-manifest.txt
+          sed -n 's/^sha256 //p' sensorsd-manifest.txt | sha256sum -c -
+          sha256sum -c sensorsd-aarch64-unknown-linux-gnu.sha256
+          grep -x 'STAMPED_CHANNEL="dev"' install
+
+      - name: Publish dev-latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          notes="Rolling pre-built release from the \`dev\` branch, for boxes on the dev channel.
+
+          **Commit:** $GITHUB_SHA
+          **Title:** $(git log -1 --format=%s)
+
+          A box that has been installed once updates itself to this from its page (Settings, then Software) when \`[update] channel = \"dev\"\`. To install it by hand: \`curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/dev-latest/install | sudo bash\`"
+          # The manifest goes up last: a box that downloads while the files are being replaced
+          # sees the old manifest with a new file, or the reverse, and refuses the mismatch.
+          mv release-assets/sensorsd-manifest.txt "$RUNNER_TEMP/"
+          assets=(release-assets/*)
+          mv "$RUNNER_TEMP/sensorsd-manifest.txt" release-assets/
+          if gh release view dev-latest >/dev/null 2>&1; then
+            # Moving the tag is an API call, so nothing needs git's credentials.
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/dev-latest" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            gh release upload dev-latest "${assets[@]}" --clobber
+            gh release upload dev-latest release-assets/sensorsd-manifest.txt --clobber
+            gh release edit dev-latest --title "Dev (latest)" --prerelease --notes "$notes"
+          else
+            gh release create dev-latest "${assets[@]}" release-assets/sensorsd-manifest.txt \
+              --target "$GITHUB_SHA" --title "Dev (latest)" --prerelease --notes "$notes"
+          fi

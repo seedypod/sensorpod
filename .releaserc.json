@@ -36,7 +36,11 @@
           { "path": "release-assets/login-logo", "label": "SSH login banner: the logo" },
           { "path": "release-assets/login-stats", "label": "SSH login banner: the box's live facts" },
           { "path": "release-assets/logo.frames", "label": "SSH login banner: the logo's frames" },
-          { "path": "release-assets/sensorsd-login.sh", "label": "SSH login banner: the /etc/profile.d hook" }
+          { "path": "release-assets/sensorsd-login.sh", "label": "SSH login banner: the /etc/profile.d hook" },
+          { "path": "release-assets/sensorsd-update", "label": "update helper" },
+          { "path": "release-assets/sensorsd-update.service", "label": "update helper's systemd unit" },
+          { "path": "release-assets/sensorsd-update.path", "label": "update helper's path unit" },
+          { "path": "release-assets/sensorsd-manifest.txt", "label": "manifest: the build and each file's sha256" }
         ]
       }
     ]
