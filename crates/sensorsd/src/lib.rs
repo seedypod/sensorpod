@@ -4,6 +4,7 @@ pub mod api;
 pub mod config;
 pub mod daemon;
 pub mod display;
+pub mod events;
 pub mod history;
 pub mod probes;
 pub mod publish;

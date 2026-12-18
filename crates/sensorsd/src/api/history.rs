@@ -131,6 +131,24 @@ fn whole_ms(t: DateTime<Utc>) -> DateTime<Utc> {
 
 impl Params {
     fn span(&self, now: DateTime<Utc>) -> Result<(DateTime<Utc>, DateTime<Utc>), ApiError> {
+        Span {
+            from: self.from.clone(),
+            to: self.to.clone(),
+            last: self.last.clone(),
+        }
+        .bounds(now)
+    }
+}
+
+/// A span as a query gives it: `from` and `to`, or `last` before `to`.
+pub(super) struct Span {
+    pub(super) from: Option<String>,
+    pub(super) to: Option<String>,
+    pub(super) last: Option<String>,
+}
+
+impl Span {
+    pub(super) fn bounds(&self, now: DateTime<Utc>) -> Result<(DateTime<Utc>, DateTime<Utc>), ApiError> {
         let to = match &self.to {
             Some(text) => time("to", text)?,
             None => now,

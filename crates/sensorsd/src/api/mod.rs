@@ -29,6 +29,7 @@
 
 mod calibration;
 mod error;
+mod events;
 mod health;
 mod history;
 mod live;
@@ -56,6 +57,7 @@ use chrono::{DateTime, Utc};
 use tokio::sync::{watch, Mutex, MutexGuard};
 
 use crate::config::{Config, ProbeConfig, Targets};
+use crate::events::Events;
 use crate::history::History;
 use crate::probes::{KernelTimeSync, ProbeHandle, TimeSync};
 use crate::reading::SensorKind;
@@ -132,6 +134,7 @@ pub struct ApiState {
     /// readings can say whether a probe is calibrated without asking it.
     cal_points: Arc<std::sync::Mutex<std::collections::HashMap<SensorKind, u8>>>,
     live: Arc<std::sync::Mutex<live::Live>>,
+    events: Events,
     interval: Duration,
     started: Instant,
     bus: Arc<Mutex<()>>,
@@ -157,6 +160,7 @@ impl ApiState {
             targets: config.targets,
             cal_points: Arc::default(),
             live: Arc::default(),
+            events: Events::new(&config.events),
             interval: config.interval(),
             started: Instant::now(),
             bus: Arc::default(),
@@ -272,6 +276,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/calibration", get(calibration::all))
         .route("/calibration/{sensor}", get(calibration::one))
         .route("/calibration/{sensor}/{point}", post(calibration::calibrate))
+        .route("/events", get(events::events))
         .route("/health", get(health::health))
         .route("/login-summary", get(login::summary))
         .fallback(no_such_endpoint)
@@ -288,7 +293,9 @@ pub fn router(state: ApiState) -> Router {
 }
 
 async fn no_such_endpoint() -> ApiError {
-    ApiError::not_found("no such endpoint; the API is under /api/: readings, history, calibration, health")
+    ApiError::not_found(
+        "no such endpoint; the API is under /api/: readings, history, calibration, events, health",
+    )
 }
 
 async fn wrong_method() -> ApiError {

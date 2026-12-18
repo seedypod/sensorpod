@@ -67,6 +67,9 @@ pub(super) struct Health {
     history: HistoryHealth,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub publishers: Option<serde_json::Value>,
+    /// How each event source is doing. It never changes `status`: the box
+    /// reads the same with or without them.
+    events: Vec<crate::events::SourceStatus>,
 }
 
 pub(super) async fn health(State(state): State<ApiState>) -> Json<Health> {
@@ -110,6 +113,7 @@ pub(super) async fn health(State(state): State<ApiState>) -> Json<Health> {
         probes,
         history,
         publishers,
+        events: state.events.status(),
     })
 }
 

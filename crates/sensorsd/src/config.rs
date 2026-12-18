@@ -42,8 +42,26 @@ pub struct Config {
     pub targets: Targets,
     #[serde(default)]
     pub publishers: Vec<PublisherConfig>,
+    /// Where the charts' shading comes from.
+    #[serde(default)]
+    pub events: Vec<EventSourceConfig>,
     #[serde(default)]
     pub display: DisplayConfig,
+}
+
+/// A system that knows what happened around the tank and serves it as
+/// `GET /api/events` (ADR 0009): seedypod core, first.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventSourceConfig {
+    /// For the log and the health endpoint; unique among event sources.
+    pub name: String,
+    /// The base URL; `/api/events` is added to its path.
+    pub url: String,
+    pub token: Token,
+    /// The kinds to ask for; every kind the source has when left out.
+    #[serde(default)]
+    pub kinds: Option<Vec<String>>,
 }
 
 /// The range each probe's reading should sit in. A target changes what the
@@ -532,6 +550,41 @@ impl Config {
             }
         }
 
+        for (i, source) in self.events.iter().enumerate() {
+            let name = &source.name;
+            if name.trim().is_empty() {
+                problems.push("an [[events]] block has an empty name: give each a unique name".to_owned());
+            } else if self.events[..i].iter().any(|s| &s.name == name) {
+                problems.push(format!(
+                    "more than one [[events]] block is named \"{name}\": names must be unique"
+                ));
+            }
+            if let Err(why) = publisher_url(&source.url) {
+                problems.push(format!(
+                    "event source \"{name}\": url {}: give the address of the system that has the events, \
+                     e.g. http://seedypod.local:3000",
+                    why.replace("/api/readings", "/api/events")
+                ));
+            }
+            if source.token.expose().trim().is_empty() {
+                problems.push(format!(
+                    "event source \"{name}\": token is empty: paste the source's token from seedypod's Settings"
+                ));
+            }
+            for kind in source.kinds.iter().flatten() {
+                let plain = !kind.is_empty()
+                    && kind
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+                if !plain {
+                    problems.push(format!(
+                        "event source \"{name}\": kinds has \"{kind}\", which isn't a kind: use lower-case names \
+                         such as \"light\" and \"pump\""
+                    ));
+                }
+            }
+        }
+
         let display = &self.display;
         if !matches!(display.rotation, 0 | 180) {
             problems.push(format!(
@@ -863,6 +916,33 @@ mod tests {
         assert!(problem(&format!("name = \" \"\n{TWO_PROBES}")).contains("name is empty"));
         let long = "x".repeat(41);
         assert!(problem(&format!("name = \"{long}\"\n{TWO_PROBES}")).contains("longer than 40"));
+    }
+
+    #[test]
+    fn event_sources_are_named_urls_with_tokens_that_are_never_printed() {
+        let source = |fields: &str| format!("{TWO_PROBES}[[events]]\n{fields}");
+        let config: Config = source(
+            "name = \"seedypod\"\nurl = \"http://seedypod.local:3000\"\ntoken = \"s3cret-token\"\nkinds = [\"light\", \"pump\"]\n",
+        )
+        .parse()
+        .unwrap();
+        assert_eq!(
+            config.events[0].kinds.as_deref(),
+            Some(&["light".to_owned(), "pump".to_owned()][..])
+        );
+        assert!(!format!("{config:?}").contains("s3cret-token"));
+        assert!(TWO_PROBES.parse::<Config>().unwrap().events.is_empty());
+
+        let said = problems(&source(
+            "name = \"\"\nurl = \"seedypod.local\"\ntoken = \"\"\nkinds = [\"Light!\"]\n",
+        ));
+        assert_eq!(said.len(), 4, "{said:?}");
+        assert!(
+            said[1].contains("http:// or https://") && said[3].contains("isn't a kind"),
+            "{said:?}"
+        );
+        let twice = "[[events]]\nname = \"a\"\nurl = \"http://a\"\ntoken = \"t\"\n";
+        assert!(problem(&format!("{TWO_PROBES}{twice}{twice}")).contains("unique"));
     }
 
     #[test]

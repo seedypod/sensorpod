@@ -344,10 +344,31 @@ async function series(sensor, range) {
   }) };
 }
 
+// What the box can say happened around the tank over the range: when the light was on,
+// when the pump ran. A box with no source for them, or one that is down, has nothing to
+// say, and the charts are drawn without: it is never an error here.
+const EVENTS = { light: "Light on", pump: "Pump running" };
+async function loadEvents(range, asked) {
+  let events = [];
+  try {
+    const reply = await api("/api/events?last=" + range.key);
+    events = reply.events.filter((e) => EVENTS[e.kind]).map((e) => ({ kind: e.kind, start: Date.parse(e.start), end: e.end == null ? null : Date.parse(e.end), level: e.level }));
+  } catch (e) { /* no shading */ }
+  if (asked !== state.trends) return;
+  const kinds = Object.keys(EVENTS).filter((kind) => events.some((e) => e.kind === kind));
+  for (const c of Object.values(state.cards)) {
+    c.events = events;
+    c.legend.hidden = kinds.length === 0;
+    c.legend.replaceChildren(...kinds.map((kind) => el("span", null, el("i", { class: kind }), EVENTS[kind])));
+    drawChart(c);
+  }
+}
+
 async function loadTrends() {
   const range = RANGES.find((r) => r.key === state.range);
   // A reply that a newer request (another range, a refresh) has overtaken is dropped.
   const asked = ++state.trends;
+  loadEvents(range, asked);
   await Promise.all(Object.values(state.cards).map(async (c) => {
     try {
       const data = await series(c.sensor, range);

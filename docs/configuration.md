@@ -119,6 +119,26 @@ A reply only counts as delivered when it is core's: a `2xx` that isn't JSON
 (a captive portal's page, another program at that address) is retried, and
 the publisher's state says to check the url.
 
+### `[[events]]`
+
+Optional. A source of events for the charts to shade: when the grow light
+was on, when the pump ran. One block per system that serves
+`GET /api/events` as [ADR 0009](adr/0009-events-from-other-systems.md)
+describes; seedypod core is the first. The box asks a source only when a
+chart is shown, and a source that is down only costs the charts their
+shading.
+
+| Key | Type | Default | Valid | |
+|---|---|---|---|---|
+| `name` | string | required | not empty; unique among event sources | Names the source in the log and in [health](api.md#health) |
+| `url` | string | required | as a publisher's `url` | The system's base URL, e.g. `http://seedypod.local:3000`. `/api/events` is added to its path |
+| `token` | string | required | not empty | The bearer token the source expects. For seedypod it is the same external-source token the publisher uses. Never logged or served |
+| `kinds` | list of strings | every kind | lower-case names | The kinds to ask for, e.g. `["light", "pump"]` |
+
+Like publishers, event sources can only be set here, not from the page: a
+url that could be changed from the LAN would be a way to have the box send
+its token elsewhere.
+
 ### `[display]`
 
 The ST7789 on SPI0. Wiring, and what's unverified, is in

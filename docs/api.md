@@ -88,7 +88,8 @@ daemon starts.
 | `GET` | `/api/calibration` | Calibration state of every calibrated probe |
 | `GET` | `/api/calibration/{sensor}` | One probe's calibration state |
 | `POST` | `/api/calibration/{sensor}/{point}` | Store a calibration point, or clear the calibration |
-| `GET` | `/api/health` | Version, uptime, probes, history, publishers |
+| `GET` | `/api/events` | When the light was on and the pump ran, pulled from the configured event sources |
+| `GET` | `/api/health` | Version, uptime, probes, history, publishers, event sources |
 | `GET` | `/api/login-summary` | What the SSH login banner shows, flat, without going to the probes |
 
 ## Errors
@@ -399,6 +400,56 @@ JSON), `404` (no such sensor or point), `409 busy`, `409 out_of_order`,
 `500 history_failed` (EC `dry` and `clear` only), `502`/`503
 probe_unavailable`, `unconfirmed`.
 
+## Events
+
+### `GET /api/events`
+
+What happened around the tank over a span, for the charts to shade: when
+the grow light was on, when the pump ran. The box doesn't know this itself.
+It pulls it from the event sources in its
+[configuration](configuration.md#events) (seedypod core, first), merges
+their answers and serves them in the shape those sources use
+([ADR 0009](adr/0009-events-from-other-systems.md)).
+
+| Query | Default | |
+|---|---|---|
+| `to` | now | RFC 3339 time |
+| `from` | `last` before `to` | RFC 3339 time; not together with `last` |
+| `last` | `24h` | As for [history](#history): `90m`, `24h`, `7d` |
+| `kinds` | every kind | Comma-separated: `light,pump`. A kind nobody has is not an error |
+
+The span may be at most 400 days.
+
+```json
+{
+  "from": "2026-12-17T20:00:00Z",
+  "to": "2026-12-18T20:00:00Z",
+  "kinds": ["light", "pump"],
+  "events": [
+    {"kind": "light", "start": "2026-12-18T14:00:00Z", "end": "2026-12-19T06:00:00Z", "level": 0.8},
+    {"kind": "pump", "start": "2026-12-18T15:00:00Z", "end": "2026-12-18T15:05:00Z"},
+    {"kind": "light", "start": "2026-12-18T19:40:00Z", "end": null, "level": 1.0, "label": "Follow the sun"}
+  ],
+  "truncated": false
+}
+```
+
+An event is an interval that overlaps the span, given with its own bounds,
+not clipped. `end: null` means it was still going when the source answered.
+`level` (0 to 1, the light's brightness) and `label` are left out when the
+source gave none. Events are sorted by `start`, then `kind`. `kinds` lists
+the kinds the sources reported. `truncated` is `true` when a source dropped
+its oldest events to stay within its limit, or the box did (5000 a source).
+
+With no sources configured, or none answering, the reply is still `200`,
+with no events: a chart without shading is still the chart. Why a source
+isn't answering is in [health](#health). An answer is reused for 60 seconds
+for any span inside it, and a source is asked at most once every 2 seconds,
+so this endpoint can't be used to flood one. The sources' addresses and
+tokens are never in any reply.
+
+Errors: `400` (a span that can't be used, or longer than 400 days).
+
 ## Health
 
 ### `GET /api/health`
@@ -420,7 +471,8 @@ Always `200` while the daemon answers.
   ],
   "history": {"rows": 8, "oldest": "2026-12-18T07:18:55.891Z", "newest": "2026-12-18T07:19:11.975Z",
               "last_id": 8, "size_bytes": 24576},
-  "publishers": []
+  "publishers": [],
+  "events": []
 }
 ```
 
@@ -431,6 +483,7 @@ Always `200` while the daemon answers.
 | `probes[].ok` | Whether the last round got a reading from it; `error` says why not |
 | `history` | Row count, oldest and newest timestamps, the highest reading id ever given, and the database file's size. `{"error": …}` if it can't be read |
 | `publishers` | One entry per configured publisher, below |
+| `events` | One entry per configured event source: `name`; `state` (`idle` until a chart first asks, then `ok` or `failing`); `last_success`; `last_error`, such as `it answered 503` or `it refused the token (401); check the token`. Never the token or the url. Event sources don't change `status` |
 
 A publisher entry:
 

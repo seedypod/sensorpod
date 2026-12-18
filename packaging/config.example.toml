@@ -62,6 +62,14 @@ address = 100
 #                                      # keep http:// to a trusted LAN, or use https://
 # batch = 500                          # readings per request when catching up; at most 1000
 
+# Event sources tell the charts when the grow light was on and when the pump ran.
+# For seedypod, use the same address and token as the publisher above.
+# [[events]]
+# name = "seedypod"
+# url = "http://seedypod.local:3000"
+# token = "…"
+# kinds = ["light", "pump"]            # leave out for every kind the source has
+
 # The ST7789 display on SPI.
 [display]
 enabled = false
