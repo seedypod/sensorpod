@@ -16,7 +16,7 @@ ordering again.
 
 | Part | SKU | Qty | Price |
 |---|---|---|---|
-| i3 InterLink – Raspberry Pi Shield (three isolated EZO slots, SMA jacks) | i3-IL | 1 | $74.99 |
+| i3 InterLink – Raspberry Pi Shield (three EZO slots with SMA jacks: two isolated, one not) | i3-IL | 1 | $74.99 |
 | EZO pH Circuit | EZO-pH | 1 | $45.99 |
 | EZO Conductivity Circuit | EZO-EC | 1 | $67.99 |
 | Lab Grade pH Probe, SMA plug, no adapter | ENV-40-pH | 1 | $99.99 |
@@ -26,7 +26,9 @@ ordering again.
 | Conductivity Calibration K 1.0 Set: 2 × 12,880 µS/cm and 2 × 80,000 µS/cm, 20 ml pouches | ASEC-K1.0 | 1 | $15.99 |
 | **Total** | | | **$492.92** |
 
-Both probes end in SMA plugs, which fit the shield's jacks directly. The K 10
+Both probes end in SMA plugs, which fit the shield's jacks directly. pH and EC
+go in the shield's two isolated slots
+([i3 InterLink and isolation](https://github.com/seedypod/sensors/blob/dev/knowledge/hardware/i3-interlink.md)). The K 10
 calibration set is for K 10 probes; don't use it with the K 1.0.
 
 ## Pi and power (Adafruit)
@@ -46,7 +48,7 @@ on the 3 B+ but overhangs a Zero 2 W ([ADR 0003](../adr/0003-hardware.md)).
 
 | Part | Why |
 |---|---|
-| EZO-RTD circuit and a PT-1000 probe | Water temperature, and temperature compensation for pH and EC; fits the shield's third slot |
+| EZO-RTD circuit and a PT-1000 probe | Water temperature, and temperature compensation for pH and EC; fits the shield's third slot, the non-isolated one, which is all an RTD needs |
 
 ## Probe life
 

@@ -45,3 +45,17 @@ SMA connectors.
   EYESPI adapter, is checked when the display is added.
 
 **Authors**: @ng
+
+## Amendment (2026-12-18): two isolated slots, not three
+
+The Context says the i3 InterLink "carries three isolated EZO slots". By
+Atlas's datasheet and product page it carries **two isolated slots and one
+non-isolated** ([i3 InterLink and isolation](https://github.com/seedypod/sensors/blob/dev/knowledge/hardware/i3-interlink.md)).
+The decision stands: EZO-pH and EZO-EC take the isolated pair, which is what
+keeps the EC circuit's current out of the pH reading, and the third slot was
+only ever kept for an EZO-RTD, which Atlas lists among the circuits that
+don't need isolation. The [bill of materials](../hardware/bom.md) is
+corrected.
+
+The display's pins, panel settings and what's still to be checked on the
+real panel are now in [Display wiring](../hardware/display.md).
