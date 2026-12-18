@@ -1,8 +1,13 @@
-//! The reading loop: one round of readings per interval, handed to the sink
-//! and published as [`Latest`] on a watch channel for whoever shows current
-//! values. The loop waits on the probes and the sink and nothing else
-//! (AGENTS.md: reading never waits on publishing); a probe that errors or a
-//! sink that fails is logged and the next round goes ahead.
+//! The reading loop: one round of readings per interval, published as
+//! [`Latest`] on a watch channel for whoever shows current values and then
+//! handed to the sink. The loop waits on the probes and the sink and nothing
+//! else (AGENTS.md: reading never waits on publishing); a probe that errors
+//! or a sink that fails is logged and the next round goes ahead.
+//!
+//! The sink is a file on an SD card, so a store runs on the blocking pool,
+//! not on an async worker, and after `Latest` has gone out: a slow store
+//! delays neither the display nor the page. The loop still waits for it, so
+//! rounds are stored in the order they were read.
 //!
 //! A round that overruns the interval (a slow circuit, a calibration holding
 //! the bus) is followed by one late round, then the loop is back on its
@@ -77,18 +82,20 @@ pub async fn run(
             }
         }
 
+        latest.send_replace(state.clone());
         if !readings.is_empty() {
-            if let Err(e) = sink.store(&readings) {
+            let sink = sink.clone();
+            let stored = tokio::task::spawn_blocking(move || sink.store(&readings)).await;
+            if let Err(e) = stored.unwrap_or_else(|e| Err(anyhow::anyhow!(e))) {
                 tracing::error!(error = format!("{e:#}"), "storing readings failed; carrying on");
             }
         }
-        latest.send_replace(state.clone());
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Mutex;
 
     use ezo::fake::{FakeBus, Fault};
@@ -107,11 +114,18 @@ mod tests {
     struct Recorder {
         rounds: Mutex<Vec<Vec<Reading>>>,
         failing: AtomicBool,
+        refused: AtomicUsize,
+        /// A card that has stopped answering: stores wait while this is set.
+        stuck: AtomicBool,
     }
 
     impl ReadingSink for Recorder {
         fn store(&self, readings: &[Reading]) -> anyhow::Result<()> {
+            while self.stuck.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
             if self.failing.load(Ordering::SeqCst) {
+                self.refused.fetch_add(1, Ordering::SeqCst);
                 anyhow::bail!("disk full");
             }
             self.rounds.lock().unwrap().push(readings.to_vec());
@@ -178,6 +192,13 @@ mod tests {
             self.latest.borrow_and_update().clone()
         }
 
+        /// The rounds stored, once there are `rounds` of them: a round's
+        /// readings are published before its store has finished.
+        async fn stored(&self, rounds: usize) -> Vec<Vec<SensorKind>> {
+            until(|| self.sink.rounds().len() >= rounds).await;
+            self.sink.rounds()
+        }
+
         /// Let the loop do whatever it's going to do at the current time,
         /// then count the reads so far: a command behind any read the loop
         /// started proves that read has finished.
@@ -212,7 +233,7 @@ mod tests {
         tokio::time::advance(MINUTE).await;
         l.next_round().await;
         assert_eq!(l.reads().await, 6);
-        assert_eq!(l.sink.rounds(), [BOX, BOX, BOX]);
+        assert_eq!(l.stored(3).await, [BOX, BOX, BOX]);
     }
 
     #[tokio::test(start_paused = true)]
@@ -221,16 +242,19 @@ mod tests {
         l.bus.set_value(PH, 6.4);
 
         let first = l.next_round().await;
-        // The bus clock moves 900 ms with each read; the loop adds nothing of its own.
-        assert_eq!(first.readings[&Ph].ts, start() + Duration::from_millis(900));
-        assert_eq!(first.readings[&Ec].ts, start() + Duration::from_millis(1800));
+        // The bus clock moves 900 ms with each read, and in the first round 300 ms
+        // with each command of first contact (one for pH, three for EC); the
+        // loop adds nothing of its own.
+        assert_eq!(first.readings[&Ph].ts, start() + Duration::from_millis(1200));
+        assert_eq!(first.readings[&Ec].ts, start() + Duration::from_millis(3000));
         assert_eq!(first.readings[&Ph].value, 6.4);
         assert_eq!(first.readings[&Ph].quality, Quality::Good);
 
         tokio::time::advance(MINUTE).await;
         let second = l.next_round().await;
-        assert_eq!(second.readings[&Ph].ts, start() + Duration::from_millis(2700));
+        assert_eq!(second.readings[&Ph].ts, start() + Duration::from_millis(3900));
 
+        l.stored(2).await;
         let stored = l.sink.rounds.lock().unwrap().clone();
         assert_eq!(
             stored[0],
@@ -251,7 +275,7 @@ mod tests {
             HashMap::from([(Ph, "EZO: still processing".to_owned())])
         );
         assert_eq!(first.readings.keys().collect::<Vec<_>>(), [&Ec]);
-        assert_eq!(l.sink.rounds(), [vec![Ec]]);
+        assert_eq!(l.stored(1).await, [vec![Ec]]);
 
         tokio::time::advance(MINUTE).await;
         let second = l.next_round().await;
@@ -282,7 +306,7 @@ mod tests {
         assert!(back.errors.is_empty());
         assert!(back.readings[&Ec].ts > before.readings[&Ec].ts);
         assert_eq!(
-            l.sink.rounds(),
+            l.stored(5).await,
             [vec![Ph, Ec], vec![Ph], vec![Ph], vec![Ph], vec![Ph, Ec]]
         );
     }
@@ -313,13 +337,34 @@ mod tests {
         assert_eq!(first.readings.len(), 2, "current values are still published");
         tokio::time::advance(MINUTE).await;
         l.next_round().await;
+        until(|| l.sink.refused.load(Ordering::SeqCst) == 2).await;
         assert!(l.sink.rounds().is_empty());
 
         l.sink.failing.store(false, Ordering::SeqCst);
         tokio::time::advance(MINUTE).await;
         l.next_round().await;
-        assert_eq!(l.sink.rounds(), [BOX]);
+        assert_eq!(l.stored(1).await, [BOX]);
         assert_eq!(l.reads().await, 6);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn current_values_go_out_before_a_slow_store_finishes() {
+        let mut l = the_box();
+        l.sink.stuck.store(true, Ordering::SeqCst);
+
+        let first = l.next_round().await;
+        assert_eq!(first.readings.len(), 2);
+        assert!(l.sink.rounds().is_empty(), "the store is still stuck");
+
+        // The next round waits for it, so rounds are stored in the order they were read.
+        tokio::time::advance(MINUTE).await;
+        assert_eq!(l.reads().await, 2);
+        assert!(!l.latest.has_changed().unwrap());
+
+        l.sink.stuck.store(false, Ordering::SeqCst);
+        let second = l.next_round().await;
+        assert!(second.readings[&Ph].ts > first.readings[&Ph].ts);
+        assert_eq!(l.stored(2).await, [BOX, BOX]);
     }
 
     #[tokio::test(start_paused = true)]
@@ -344,10 +389,11 @@ mod tests {
         *held.0.lock().unwrap() = false;
         held.1.notify_all();
 
-        // One late round follows it, not the three that were missed.
-        l.next_round().await;
-        l.next_round().await;
+        // One late round follows it, not the three that were missed. Counted
+        // in the sink: the channel only keeps the latest of two quick rounds.
+        l.stored(2).await;
         assert_eq!(l.reads().await, 4);
+        l.latest.borrow_and_update();
 
         // Then it's back on the original schedule: the next round is at 4 minutes.
         tokio::time::advance(MINUTE / 2 - Duration::from_millis(1)).await;
