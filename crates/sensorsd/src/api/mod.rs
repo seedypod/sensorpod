@@ -53,7 +53,7 @@ use tokio::sync::{watch, Mutex, MutexGuard};
 
 use crate::config::{Config, ProbeConfig};
 use crate::history::History;
-use crate::probes::{ProbeHandle, TimeSync, Timesyncd};
+use crate::probes::{KernelTimeSync, ProbeHandle, TimeSync};
 use crate::reading::SensorKind;
 use crate::sampler::Latest;
 
@@ -149,7 +149,7 @@ impl ApiState {
             started: Instant::now(),
             bus: Arc::default(),
             clock: Arc::new(Utc::now),
-            synced: Arc::new(|| Timesyncd::default().synchronized()),
+            synced: Arc::new(|| KernelTimeSync.synchronized()),
             hosts: Hosts::new(hostname(), &config.api.allowed_hosts),
             publishers: None,
         }

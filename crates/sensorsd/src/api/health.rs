@@ -13,7 +13,6 @@ use serde::Serialize;
 
 use super::ApiState;
 use crate::history::Stats;
-use crate::probes::{KernelTimeSync, TimeSync};
 use crate::reading::SensorKind;
 
 #[derive(Serialize)]
@@ -103,7 +102,7 @@ pub(super) async fn health(State(state): State<ApiState>) -> Json<Health> {
         version: env!("CARGO_PKG_VERSION"),
         now: state.now(),
         uptime_s: state.started.elapsed().as_secs(),
-        clock_synchronized: KernelTimeSync.synchronized(),
+        clock_synchronized: state.clock_synchronized(),
         interval_s: state.interval.as_secs(),
         probes,
         history,
