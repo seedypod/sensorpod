@@ -865,6 +865,8 @@ async fn the_page_is_served_whole_and_may_not_be_framed() {
     assert!(policy.contains("frame-ancestors 'none'") && policy.contains("default-src 'none'"));
     // Nothing inline may run: scripts and styles come from the box's own files.
     assert!(policy.contains("script-src 'self';") && !policy.contains("unsafe"));
+    // The logo is a file of the box's; no picture comes from anywhere else, or from a data: URL.
+    assert!(policy.contains("img-src 'self';") && !policy.contains("data:"));
     let page = String::from_utf8(bytes).unwrap();
     assert!(page.starts_with("<!doctype html>"));
     assert!(!page.contains("<style") && !page.contains("style=\""));
@@ -890,6 +892,7 @@ async fn the_page_s_files_come_from_the_box_with_their_types() {
             "css" => "text/css; charset=utf-8",
             "js" => "text/javascript; charset=utf-8",
             "woff2" => "font/woff2",
+            "svg" => "image/svg+xml",
             other => panic!("{path}: no type known for .{other}"),
         };
         assert_eq!(mime, by_ending, "{path}");

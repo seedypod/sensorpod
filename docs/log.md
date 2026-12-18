@@ -2,6 +2,7 @@
 
 ## 2026-12-18
 
+- **Update**: [Local API](api.md): the page's script is split into one file per view, the palette takes the implementation doc's values under seedypod's `--lp-*` names, and `logo.svg` is the single logo slot (sidebar, phone top line, tab icon), so the page's policy now allows pictures from the box itself.
 - **Creation**: [Third-party material](third-party.md): three.js 0.170.0 (MIT) and the Hanken Grotesk and IBM Plex Mono fonts (OFL 1.1) vendored for the local page, with paths, versions and checksums.
 - **Update**: [ADR 0004](adr/0004-software-stack.md) amended: the local page is static files built into the binary with no build step, three.js and the fonts are vendored so nothing comes from the network, and the page is on port 80 with `CAP_NET_BIND_SERVICE` as the service's only capability.
 - **Update**: [Local API](api.md), [Configuration](configuration.md), [Display wiring](hardware/display.md) and the [implementation plan](implementation-plan.md): `api.listen` defaults to `0.0.0.0:80`; the page's files under `/assets/` with their caching; the page's tabs; running by hand needs a port above 1023.

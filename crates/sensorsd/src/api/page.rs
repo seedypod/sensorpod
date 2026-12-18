@@ -39,7 +39,12 @@ static PAGE: Asset = Asset {
 static ASSETS: &[Asset] = &[
     asset!("app.css", "text/css; charset=utf-8"),
     asset!("app.js", "text/javascript; charset=utf-8"),
+    asset!("util.js", "text/javascript; charset=utf-8"),
     asset!("charts.js", "text/javascript; charset=utf-8"),
+    asset!("calibrate.js", "text/javascript; charset=utf-8"),
+    asset!("settings.js", "text/javascript; charset=utf-8"),
+    asset!("api.js", "text/javascript; charset=utf-8"),
+    asset!("logo.svg", "image/svg+xml"),
     asset!(
         "vendor/three/three.module.min.js",
         "text/javascript; charset=utf-8"
@@ -54,7 +59,7 @@ static ASSETS: &[Asset] = &[
 
 /// Everything comes from this box and nothing is inline; no other page may frame it.
 const POLICY: &str = "default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; \
-                      connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; \
+                      connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; \
                       frame-ancestors 'none'";
 
 pub(super) async fn page(headers: HeaderMap) -> Response {
