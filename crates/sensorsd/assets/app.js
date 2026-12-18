@@ -5,7 +5,8 @@
 import { Chart, loadThree } from "./chart.js";
 import { $, el, icon, api, meta, fmt, ago, span, day, clock, why, TABS, LIMITS, state, on } from "./util.js";
 import { loadCalibration } from "./calibrate.js";
-import { showSettings, loadUpdate, updating, watching } from "./settings.js";
+import { showSettings } from "./settings.js";
+import { loadUpdate, updating, watching } from "./update.js";
 import { buildApi, showApi, fillApiSensors, tickApi } from "./api.js";
 
 const RANGES = [
