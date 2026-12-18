@@ -10,9 +10,13 @@ use ezo::{Delay, I2cBus};
 use tokio::sync::watch;
 
 use crate::config::Config;
+use crate::display::{
+    self,
+    view::{PublisherState, PublisherView},
+};
 use crate::history::History;
 use crate::probes::ProbeHandle;
-use crate::publish;
+use crate::publish::{self, State};
 use crate::reading::ReadingSink;
 use crate::sampler::{self, Latest};
 
@@ -67,17 +71,22 @@ where
     let sink: Arc<dyn ReadingSink> = Arc::new(history.clone());
     tokio::spawn(prune(history.clone()));
 
-    let (latest_tx, _latest) = watch::channel(Latest::default());
+    let (latest_tx, latest) = watch::channel(Latest::default());
 
     // SEAM (API): spawn the HTTP server on `config.api.listen` with the history,
     // `_latest` and a clone of `probes` (calibration goes through the handle).
 
     // Each publisher catches up from the history on its own task; none of them
     // touches the loop below. The status is for the API and the display.
-    let (_publish_status, _publishers) =
+    let (publish_status, _publishers) =
         publish::spawn_all(&config.publishers, history.clone(), config.interval_s);
 
-    // SEAM (display): when `config.display.enabled`, spawn it on `_latest`.
+    let display = display::spawn(
+        &config,
+        latest.clone(),
+        history.clone(),
+        publisher_views(publish_status.clone()),
+    );
 
     tracing::info!(
         probes = config.probes.len(),
@@ -85,8 +94,31 @@ where
         "reading"
     );
     sampler::run(probes, sink, config.interval(), latest_tx, shutdown).await;
+    if let Some(display) = display {
+        // Long enough for it to leave "stopped" on the panel.
+        let _ = tokio::time::timeout(Duration::from_secs(2), display).await;
+    }
     tracing::info!("stopped");
     Ok(())
+}
+
+/// What the display shows for each publisher, asked at every redraw.
+fn publisher_views(status: publish::Status) -> display::PublisherSource {
+    Box::new(move || {
+        status
+            .snapshot()
+            .into_iter()
+            .map(|p| {
+                let state = match p.state {
+                    State::Ok if p.lag == 0 => PublisherState::UpToDate,
+                    State::Ok => PublisherState::Behind(p.lag),
+                    State::Unauthorized => PublisherState::Failing("token refused".into()),
+                    _ => PublisherState::Failing(p.last_error.unwrap_or_else(|| "failing".into())),
+                };
+                PublisherView { name: p.name, state }
+            })
+            .collect()
+    })
 }
 
 /// Drop readings past retention, at start and then hourly. Off the loop's
