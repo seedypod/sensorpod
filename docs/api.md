@@ -407,8 +407,9 @@ A publisher entry:
 ## The page's files
 
 The page is static files built into the binary: `index.html`, a stylesheet,
-one script per view (`app.js` for the shell and Readings, `charts.js`,
-`calibrate.js`, `settings.js`, `api.js`, with what they share in `util.js`),
+one script per view (`app.js` for the shell and Readings, `calibrate.js`,
+`settings.js`, `api.js`, with what they share in `util.js`), the charts
+(`chart.js` lays a chart out, `chart-gl.js` and `chart-svg.js` draw it),
 `logo.svg`, three font files and three.js, which draws the charts.
 `logo.svg` is the page's whole logo slot: the mark beside the name (the
 sidebar on a wide screen, the top line on a phone) and the tab icon all load
@@ -426,5 +427,18 @@ upgrade the new files are fetched once and an unchanged box sends them only
 the first time. A path that isn't one of the files is `404 not_found`, as
 JSON. The `Host` guard above applies to them as well.
 
-Without WebGL, or if three.js can't be loaded, the page draws the same
-charts as SVG and says so.
+`chart.js` turns a series into a list of marks in pixels (target band, line,
+gap brackets, doubted points, newest point, labels) and both renderers draw
+that list, so they can't differ in where anything goes. three.js and
+`chart-gl.js` are fetched only when the Readings view is first shown and the
+browser has WebGL. Without WebGL, if three.js can't be loaded, or when a
+chart's WebGL context is lost, the same chart is drawn as SVG. All chart
+text is HTML laid over the plot in both. Nothing animates in a loop: a chart
+is drawn when its data, its size or the theme changes.
+
+The Readings view asks `/api/readings` about once per reading interval, just
+after the box is due to have read, and every five seconds while the box
+doesn't answer; it says it has lost contact after two unanswered polls. It
+asks nothing while the page is hidden. The thresholds it judges by (what
+counts as a steady trend, how many readings a chart draws singly) are named
+constants at the top of `util.js`.

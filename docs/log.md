@@ -2,6 +2,7 @@
 
 ## 2026-12-18
 
+- **Update**: [Local API](api.md), the page's files: one chart layout drawn by a three.js or an SVG renderer, when each is used, and how often the Readings view asks the box. [Implementation plan](implementation-plan.md): 7.3 and 7.4 done.
 - **Creation**: [ADR 0007](adr/0007-what-the-page-is-told.md) (proposed): status, the reason a reading is suspect, calibrated state (one point counts), target ranges and the interval over time are decided on the box and served additively by the API.
 - **Update**: [Local API](api.md) and [Configuration](configuration.md): `flag`, `calibrated`, `target` and `position` on readings; `intervals` and good-only bucket statistics in history; `name` and `[targets]` in the config. [Implementation plan](implementation-plan.md) gains Phase 7, the page rebuild.
 - **Update**: [Local API](api.md): the page's script is split into one file per view, the palette takes the implementation doc's values under seedypod's `--lp-*` names, and `logo.svg` is the single logo slot (sidebar, phone top line, tab icon), so the page's policy now allows pictures from the box itself.

@@ -56,6 +56,8 @@
   --chart-ph: #e8877a;
   --chart-ec: #8fb4c4;
   --chart-water: #6db3e3;
+  --event-light: #e0b25c;
+  --event-pump: #8fb4c4;
   --overlay: rgba(0, 0, 0, 0.62);
   --shadow-dialog: 0 24px 60px rgba(0, 0, 0, 0.35);
   --font-sans: "Hanken Grotesk Variable", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -93,6 +95,8 @@
     --chart-ph: #c94f40;
     --chart-ec: #3f7489;
     --chart-water: #2f7fb8;
+    --event-light: #b8860b;
+    --event-pump: #3f7489;
     --overlay: rgba(28, 26, 20, 0.32);
     color-scheme: light;
   }
@@ -170,12 +174,30 @@ h1 { font-size: 24px; font-weight: 600; line-height: 1.3; }
 .sub { font-size: 13px; color: var(--lp-fg-2); }
 .stack { display: flex; flex-direction: column; gap: 16px; }
 
-.banner, .notice {
+.notice {
   border-radius: 10px; padding: 10px 14px; font-size: 13px; line-height: 1.5;
-  border: 1px solid var(--status-danger-border); background: var(--status-danger-bg);
+  border: 1px solid var(--status-warn-border); background: var(--status-warn-bg);
 }
-.banner { max-width: 1100px; margin: 0 auto 16px; }
-.notice { border-color: var(--status-warn-border); background: var(--status-warn-bg); }
+noscript .notice { display: block; max-width: 1100px; margin: 0 auto 16px; }
+
+/* ---- the verdict ------------------------------------------------------------ */
+
+.verdict { flex: 1; min-width: 260px; display: flex; align-items: flex-start; gap: 14px; }
+.verdict-icon {
+  flex: none; width: 36px; height: 36px; border-radius: 10px; display: flex; align-items: center; justify-content: center;
+  background: var(--lp-ink-2); color: var(--lp-fg-2); border: 1px solid var(--lp-line-1);
+}
+.verdict-icon svg { width: 18px; height: 18px; stroke-width: 2; }
+.v-good .verdict-icon { background: var(--status-good-bg); border-color: var(--status-good-border); color: var(--lp-green); }
+.v-warn .verdict-icon { background: var(--status-warn-bg); border-color: var(--status-warn-border); color: var(--lp-amber); }
+.v-bad .verdict-icon { background: var(--status-danger-bg); border-color: var(--status-danger-border); color: var(--lp-red); }
+.verdict .sub a { white-space: nowrap; }
+.next { display: flex; align-items: center; gap: 12px; font-size: 11px; color: var(--lp-fg-3); margin-top: -8px; }
+.next-bar { flex: none; width: 72px; height: 3px; border-radius: 2px; background: var(--lp-line-2); overflow: hidden; position: relative; }
+.next-bar::after {
+  content: ""; position: absolute; inset: 0; background: var(--lp-fg-3); transform-origin: left;
+  transform: scaleX(var(--left, 0)); transition: transform 1s linear;
+}
 
 /* ---- controls --------------------------------------------------------------- */
 
@@ -214,32 +236,59 @@ select, .field input {
 .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
 .status svg { width: 14px; height: 14px; }
 .s-good { color: var(--lp-green); }
-.s-suspect, .s-stale { color: var(--lp-amber); }
-.s-error { color: var(--lp-red); }
-.s-waiting { color: var(--lp-fg-3); }
+.s-warn, .s-suspect, .s-stale { color: var(--lp-amber); }
+.s-bad, .s-error { color: var(--lp-red); }
+.s-quiet, .s-waiting { color: var(--lp-fg-3); }
+.facts { display: flex; flex-wrap: wrap; gap: 2px 14px; font: 400 11px/1.5 var(--font-mono); color: var(--lp-fg-2); min-height: 1.5em; }
+.facts span:empty { display: none; }
 .note { font-size: 12px; color: var(--lp-fg-2); min-height: 1.45em; }
-.note a { margin-left: .35em; }
-.stats { display: flex; justify-content: space-between; gap: 8px; font: 400 11px var(--font-mono); color: var(--lp-fg-3); }
+.stats { display: flex; justify-content: space-between; gap: 8px; margin: 0; font: 400 11px var(--font-mono); color: var(--lp-fg-3); }
+.stats div { display: flex; gap: 6px; }
+.stats dd { color: var(--lp-fg-2); }
 .readout { font: 400 11px/1.5 var(--font-mono); color: var(--lp-fg-2); min-height: 1.5em; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font: 400 11px/1.5 var(--font-mono); color: var(--lp-fg-3); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 14px; height: 10px; border-radius: 2px; background: var(--event-light); opacity: .3; }
+.legend i.pump { height: 4px; background: var(--event-pump); opacity: 1; }
 
+/* The plot fills the box; every label is HTML over it, placed by --x and --y from the layout. */
 .chart {
   position: relative; height: 260px; touch-action: pan-y; border-radius: 6px;
   font: 400 10px var(--font-mono); color: var(--lp-fg-3); font-variant-numeric: tabular-nums;
 }
 .chart .plot { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .chart .tick { position: absolute; line-height: 1; white-space: nowrap; pointer-events: none; }
-.chart .tick.y { left: 0; width: 34px; text-align: right; transform: translateY(-50%); }
-.chart .tick.x { bottom: 2px; }
+.chart .tick.y { right: 0; width: 44px; top: var(--y); transform: translateY(-50%); }
+.chart .tick.y.target { color: var(--lp-fg-2); }
+.chart .tick.y.now { color: var(--lp-fg-1); font-weight: 500; font-size: 11px; }
+.chart .tick.x { bottom: 4px; left: var(--x); }
 .chart .tick.x.mid { transform: translateX(-50%); }
 .chart .tick.x.end { transform: translateX(-100%); }
-.chart .tick.of { top: 0; left: 44px; }
-.chart .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font: 400 12px var(--font-sans); padding: 0 16px; text-align: center; }
+.chart .tick.gap { bottom: 36px; left: var(--x); transform: translateX(-50%); }
+.chart .empty { position: absolute; inset: 0 54px 30px 0; display: flex; align-items: center; justify-content: center; font: 400 12px var(--font-sans); padding: 0 16px; text-align: center; white-space: normal; }
+.chart .ping {
+  position: absolute; left: var(--x); top: var(--y); width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%;
+  border: 1.5px solid var(--lp-fg-2); opacity: 0; pointer-events: none;
+}
+.chart .ping.go { animation: ping 1.4s ease-out 1; }
+@keyframes ping { from { opacity: .7; transform: scale(1); } to { opacity: 0; transform: scale(4.5); } }
+.chart svg .event.light { fill: var(--event-light); fill-opacity: .14; }
+.chart svg .event.pump { fill: var(--event-pump); fill-opacity: .9; }
+.chart svg .band { fill: var(--series); opacity: .1; }
 .chart svg .grid { stroke: var(--lp-line-grid); stroke-width: 1; }
-.chart svg .band { fill: var(--series); opacity: .18; }
-.chart svg .mean { fill: none; stroke: var(--series); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.chart svg .dot { fill: var(--series); }
+.chart svg .edge { stroke: var(--series); stroke-width: 1; stroke-dasharray: 4 4; opacity: .55; }
+.chart svg .envelope { fill: var(--series); opacity: .22; }
+.chart svg .line { fill: none; stroke: var(--series); stroke-width: 1.75; stroke-linejoin: round; stroke-linecap: round; }
+.chart svg .line.dashed { stroke-dasharray: 6 4; stroke-linecap: butt; }
+.chart svg .dot, .chart svg .newest { fill: var(--series); }
+.chart svg .newest.hollow { fill: var(--lp-ink-1); stroke: var(--series); stroke-width: 1.6; }
+.chart svg .halo { fill: var(--series); opacity: .2; }
+.chart svg .leader { stroke: var(--series); stroke-width: 1; opacity: .6; }
+.chart svg .doubt { fill: none; stroke: var(--lp-amber); stroke-width: 1.2; }
+.chart svg .gap { fill: none; stroke: var(--lp-fg-3); stroke-width: 1; }
 .chart svg .cross { stroke: var(--lp-fg-3); stroke-width: 1; }
 .chart svg .mark { fill: var(--series); stroke: var(--lp-ink-1); stroke-width: 2; }
+.chart svg .mark.doubted { fill: var(--lp-amber); }
 
 /* ---- rows (settings, calibration) --------------------------------------------- */
 
@@ -338,6 +387,8 @@ dialog p.gap { margin: 10px 0; }
   .panel { padding: 6px 16px; }
   .rowval { text-align: left; }
 }
+/* Still: no ring on a new reading, and the countdown bar moves in steps. */
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
+  .chart .ping { display: none; }
 }
