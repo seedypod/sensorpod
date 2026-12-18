@@ -8,6 +8,30 @@ export const SENSORS = {
 };
 export const meta = (sensor) => SENSORS[sensor] || { name: sensor, short: sensor, circuit: sensor, probe: sensor, digits: 2, minSpan: 1, series: "--lp-fg-2" };
 
+// Every threshold the page judges by, in one place. They are the design's
+// proposals, to be tuned on the real probes; values are in the box's units
+// (pH, mS/cm, °C).
+export const LIMITS = {
+  // A change over an hour smaller than this reads as "steady".
+  trend: { ph: 0.05, ec: 0.025, water_temp: 0.5 },
+  // No trend is shown until the box has this many minutes of readings.
+  trendAfterMin: 15,
+  // A range with more readings than this is asked for as buckets.
+  chartPoints: 500,
+  // Polls that may go unanswered before the page says it has lost the box, and how often it then retries.
+  lostAfterMisses: 2,
+  retryLostS: 5,
+};
+
+// Why the box doubts a reading (`flag` in the API), as the end of "… because".
+const WHY = {
+  calibration: "it was taken while the probe was being calibrated or handled",
+  out_of_range: "the value is outside what the probe can measure",
+  uncompensated: "it was read without the water temperature",
+  clock_unset: "the box's clock wasn't set yet",
+};
+export const why = (flag) => WHY[flag] || "the box doesn't say why";
+
 export const $ = (id) => document.getElementById(id);
 export function el(tag, props, ...kids) {
   const node = document.createElement(tag);
@@ -36,6 +60,10 @@ export function icon(status) {
     stale: ["M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z", "M8 4.5V8l2.6 1.6"],
     error: ["M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z", "M5.6 5.6l4.8 4.8", "M10.4 5.6l-4.8 4.8"],
     waiting: ["M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z", "M5 8h.1", "M8 8h.1", "M11 8h.1"],
+    // A link with its middle missing: the page has lost the box.
+    lost: ["M6.6 9.4L5.1 10.9a2.1 2.1 0 0 1-3-3L3.9 6.1", "M9.4 6.6l1.5-1.5a2.1 2.1 0 0 1 3 3L12.1 9.9", "M5.2 2.2v1.6", "M2.2 5.2h1.6", "M10.8 13.8v-1.6", "M13.8 10.8h-1.6"],
+    check: ["M2.8 8.6l3.4 3.4l7-7.6"],
+    cross: ["M3.5 3.5l9 9", "M12.5 3.5l-9 9"],
   };
   for (const d of shapes[status] || shapes.waiting) svg.append(sv("path", { d }));
   return svg;
@@ -101,7 +129,7 @@ export const moment = (t) => date(t) + ", " + clock(t);
 
 export const TABS = ["readings", "calibration", "settings", "api"];
 export const state = { tab: "readings", range: "24h", cards: {}, readings: null, fetchedAt: 0, interval: 60, unitOf: {}, online: null,
-  asking: false, askedAt: 0, trends: 0, health: null, calibration: null, webgl: false };
+  asking: false, askedAt: 0, nextAsk: 0, misses: 0, answeredAt: null, trends: 0, health: null, calibration: null, webgl: false };
 
 // How often the readings are asked for, in seconds: as often as the box
 // reads, within 2 to 10.

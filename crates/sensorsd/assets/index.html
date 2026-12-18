@@ -49,19 +49,22 @@
   </aside>
 
   <main>
-    <noscript><p class="banner">This page needs JavaScript. The readings are also at <a href="/api/readings">/api/readings</a>.</p></noscript>
-    <div id="banner" class="banner" role="alert" hidden></div>
+    <noscript><p class="notice">This page needs JavaScript. The readings are also at <a href="/api/readings">/api/readings</a>.</p></noscript>
 
-    <section id="tab-readings" class="tab" aria-labelledby="readings-title">
+    <section id="tab-readings" class="tab" aria-labelledby="verdict">
       <header class="head">
-        <div class="head-text">
-          <h1 id="readings-title">Readings</h1>
-          <p class="sub" id="summary">Waiting for the box…</p>
+        <div class="verdict v-quiet" id="verdict-box">
+          <span class="verdict-icon" id="verdict-icon" aria-hidden="true"></span>
+          <div class="head-text">
+            <div aria-live="polite"><h1 id="verdict">Waiting for the box…</h1></div>
+            <p class="sub" id="verdict-more"></p>
+          </div>
         </div>
         <div class="seg mono" id="ranges" role="group" aria-label="Time range" hidden></div>
       </header>
-      <p class="notice" id="clock-note" hidden>The box's clock hasn't been set from the network since it started, so times may be wrong and new readings are marked suspect.</p>
-      <div class="cards" id="cards" aria-live="off"></div>
+      <p class="next mono" id="next" hidden><span id="next-text"></span><span class="next-bar" id="next-bar" aria-hidden="true"></span></p>
+      <p class="notice" id="clock-note" hidden>The box's clock hasn't been set from the network since it started, so times may be wrong and new readings are doubted.</p>
+      <div class="cards" id="cards"></div>
       <p class="hint" id="gl-note" hidden></p>
     </section>
 
