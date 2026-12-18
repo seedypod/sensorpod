@@ -19,6 +19,8 @@ pub const MAX_BATCH: usize = 1000;
 /// The longest interval between readings: a day. Past that the box isn't
 /// monitoring anything, and a number near `u64::MAX` overflows the timers.
 pub const MAX_INTERVAL_S: u64 = 86_400;
+/// The longest gap between checks for an update: 30 days.
+pub const MAX_CHECK_INTERVAL_H: u32 = 720;
 /// Where the installed service keeps its history; `--fake-bus` refuses to write there.
 pub const DEFAULT_HISTORY_PATH: &str = "/var/lib/sensorsd/history.db";
 
@@ -47,6 +49,8 @@ pub struct Config {
     pub events: Vec<EventSourceConfig>,
     #[serde(default)]
     pub display: DisplayConfig,
+    #[serde(default)]
+    pub update: UpdateConfig,
 }
 
 /// A system that knows what happened around the tank and serves it as
@@ -168,6 +172,27 @@ pub struct DisplayConfig {
     pub backlight_pin: u8,
 }
 
+/// Which releases the box follows and whether it installs them unasked (ADR 0007). The
+/// update helper reads `channel` from the file itself, so nothing the daemon is told can
+/// change it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct UpdateConfig {
+    pub channel: Channel,
+    /// Install a newer build when a check finds one, without being asked.
+    pub auto: bool,
+    /// Hours between checks for a newer build; 0 checks only when asked.
+    pub check_interval_h: u32,
+}
+
+/// `stable` is the newest release from `main`; `dev` is the rolling build of `dev`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Channel {
+    Stable,
+    Dev,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("can't read {}: {source}", path.display())]
@@ -287,6 +312,32 @@ impl Default for DisplayConfig {
             reset_pin: 24,
             backlight_pin: 18,
         }
+    }
+}
+
+impl Default for UpdateConfig {
+    fn default() -> Self {
+        Self {
+            channel: Channel::Stable,
+            auto: false,
+            check_interval_h: 24,
+        }
+    }
+}
+
+impl Channel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Channel::Stable => "stable",
+            Channel::Dev => "dev",
+        }
+    }
+}
+
+impl UpdateConfig {
+    /// How long between checks, or `None` when the box only checks when asked.
+    pub fn check_interval(&self) -> Option<Duration> {
+        (self.check_interval_h > 0).then(|| Duration::from_secs(u64::from(self.check_interval_h) * 3600))
     }
 }
 
@@ -617,6 +668,14 @@ impl Config {
                     "display.{other} and display.{name} are both GPIO {pin}: each needs its own"
                 ));
             }
+        }
+
+        if self.update.check_interval_h > MAX_CHECK_INTERVAL_H {
+            problems.push(format!(
+                "update.check_interval_h = {} is too long: use {MAX_CHECK_INTERVAL_H} (30 days) or less, \
+                 or 0 to check only when asked",
+                self.update.check_interval_h
+            ));
         }
 
         if problems.is_empty() {
@@ -1106,6 +1165,41 @@ mod tests {
         assert_eq!(said.len(), 4, "{said:?}");
         let shown = ConfigError::Invalid(said).to_string();
         assert_eq!(shown.lines().count(), 4);
+    }
+
+    #[test]
+    fn updates_follow_stable_and_wait_to_be_asked_unless_told_otherwise() {
+        let config: Config = TWO_PROBES.parse().unwrap();
+        assert_eq!(
+            config.update,
+            UpdateConfig {
+                channel: Channel::Stable,
+                auto: false,
+                check_interval_h: 24
+            }
+        );
+        assert_eq!(config.update.check_interval(), Some(Duration::from_secs(86_400)));
+
+        let config: Config =
+            format!("{TWO_PROBES}[update]\nchannel = \"dev\"\nauto = true\ncheck_interval_h = 0\n")
+                .parse()
+                .unwrap();
+        assert_eq!(config.update.channel, Channel::Dev);
+        assert!(config.update.auto);
+        assert_eq!(config.update.check_interval(), None);
+
+        // The channel is one of two names, never a place to download from.
+        assert!(matches!(
+            format!("{TWO_PROBES}[update]\nchannel = \"https://example.net/builds\"\n").parse::<Config>(),
+            Err(ConfigError::Parse(_))
+        ));
+        assert!(matches!(
+            format!("{TWO_PROBES}[update]\nurl = \"https://example.net\"\n").parse::<Config>(),
+            Err(ConfigError::Parse(_))
+        ));
+        assert!(
+            problem(&format!("{TWO_PROBES}[update]\ncheck_interval_h = 721\n")).contains("check_interval_h")
+        );
     }
 
     #[test]

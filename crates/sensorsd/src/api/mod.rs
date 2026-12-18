@@ -3,7 +3,8 @@
 //! timestamps in RFC 3339 UTC and errors as `{"error": <code>, "message": …}`.
 //!
 //! **Trust.** There is no authentication: whoever is on the LAN may read the
-//! box and calibrate it, as with seedypod itself. Two things keep a web page
+//! box and calibrate it, as with seedypod itself, and may have it install the
+//! official build for its configured channel and nothing else (ADR 0007). Two things keep a web page
 //! from somewhere else, open in a browser on the LAN, from doing the same:
 //!
 //! - *Cross-origin forms and fetches.* Every `POST` must carry
@@ -38,6 +39,7 @@ mod page;
 mod readings;
 #[cfg(test)]
 mod tests;
+mod update;
 
 use std::future::Future;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -62,6 +64,7 @@ use crate::history::History;
 use crate::probes::{KernelTimeSync, ProbeHandle, TimeSync};
 use crate::reading::SensorKind;
 use crate::sampler::Latest;
+use crate::update::{Paths, Updater};
 
 use error::ApiError;
 
@@ -142,6 +145,7 @@ pub struct ApiState {
     synced: Arc<dyn Fn() -> bool + Send + Sync>,
     hosts: Hosts,
     publishers: Option<PublisherStatus>,
+    updater: Updater,
 }
 
 impl ApiState {
@@ -168,7 +172,13 @@ impl ApiState {
             synced: Arc::new(|| KernelTimeSync.synchronized()),
             hosts: Hosts::new(hostname(), &config.api.allowed_hosts),
             publishers: None,
+            updater: Updater::new(config.update, Paths::installed()),
         }
+    }
+
+    /// The box's side of self-update, for the daemon to run its checks.
+    pub fn updater(&self) -> Updater {
+        self.updater.clone()
     }
 
     /// Have the health endpoint include the publishers' state.
@@ -279,6 +289,9 @@ pub fn router(state: ApiState) -> Router {
         .route("/events", get(events::events))
         .route("/health", get(health::health))
         .route("/login-summary", get(login::summary))
+        .route("/update", get(update::status))
+        .route("/update/check", post(update::check))
+        .route("/update/start", post(update::start))
         .fallback(no_such_endpoint)
         .method_not_allowed_fallback(wrong_method)
         .layer(middleware::from_fn(json_posts_only))
@@ -294,7 +307,7 @@ pub fn router(state: ApiState) -> Router {
 
 async fn no_such_endpoint() -> ApiError {
     ApiError::not_found(
-        "no such endpoint; the API is under /api/: readings, history, calibration, events, health",
+        "no such endpoint; the API is under /api/: readings, history, calibration, events, health, update",
     )
 }
 

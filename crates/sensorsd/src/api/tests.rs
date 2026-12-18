@@ -1884,3 +1884,136 @@ async fn what_a_source_sends_is_checked_and_two_sources_are_merged_in_order() {
         .unwrap()
         .contains("isn't the events reply"));
 }
+
+/// A box with the update helper in place, on the dev channel, with the wall clock.
+fn updatable() -> (Box, crate::update::testing::Installed) {
+    let mut b = box_on(
+        &[Ph, Ec],
+        History::open_in_memory(Duration::from_secs(86_400)).unwrap(),
+        "[update]\nchannel = \"dev\"\n",
+    );
+    let installed = crate::update::testing::Installed::new();
+    b.state.updater = installed.updater(crate::config::UpdateConfig {
+        channel: crate::config::Channel::Dev,
+        auto: false,
+        check_interval_h: 24,
+    });
+    b.state.clock = Arc::new(Utc::now);
+    (b, installed)
+}
+
+#[tokio::test]
+async fn update_says_what_runs_and_that_a_box_without_the_helper_cannot_update() {
+    let b = the_box();
+    let (status, body) = b.get("/api/update").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["available"], false);
+    assert_eq!(body["current"]["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(body["current"]["build"], crate::version::BUILD);
+    assert_eq!(body["channel"], "stable");
+    assert_eq!(body["auto"], false);
+    assert_eq!(body["check_interval_h"], 24);
+    assert_eq!(body["latest"], Value::Null);
+    assert_eq!(body["update_available"], false);
+    assert_eq!(body["state"], "idle");
+    assert_eq!(body["running"], false);
+    assert_eq!(body["last"], Value::Null);
+
+    for path in ["/api/update/check", "/api/update/start"] {
+        let (status, body) = b.post(path, "").await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
+        assert_eq!(error(&body).0, "update_unavailable");
+        assert!(error(&body).1.contains("scripts/install"), "{body}");
+    }
+}
+
+#[tokio::test]
+async fn asking_for_an_update_leaves_a_request_and_reports_the_helpers_progress() {
+    let (b, installed) = updatable();
+    let (status, body) = b.post("/api/update/check", "").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["check"]["running"], true);
+    assert_eq!(installed.asked_for(), ["update-request-check"]);
+
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    installed.helper_wrote(
+        "check.json",
+        json!({"at": Utc::now().to_rfc3339(), "channel": "dev",
+               "latest": {"version": "0.2.0", "commit": commit, "built": "2026-12-18T10:00:00Z"}}),
+    );
+    let (_, body) = b.get("/api/update").await;
+    assert_eq!(body["channel"], "dev");
+    assert_eq!(body["latest"]["build"], "0.2.0+0123456");
+    assert_eq!(body["latest"]["commit"], commit);
+    assert_eq!(body["update_available"], true);
+
+    let (status, body) = b.post("/api/update/start", "").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["state"], "queued");
+    assert_eq!(body["running"], true);
+    assert_eq!(
+        installed.asked_for(),
+        ["update-request-check", "update-request-start"]
+    );
+    let (status, body) = b.post("/api/update/start", "").await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(error(&body).0, "busy");
+
+    // The helper took the request, and its status is the progress, then the result.
+    for name in installed.asked_for() {
+        std::fs::remove_file(installed.paths.requests.join(name)).unwrap();
+    }
+    let wrote = |state: &str, message: Value| {
+        installed.helper_wrote(
+            "status.json",
+            json!({"state": state, "at": Utc::now().to_rfc3339(), "channel": "dev",
+                   "from": {"version": "0.1.0", "commit": "aaaaaaa"},
+                   "to": {"version": "0.2.0", "commit": commit}, "code": null, "message": message}),
+        );
+    };
+    wrote("health", Value::Null);
+    let (_, body) = b.get("/api/update").await;
+    assert_eq!(body["state"], "health");
+    assert_eq!(body["running"], true);
+    wrote("rolled-back", json!("the new build didn't come up healthy"));
+    let (_, body) = b.get("/api/update").await;
+    assert_eq!(body["state"], "idle");
+    assert_eq!(body["last"]["state"], "rolled-back");
+    assert_eq!(body["last"]["to"]["commit"], commit);
+    assert_eq!(body["last"]["message"], "the new build didn't come up healthy");
+}
+
+#[tokio::test]
+async fn an_update_request_names_nothing_and_passes_the_same_guards_as_every_post() {
+    let (b, installed) = updatable();
+    for path in ["/api/update/check", "/api/update/start"] {
+        // A form post from another site's page.
+        let request = Request::post(path)
+            .header(header::CONTENT_TYPE, "text/plain")
+            .body(Body::from("{}"))
+            .unwrap();
+        assert_eq!(
+            b.send(request).await.0,
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "{path}"
+        );
+        // A page whose own domain was re-pointed at the box.
+        let request = Request::post(path)
+            .header(header::HOST, "rebound.example")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(b.send(request).await.0, StatusCode::MISDIRECTED_REQUEST, "{path}");
+        let request = Request::get(path).body(Body::empty()).unwrap();
+        assert_eq!(b.send(request).await.0, StatusCode::METHOD_NOT_ALLOWED, "{path}");
+    }
+    assert!(installed.asked_for().is_empty());
+
+    // Whatever the body says, the request is the same: a file by name, with the time in it.
+    let body = r#"{"channel": "stable", "url": "http://elsewhere.example/sensorsd", "version": "9.9.9"}"#;
+    assert_eq!(b.post("/api/update/start", body).await.0, StatusCode::ACCEPTED);
+    assert_eq!(installed.asked_for(), ["update-request-start"]);
+    let said = std::fs::read_to_string(installed.paths.requests.join("update-request-start")).unwrap();
+    assert!(!said.contains("elsewhere") && !said.contains("9.9.9"), "{said}");
+    assert!(b.bus.commands().is_empty());
+}
