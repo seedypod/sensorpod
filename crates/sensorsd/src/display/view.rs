@@ -223,6 +223,7 @@ mod tests {
             value: 6.42,
             ts: now() - age,
             quality,
+            flag: None,
         };
         latest.readings.insert(sensor, reading);
         latest

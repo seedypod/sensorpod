@@ -73,7 +73,7 @@ use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::Serialize;
 
-use crate::reading::{Quality, Reading, ReadingSink, SensorKind};
+use crate::reading::{Flag, Quality, Reading, ReadingSink, SensorKind};
 
 /// Rows deleted per transaction while pruning.
 pub const PRUNE_CHUNK: usize = 5_000;
@@ -84,7 +84,8 @@ const KINDS: [SensorKind; 3] = [SensorKind::Ph, SensorKind::Ec, SensorKind::Wate
 
 /// One entry per schema version, applied in order; `user_version` is the
 /// number applied so far. Never edit an entry that has shipped: append.
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
     CREATE TABLE readings (
         id      INTEGER PRIMARY KEY AUTOINCREMENT,
         sensor  TEXT    NOT NULL,
@@ -103,7 +104,16 @@ const MIGRATIONS: &[&str] = &["
         point  TEXT    NOT NULL,
         ts_ms  INTEGER NOT NULL
     );
-"];
+",
+    "
+    ALTER TABLE readings ADD COLUMN flag TEXT;
+    CREATE TABLE intervals (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts_ms      INTEGER NOT NULL,
+        interval_s INTEGER NOT NULL
+    );
+",
+];
 
 /// The sensors that have rows, found by hopping along the `(sensor, ts_ms)`
 /// index instead of scanning it. Includes a final NULL row to filter out.
@@ -127,6 +137,19 @@ pub struct Bucket {
     pub count: u32,
     /// How many of them were [`Quality::Suspect`].
     pub suspect: u32,
+    /// How many of the suspect ones were taken during a calibration.
+    pub calibration: u32,
+    /// The same three over the `good` readings alone; `None` when the bucket has none.
+    pub good_mean: Option<f64>,
+    pub good_min: Option<f64>,
+    pub good_max: Option<f64>,
+}
+
+/// The interval the box read at from `from` on, until the next entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct IntervalChange {
+    pub from: DateTime<Utc>,
+    pub interval_s: u64,
 }
 
 /// One calibration event as it was recorded.
@@ -235,14 +258,15 @@ impl History {
         let tx = conn.transaction()?;
         {
             let mut stmt = tx.prepare_cached(
-                "INSERT INTO readings (sensor, ts_ms, value, quality) VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO readings (sensor, ts_ms, value, quality, flag) VALUES (?1, ?2, ?3, ?4, ?5)",
             )?;
             for reading in readings {
                 stmt.execute(params![
                     reading.sensor.as_str(),
                     reading.ts.timestamp_millis(),
                     reading.value,
-                    quality_str(reading.quality)
+                    quality_str(reading.quality),
+                    reading.flag.map(Flag::as_str)
                 ])
                 .with_context(|| format!("storing a {} reading", reading.sensor.as_str()))?;
             }
@@ -257,7 +281,7 @@ impl History {
     pub fn latest(&self) -> Result<Vec<Reading>> {
         let conn = self.conn();
         let mut stmt = conn.prepare_cached(
-            "SELECT sensor, value, ts_ms, quality FROM readings WHERE sensor = ?1
+            "SELECT sensor, value, ts_ms, quality, flag FROM readings WHERE sensor = ?1
              ORDER BY ts_ms DESC, id DESC LIMIT 1",
         )?;
         let mut latest = Vec::new();
@@ -281,7 +305,7 @@ impl History {
     ) -> Result<Vec<Reading>> {
         let conn = self.reader();
         let mut stmt = conn.prepare_cached(
-            "SELECT sensor, value, ts_ms, quality FROM readings
+            "SELECT sensor, value, ts_ms, quality, flag FROM readings
              WHERE sensor = ?1 AND ts_ms >= ?2 AND ts_ms < ?3
              ORDER BY ts_ms, id LIMIT ?4",
         )?;
@@ -313,7 +337,10 @@ impl History {
         let conn = self.reader();
         let mut stmt = conn.prepare_cached(
             "SELECT (ts_ms - ?2) / ?4, avg(value), min(value), max(value), count(*),
-                    sum(quality = 'suspect')
+                    sum(quality = 'suspect'), total(flag = 'calibration'),
+                    avg(CASE WHEN quality = 'good' THEN value END),
+                    min(CASE WHEN quality = 'good' THEN value END),
+                    max(CASE WHEN quality = 'good' THEN value END)
              FROM readings WHERE sensor = ?1 AND ts_ms >= ?2 AND ts_ms < ?3
              GROUP BY 1 ORDER BY 1",
         )?;
@@ -327,6 +354,10 @@ impl History {
                     max: row.get(3)?,
                     count: row.get(4)?,
                     suspect: row.get(5)?,
+                    calibration: row.get::<_, f64>(6)? as u32,
+                    good_mean: row.get(7)?,
+                    good_min: row.get(8)?,
+                    good_max: row.get(9)?,
                 },
             ))
         })?;
@@ -345,10 +376,10 @@ impl History {
     pub fn after(&self, cursor: i64, limit: usize) -> Result<Vec<(i64, Reading)>> {
         let conn = self.conn();
         let mut stmt = conn.prepare_cached(
-            "SELECT sensor, value, ts_ms, quality, id FROM readings WHERE id > ?1 ORDER BY id LIMIT ?2",
+            "SELECT sensor, value, ts_ms, quality, flag, id FROM readings WHERE id > ?1 ORDER BY id LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![cursor, sql_limit(limit)], |row| {
-            Ok((row.get::<_, i64>(4)?, reading_columns(row)?))
+            Ok((row.get::<_, i64>(5)?, reading_columns(row)?))
         })?;
         rows.map(|row| {
             let (id, reading) = row?;
@@ -453,6 +484,51 @@ impl History {
         rows.map(|row| {
             let calibration = row??;
             Ok((calibration.sensor, calibration.at))
+        })
+        .collect()
+    }
+
+    /// Notes the interval the box reads at, when it isn't the one last noted:
+    /// at start and whenever it is changed. Charts need it to tell a gap
+    /// from readings that were simply further apart then. Never pruned; it
+    /// is a row per change.
+    pub fn record_interval(&self, at: DateTime<Utc>, interval_s: u64) -> Result<()> {
+        let conn = self.conn();
+        let last: Option<i64> = conn
+            .query_row(
+                "SELECT interval_s FROM intervals ORDER BY id DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if last != Some(sql_limit(interval_s as usize)) {
+            conn.execute(
+                "INSERT INTO intervals (ts_ms, interval_s) VALUES (?1, ?2)",
+                params![at.timestamp_millis(), sql_limit(interval_s as usize)],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The intervals in force over `from <= t < to`, oldest first: the one
+    /// noted last before `from`, if any, then each change inside the span.
+    /// In the order they were noted, as the clock may have stepped between.
+    pub fn intervals(&self, from: DateTime<Utc>, to: DateTime<Utc>) -> Result<Vec<IntervalChange>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare_cached(
+            "SELECT ts_ms, interval_s FROM intervals
+             WHERE id >= coalesce((SELECT max(id) FROM intervals WHERE ts_ms <= ?1), 0) AND ts_ms < ?2
+             ORDER BY id",
+        )?;
+        let rows = stmt.query_map(params![ceil_ms(from), ceil_ms(to)], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        rows.map(|row| {
+            let (ts_ms, interval_s) = row?;
+            Ok(IntervalChange {
+                from: from_ms_utc(ts_ms)?,
+                interval_s: interval_s.max(0) as u64,
+            })
         })
         .collect()
     }
@@ -570,13 +646,14 @@ fn sensor_from(name: &str) -> Result<SensorKind> {
         .ok_or_else(|| anyhow!("unknown sensor {name:?} in the history"))
 }
 
-/// Reads `sensor, value, ts_ms, quality` from the first four columns. The
+/// Reads `sensor, value, ts_ms, quality, flag` from the first five columns. The
 /// inner result is the row's own content failing to decode.
 fn reading_columns(row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<Reading>> {
     let sensor: String = row.get(0)?;
     let value: f64 = row.get(1)?;
     let ts_ms: i64 = row.get(2)?;
     let quality: String = row.get(3)?;
+    let flag: Option<String> = row.get(4)?;
     Ok((|| {
         Ok(Reading {
             sensor: sensor_from(&sensor)?,
@@ -587,6 +664,8 @@ fn reading_columns(row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<Reading>>
                 "suspect" => Quality::Suspect,
                 other => bail!("unknown quality {other:?} in the history"),
             },
+            // A flag a later version wrote is still a suspect reading; it just can't say why.
+            flag: flag.and_then(|name| Flag::ALL.into_iter().find(|f| f.as_str() == name)),
         })
     })())
 }
@@ -624,6 +703,7 @@ mod tests {
             value,
             ts: at(minutes),
             quality: Quality::Good,
+            flag: None,
         }
     }
 
@@ -740,7 +820,11 @@ mod tests {
                 min: 0.0,
                 max: 9.0,
                 count: 10,
-                suspect: 0
+                suspect: 0,
+                calibration: 0,
+                good_mean: Some(4.5),
+                good_min: Some(0.0),
+                good_max: Some(9.0),
             }
         );
         assert_eq!(
@@ -751,7 +835,11 @@ mod tests {
                 min: 50.0,
                 max: 59.0,
                 count: 10,
-                suspect: 0
+                suspect: 0,
+                calibration: 0,
+                good_mean: Some(54.5),
+                good_min: Some(50.0),
+                good_max: Some(59.0),
             }
         );
     }
@@ -764,6 +852,7 @@ mod tests {
                 reading(Ph, 6.0, 0),
                 Reading {
                     quality: Quality::Suspect,
+                    flag: Some(Flag::Calibration),
                     ..reading(Ph, 2.0, 1)
                 },
                 reading(Ph, 7.0, 45),
@@ -779,7 +868,11 @@ mod tests {
                     min: 2.0,
                     max: 6.0,
                     count: 2,
-                    suspect: 1
+                    suspect: 1,
+                    calibration: 1,
+                    good_mean: Some(6.0),
+                    good_min: Some(6.0),
+                    good_max: Some(6.0),
                 },
                 Bucket {
                     start: at(45),
@@ -787,9 +880,61 @@ mod tests {
                     min: 7.0,
                     max: 7.0,
                     count: 1,
-                    suspect: 0
+                    suspect: 0,
+                    calibration: 0,
+                    good_mean: Some(7.0),
+                    good_min: Some(7.0),
+                    good_max: Some(7.0),
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn a_flag_is_kept_with_its_reading_and_an_unknown_one_reads_as_none() {
+        let history = memory();
+        let flagged = Reading {
+            quality: Quality::Suspect,
+            flag: Some(Flag::OutOfRange),
+            ..reading(Ph, 15.0, 0)
+        };
+        history.insert(&[flagged.clone(), reading(Ph, 6.0, 1)]).unwrap();
+        let back = history.range(Ph, at(0), at(5), 10).unwrap();
+        assert_eq!(back[0], flagged);
+        assert_eq!(back[1].flag, None);
+        assert_eq!(history.after(0, 10).unwrap()[0].1, flagged);
+        history
+            .conn()
+            .execute(
+                "UPDATE readings SET flag = 'from_the_future' WHERE value = 15.0",
+                [],
+            )
+            .unwrap();
+        let back = history.range(Ph, at(0), at(5), 10).unwrap();
+        assert_eq!((back[0].quality, back[0].flag), (Quality::Suspect, None));
+    }
+
+    #[test]
+    fn the_interval_is_noted_when_it_changes_and_found_for_a_span() {
+        let history = memory();
+        assert!(history.intervals(at(0), at(60)).unwrap().is_empty());
+        history.record_interval(at(0), 60).unwrap();
+        history.record_interval(at(10), 60).unwrap();
+        history.record_interval(at(20), 900).unwrap();
+        history.record_interval(at(40), 30).unwrap();
+        let change = |minute, interval_s| IntervalChange {
+            from: at(minute),
+            interval_s,
+        };
+        assert_eq!(
+            history.intervals(at(0), at(60)).unwrap(),
+            [change(0, 60), change(20, 900), change(40, 30)]
+        );
+        // The one in force when the span starts comes first; later ones are left out.
+        assert_eq!(history.intervals(at(25), at(30)).unwrap(), [change(20, 900)]);
+        assert_eq!(
+            history.intervals(at(25), at(45)).unwrap(),
+            [change(20, 900), change(40, 30)]
         );
     }
 
@@ -954,6 +1099,7 @@ mod tests {
         let history = memory();
         let suspect = Reading {
             quality: Quality::Suspect,
+            flag: None,
             ..reading(Ph, 14.2, 0)
         };
         history.insert(&[suspect.clone(), reading(Ec, 1.4, 0)]).unwrap();

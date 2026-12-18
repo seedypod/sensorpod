@@ -358,6 +358,7 @@ mod tests {
                 value,
                 ts: Utc::now(),
                 quality: Quality::Good,
+                flag: None,
             };
             latest.readings.insert(sensor, reading);
         }
@@ -534,6 +535,7 @@ mod tests {
             value,
             ts,
             quality: Quality::Good,
+            flag: None,
         };
         sources
             .history

@@ -52,7 +52,7 @@ use axum::Router;
 use chrono::{DateTime, Utc};
 use tokio::sync::{watch, Mutex, MutexGuard};
 
-use crate::config::{Config, ProbeConfig};
+use crate::config::{Config, ProbeConfig, Targets};
 use crate::history::History;
 use crate::probes::{KernelTimeSync, ProbeHandle, TimeSync};
 use crate::reading::SensorKind;
@@ -123,6 +123,11 @@ pub struct ApiState {
     latest: watch::Receiver<Latest>,
     probes: ProbeHandle,
     configured: Arc<[ProbeConfig]>,
+    name: Option<Arc<str>>,
+    targets: Targets,
+    /// How many points each circuit held when it was last asked, so the
+    /// readings can say whether a probe is calibrated without asking it.
+    cal_points: Arc<std::sync::Mutex<std::collections::HashMap<SensorKind, u8>>>,
     interval: Duration,
     started: Instant,
     bus: Arc<Mutex<()>>,
@@ -144,6 +149,9 @@ impl ApiState {
             latest,
             probes,
             configured: config.probes.as_slice().into(),
+            name: config.name.as_deref().map(Arc::from),
+            targets: config.targets,
+            cal_points: Arc::default(),
             interval: config.interval(),
             started: Instant::now(),
             bus: Arc::default(),

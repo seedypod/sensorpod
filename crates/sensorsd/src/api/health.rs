@@ -55,6 +55,8 @@ fn needs_a_person(publishers: &serde_json::Value) -> bool {
 pub(super) struct Health {
     status: &'static str,
     version: &'static str,
+    /// What the owner calls the box, if they have said.
+    name: Option<String>,
     now: DateTime<Utc>,
     uptime_s: u64,
     /// False until the clock has been set from the network since boot (the
@@ -100,6 +102,7 @@ pub(super) async fn health(State(state): State<ApiState>) -> Json<Health> {
     Json(Health {
         status: if well { "ok" } else { "degraded" },
         version: env!("CARGO_PKG_VERSION"),
+        name: state.name.as_deref().map(str::to_owned),
         now: state.now(),
         uptime_s: state.started.elapsed().as_secs(),
         clock_synchronized: state.clock_synchronized(),
@@ -147,6 +150,7 @@ mod tests {
             value,
             ts: start(),
             quality: Quality::Good,
+            flag: None,
         }
     }
 

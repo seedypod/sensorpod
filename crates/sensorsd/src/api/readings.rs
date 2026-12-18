@@ -14,7 +14,8 @@ use serde::Serialize;
 
 use super::error::ApiError;
 use super::ApiState;
-use crate::reading::{Quality, Reading, SensorKind};
+use crate::config::Target;
+use crate::reading::{Flag, Quality, Reading, SensorKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -34,18 +35,39 @@ pub(super) struct Current {
     /// When the probe was read.
     ts: Option<DateTime<Utc>>,
     quality: Option<Quality>,
+    /// Why the reading is suspect, when the box knows.
+    flag: Option<Flag>,
     /// Seconds since `ts`, by the box's clock.
     age_s: Option<i64>,
     status: Status,
     /// Why the last round got no reading from this probe.
     error: Option<String>,
+    /// Whether the circuit holds a calibration: at least one point, which
+    /// Atlas counts as a valid, narrower one. `null` until the circuit has
+    /// been asked, and for a probe that isn't calibrated from this box.
+    calibrated: Option<bool>,
+    /// The range the reading should sit in.
+    target: Target,
+    /// Where the value sits against it; `null` with no value.
+    position: Option<Position>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Position {
+    Below,
+    Within,
+    Above,
 }
 
 #[derive(Serialize)]
 pub(super) struct CurrentAll {
     now: DateTime<Utc>,
+    /// What the owner calls the box, if they have said.
+    name: Option<String>,
     interval_s: u64,
     stale_after_s: u64,
+    clock_synchronized: bool,
     readings: Vec<Current>,
 }
 
@@ -67,6 +89,7 @@ impl ApiState {
         let latest = self.latest.borrow().clone();
         let mut stored = None;
         let now = self.now();
+        let cal_points = self.cal_points.lock().unwrap_or_else(|e| e.into_inner()).clone();
         self.configured
             .iter()
             .map(|probe| {
@@ -91,15 +114,29 @@ impl ApiState {
                         Quality::Suspect => Status::Suspect,
                     },
                 };
+                let target = self.targets.of(sensor);
+                let position = reading.as_ref().map(|r| {
+                    if r.value < target.low {
+                        Position::Below
+                    } else if r.value > target.high {
+                        Position::Above
+                    } else {
+                        Position::Within
+                    }
+                });
                 Current {
                     sensor,
                     unit: sensor.unit(),
                     value: reading.as_ref().map(|r| r.value),
                     ts: reading.as_ref().map(|r| r.ts),
                     quality: reading.as_ref().map(|r| r.quality),
+                    flag: reading.as_ref().and_then(|r| r.flag),
                     age_s,
                     status,
                     error,
+                    calibrated: cal_points.get(&sensor).map(|points| *points > 0),
+                    target,
+                    position,
                 }
             })
             .collect()
@@ -109,8 +146,10 @@ impl ApiState {
 pub(super) async fn current(State(state): State<ApiState>) -> Json<CurrentAll> {
     Json(CurrentAll {
         now: state.now(),
+        name: state.name.as_deref().map(str::to_owned),
         interval_s: state.interval.as_secs(),
         stale_after_s: state.stale_after_s(),
+        clock_synchronized: state.clock_synchronized(),
         readings: state.current(),
     })
 }

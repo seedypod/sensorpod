@@ -109,6 +109,25 @@ All open: needs the box brought up (Phase 1) and core's endpoint (C.1–C.4).
 | 6.2 | Screens: current pH and EC with status, last calibration, network and publisher state | ⛔ 6.1 | done 2026-12-18 as rendered images; never shown on the panel |
 | 6.3 | Decide on buttons for calibrating at the box, or keep calibration on the local page | ∥ 6.2 | decided 2026-12-18: no buttons, the display only shows ([ADR 0006](adr/0006-display-and-calibration-input.md), proposed) |
 
+## Phase 7 — The page, rebuilt to the design  ⏱ 1 week  ⛔ 3.3 · **∥ Phases 1, 5**
+
+The owner's implementation doc (2026-12-18) takes the page from "shows the
+API" to "answers the question": a verdict line, target bands, a full-screen
+calibration wizard, editable settings. Its build order, each step leaving the
+page working:
+
+| # | Task | ∥ | Notes |
+|---|---|---|---|
+| 7.1 | Tokens and shell: the doc's palette under seedypod's names, the logo slot, one script per view | | done 2026-12-18 |
+| 7.2 | Readings data: target ranges, a reason on suspect readings, calibrated state, the interval over time, good-only bucket statistics | ⛔ 7.1 | done 2026-12-18; [ADR 0007](adr/0007-what-the-page-is-told.md) |
+| 7.3 | Verdict line and card states | ⛔ 7.2 | open |
+| 7.4 | Charts: one layout, SVG and three.js renderers, bands, gaps, suspect points | ⛔ 7.2 | open |
+| 7.5 | Calibration: a live reading once a second, the steady rule, the wizard, the record | ⛔ 7.1 | open |
+| 7.6 | API view: endpoint list, status line, copy fallbacks | ∥ 7.5 | open |
+| 7.7 | Settings that can be changed from the page | ⛔ 7.3 | open |
+| 7.8 | Events from seedypod (light, pump) behind the charts | ⛔ 7.4 | open |
+| 7.9 | A pass over both themes: contrast, keyboard, reduced motion | ⛔ all | open |
+
 ## 1.0  ⛔ Phases 2–5
 
 Open. Mark ADRs 0002, 0004, 0005 and 0006 accepted (and core ADR 0033 after

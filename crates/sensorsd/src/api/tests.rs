@@ -11,7 +11,7 @@ use tower::ServiceExt;
 
 use super::*;
 use crate::probes::testing::{fake_bus, handle, start, EC, PH};
-use crate::reading::{Quality, Reading};
+use crate::reading::{Flag, Quality, Reading};
 use SensorKind::{Ec, Ph, WaterTemp};
 
 /// The box as built, with the API's clock held at `now()`.
@@ -67,6 +67,7 @@ fn reading(sensor: SensorKind, value: f64, age: TimeDelta) -> Reading {
         value,
         ts: now() - age,
         quality: Quality::Good,
+        flag: None,
     }
 }
 
@@ -145,6 +146,7 @@ async fn current_readings_say_how_old_and_how_good_each_one_is() {
     let b = the_box();
     let mut suspect = reading(Ec, 1.413, TimeDelta::seconds(12));
     suspect.quality = Quality::Suspect;
+    suspect.flag = Some(Flag::ClockUnset);
     b.show(&[reading(Ph, 6.21, TimeDelta::seconds(13)), suspect], &[]);
 
     let (status, body) = b.get("/api/readings").await;
@@ -153,13 +155,17 @@ async fn current_readings_say_how_old_and_how_good_each_one_is() {
         body,
         json!({
             "now": "2026-12-17T09:00:00Z",
+            "name": null,
             "interval_s": 60,
             "stale_after_s": 180,
+            "clock_synchronized": true,
             "readings": [
                 {"sensor": "ph", "unit": "pH", "value": 6.21, "ts": "2026-12-17T08:59:47Z",
-                 "quality": "good", "age_s": 13, "status": "good", "error": null},
+                 "quality": "good", "flag": null, "age_s": 13, "status": "good", "error": null,
+                 "calibrated": null, "target": {"low": 5.5, "high": 6.5}, "position": "within"},
                 {"sensor": "ec", "unit": "mS/cm", "value": 1.413, "ts": "2026-12-17T08:59:48Z",
-                 "quality": "suspect", "age_s": 12, "status": "suspect", "error": null},
+                 "quality": "suspect", "flag": "clock_unset", "age_s": 12, "status": "suspect", "error": null,
+                 "calibrated": null, "target": {"low": 1.0, "high": 2.0}, "position": "within"},
             ]
         })
     );
@@ -205,13 +211,82 @@ async fn a_reading_older_than_three_intervals_is_stale() {
 }
 
 #[tokio::test]
+async fn a_reading_says_where_it_sits_against_its_target_and_whether_the_probe_is_calibrated() {
+    let history = History::open_in_memory(Duration::from_secs(86_400)).unwrap();
+    let mut b = box_on(&[Ph, Ec], history, "[targets.ph]\nlow = 5.8\nhigh = 6.2\n");
+    b.state.name = Some("Lettuce tank".into());
+    b.show(
+        &[
+            reading(Ph, 6.21, TimeDelta::seconds(3)),
+            reading(Ec, 0.4, TimeDelta::seconds(2)),
+        ],
+        &[],
+    );
+    let (_, body) = b.get("/api/readings").await;
+    assert_eq!(body["name"], "Lettuce tank");
+    let (ph, ec) = (&body["readings"][0], &body["readings"][1]);
+    assert_eq!(ph["target"], json!({"low": 5.8, "high": 6.2}));
+    assert_eq!(
+        (&ph["position"], &ec["position"]),
+        (&json!("above"), &json!("below"))
+    );
+    // Nobody has asked the circuits yet.
+    assert_eq!(ph["calibrated"], Value::Null);
+
+    // Asking them, here through the calibration endpoint, is remembered.
+    b.get("/api/calibration").await;
+    let (_, body) = b.get("/api/readings").await;
+    assert_eq!(body["readings"][0]["calibrated"], false);
+    // One point is a calibration (knowledge/calibration/ph.md): narrower, but valid.
+    b.done("/api/calibration/ph/mid").await;
+    let (_, body) = b.get("/api/readings").await;
+    assert_eq!(body["readings"][0]["calibrated"], true);
+    assert_eq!(body["readings"][1]["calibrated"], false);
+    b.done("/api/calibration/ph/clear").await;
+    let (_, body) = b.get("/api/readings").await;
+    assert_eq!(body["readings"][0]["calibrated"], false);
+    let (_, health) = b.get("/api/health").await;
+    assert_eq!(health["name"], "Lettuce tank");
+}
+
+#[tokio::test]
+async fn history_says_how_often_the_box_was_reading() {
+    let b = the_box();
+    b.history
+        .record_interval(now() - TimeDelta::hours(3), 60)
+        .unwrap();
+    b.history
+        .record_interval(now() - TimeDelta::minutes(30), 900)
+        .unwrap();
+    let mut handled = reading(Ph, 4.0, TimeDelta::minutes(5));
+    (handled.quality, handled.flag) = (Quality::Suspect, Some(Flag::Calibration));
+    b.history.insert(&[handled]).unwrap();
+    let want = json!([
+        {"from": "2026-12-17T06:00:00Z", "interval_s": 60},
+        {"from": "2026-12-17T08:30:00Z", "interval_s": 900},
+    ]);
+    let (_, raw) = b.get("/api/history/ph?last=1h").await;
+    assert_eq!(raw["intervals"], want);
+    assert_eq!(raw["readings"][0]["flag"], "calibration");
+    let (_, buckets) = b.get("/api/history/ph/buckets?last=1h&buckets=4").await;
+    assert_eq!(buckets["intervals"], want);
+    let bucket = &buckets["buckets"][0];
+    assert_eq!(
+        (&bucket["suspect"], &bucket["calibration"]),
+        (&json!(1), &json!(1))
+    );
+    assert_eq!(bucket["good_mean"], Value::Null);
+}
+
+#[tokio::test]
 async fn before_the_first_round_the_history_stands_in() {
     let b = the_box();
     let (_, body) = b.get("/api/readings").await;
     assert_eq!(
         body["readings"][0],
-        json!({"sensor": "ph", "unit": "pH", "value": null, "ts": null, "quality": null,
-               "age_s": null, "status": "waiting", "error": null})
+        json!({"sensor": "ph", "unit": "pH", "value": null, "ts": null, "quality": null, "flag": null,
+               "age_s": null, "status": "waiting", "error": null, "calibrated": null,
+               "target": {"low": 5.5, "high": 6.5}, "position": null})
     );
 
     b.history
@@ -279,7 +354,7 @@ async fn raw_history_is_a_time_range_oldest_first_with_a_limit() {
     assert_eq!(values, [6.1, 6.2, 6.3, 6.4, 6.5]);
     assert_eq!(
         body["readings"][0],
-        json!({"value": 6.1, "ts": "2026-12-17T08:10:00Z", "quality": "good"})
+        json!({"value": 6.1, "ts": "2026-12-17T08:10:00Z", "quality": "good", "flag": null})
     );
 
     let (_, body) = b.get("/api/history/ph?limit=2").await;
@@ -315,9 +390,12 @@ async fn bucketed_history_gives_a_mean_and_a_band_per_bucket() {
     assert_eq!(
         body["buckets"],
         json!([
-            {"start": "2026-12-17T08:00:00Z", "mean": 1.5, "min": 1.0, "max": 2.0, "count": 2, "suspect": 1},
-            {"start": "2026-12-17T08:15:00Z", "mean": 3.0, "min": 3.0, "max": 3.0, "count": 1, "suspect": 0},
-            {"start": "2026-12-17T08:45:00Z", "mean": 4.0, "min": 4.0, "max": 4.0, "count": 1, "suspect": 0},
+            {"start": "2026-12-17T08:00:00Z", "mean": 1.5, "min": 1.0, "max": 2.0, "count": 2, "suspect": 1,
+             "calibration": 0, "good_mean": 1.0, "good_min": 1.0, "good_max": 1.0},
+            {"start": "2026-12-17T08:15:00Z", "mean": 3.0, "min": 3.0, "max": 3.0, "count": 1, "suspect": 0,
+             "calibration": 0, "good_mean": 3.0, "good_min": 3.0, "good_max": 3.0},
+            {"start": "2026-12-17T08:45:00Z", "mean": 4.0, "min": 4.0, "max": 4.0, "count": 1, "suspect": 0,
+             "calibration": 0, "good_mean": 4.0, "good_min": 4.0, "good_max": 4.0},
         ])
     );
 
@@ -1156,7 +1234,8 @@ async fn a_span_finer_than_a_millisecond_selects_and_reports_whole_milliseconds(
     assert_eq!(body["bucket_s"], 0.002);
     assert_eq!(
         body["buckets"],
-        json!([{"start": "2026-12-17T08:00:00.001Z", "mean": 1.5, "min": 1.0, "max": 2.0, "count": 2, "suspect": 0}])
+        json!([{"start": "2026-12-17T08:00:00.001Z", "mean": 1.5, "min": 1.0, "max": 2.0, "count": 2, "suspect": 0,
+                "calibration": 0, "good_mean": 1.5, "good_min": 1.0, "good_max": 2.0}])
     );
 
     let (status, body) = b

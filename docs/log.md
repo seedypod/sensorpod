@@ -2,6 +2,8 @@
 
 ## 2026-12-18
 
+- **Creation**: [ADR 0007](adr/0007-what-the-page-is-told.md) (proposed): status, the reason a reading is suspect, calibrated state (one point counts), target ranges and the interval over time are decided on the box and served additively by the API.
+- **Update**: [Local API](api.md) and [Configuration](configuration.md): `flag`, `calibrated`, `target` and `position` on readings; `intervals` and good-only bucket statistics in history; `name` and `[targets]` in the config. [Implementation plan](implementation-plan.md) gains Phase 7, the page rebuild.
 - **Update**: [Local API](api.md): the page's script is split into one file per view, the palette takes the implementation doc's values under seedypod's `--lp-*` names, and `logo.svg` is the single logo slot (sidebar, phone top line, tab icon), so the page's policy now allows pictures from the box itself.
 - **Creation**: [Third-party material](third-party.md): three.js 0.170.0 (MIT) and the Hanken Grotesk and IBM Plex Mono fonts (OFL 1.1) vendored for the local page, with paths, versions and checksums.
 - **Update**: [ADR 0004](adr/0004-software-stack.md) amended: the local page is static files built into the binary with no build step, three.js and the fonts are vendored so nothing comes from the network, and the page is on port 80 with `CAP_NET_BIND_SERVICE` as the service's only capability.

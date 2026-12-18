@@ -117,16 +117,23 @@ person:
 ```json
 {
   "now": "2026-12-18T07:19:04.002378Z",
+  "name": null,
   "interval_s": 60,
   "stale_after_s": 180,
+  "clock_synchronized": true,
   "readings": [
     {"sensor": "ph", "unit": "pH", "value": 6.0, "ts": "2026-12-18T07:19:00.892188Z",
-     "quality": "good", "age_s": 3, "status": "good", "error": null},
+     "quality": "good", "flag": null, "age_s": 3, "status": "good", "error": null,
+     "calibrated": true, "target": {"low": 5.5, "high": 6.5}, "position": "within"},
     {"sensor": "ec", "unit": "mS/cm", "value": 1.5, "ts": "2026-12-18T07:19:01.800600Z",
-     "quality": "good", "age_s": 2, "status": "good", "error": null}
+     "quality": "good", "flag": null, "age_s": 2, "status": "good", "error": null,
+     "calibrated": false, "target": {"low": 1.0, "high": 2.0}, "position": "within"}
   ]
 }
 ```
+
+`name` is the box's name from the config, or `null`. `clock_synchronized` is
+as in [health](#health).
 
 One entry per configured probe, in the config's order. `stale_after_s` is
 three intervals. `value`, `ts`, `quality` and `age_s` are `null` until the
@@ -140,6 +147,16 @@ reading in the history stands in.
 | `stale` | No error, but the reading is older than `stale_after_s` |
 | `error` | The last round got no reading; `error` says why. The last good reading, if any, is still given with its own `ts` |
 | `waiting` | Nothing read yet |
+
+Status is decided here, on the box, and the page shows it as it is
+([ADR 0007](adr/0007-what-the-page-is-told.md)). Beside it:
+
+| Field | |
+|---|---|
+| `flag` | Why the reading is `suspect`, the first that holds: `calibration` (a person read or calibrated this probe on its own within the last five minutes, so it is probably in a buffer or on the bench), `out_of_range`, `uncompensated` (an RTD is configured and this read went without its temperature), `clock_unset`. `null` for a good reading, and for a suspect one stored before the box kept reasons |
+| `calibrated` | Whether the circuit holds at least one calibration point: `true` for a partial calibration too. From the circuit's own count, asked at start, every ten minutes and after each calibration step; `null` until first asked and for `water_temp` |
+| `target` | The range the reading should sit in, from `[targets]` in the [configuration](configuration.md) |
+| `position` | `below`, `within` or `above` the target; `null` with no value |
 
 ### `GET /api/readings/{sensor}`
 
@@ -187,9 +204,10 @@ Raw readings, oldest first.
   "sensor": "ph", "unit": "pH",
   "from": "2026-12-18T06:19:04.956410Z", "to": "2026-12-18T07:19:04.956410Z",
   "limit": 2, "truncated": false, "next_from": null,
+  "intervals": [{"from": "2026-12-18T07:18:50.102Z", "interval_s": 60}],
   "readings": [
-    {"value": 6.0, "ts": "2026-12-18T07:18:55.891Z", "quality": "good"},
-    {"value": 6.0, "ts": "2026-12-18T07:19:00.892Z", "quality": "good"}
+    {"value": 6.0, "ts": "2026-12-18T07:18:55.891Z", "quality": "good", "flag": null},
+    {"value": 6.0, "ts": "2026-12-18T07:19:00.892Z", "quality": "good", "flag": null}
   ]
 }
 ```
@@ -198,6 +216,13 @@ Raw readings, oldest first.
 are the oldest. `next_from` is then the last `ts` plus one millisecond: ask
 again with `from` set to it, and the same `to`, for the next page, until
 `truncated` is `false`. Otherwise `next_from` is `null`.
+
+`flag` is as in [readings](#get-apireadings). `intervals` says how often the
+box was reading over the span: the interval in force at `from`, if the box
+knows it, then each change inside the span, oldest first. Two readings more
+than three of those intervals apart have a gap between them. The box notes
+its interval when it starts and when it changes; a span from before it began
+doing so has an empty list.
 
 ### `GET /api/history/{sensor}/buckets`
 
@@ -212,14 +237,20 @@ The span cut into equal buckets, for charts.
   "sensor": "ph", "unit": "pH",
   "from": "2026-12-18T06:19:04.964583Z", "to": "2026-12-18T07:19:04.964583Z",
   "bucket_s": 1800.0,
+  "intervals": [{"from": "2026-12-18T06:20:11.530Z", "interval_s": 60}],
   "buckets": [
-    {"start": "2026-12-18T06:49:04.964Z", "mean": 6.0, "min": 6.0, "max": 6.0, "count": 2, "suspect": 0}
+    {"start": "2026-12-18T06:49:04.964Z", "mean": 6.0, "min": 6.0, "max": 6.0, "count": 2, "suspect": 0,
+     "calibration": 0, "good_mean": 6.0, "good_min": 6.0, "good_max": 6.0}
   ]
 }
 ```
 
 Oldest first. A bucket with no readings is left out. `count` includes
-suspect readings; `suspect` says how many of them there were. `bucket_s` is
+suspect readings; `suspect` says how many of them there were, and
+`calibration` how many of those were taken while the probe was being
+calibrated. `mean`, `min` and `max` cover every reading in the bucket;
+`good_mean`, `good_min` and `good_max` cover the `good` ones alone, and are
+`null` when the bucket has none. `intervals` is as in the raw history. `bucket_s` is
 the width the span was actually cut into: `to - from` over `buckets`,
 rounded up to a whole millisecond.
 
@@ -338,6 +369,7 @@ Always `200` while the daemon answers.
 {
   "status": "ok",
   "version": "0.1.0",
+  "name": null,
   "now": "2026-12-18T07:19:12.290074Z",
   "uptime_s": 17,
   "clock_synchronized": true,

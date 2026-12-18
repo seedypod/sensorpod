@@ -64,6 +64,9 @@ const RESET: &str = "reset";
 /// Entries of the log returned per sensor.
 const LOG_SHOWN: usize = 20;
 
+/// How often the box asks its circuits whether they are still calibrated.
+const POINTS_REFRESH: std::time::Duration = std::time::Duration::from_secs(600);
+
 /// Atlas's recalibration advice for a pH probe in a tank: yearly. The
 /// conductivity probe has no schedule (`knowledge/calibration/`).
 const PH_RECALIBRATE_DAYS: u32 = 365;
@@ -183,10 +186,39 @@ impl ApiState {
     }
 
     async fn circuit_status(&self, sensor: SensorKind) -> Result<CalStatus, ApiError> {
-        self.probes
+        let status = self
+            .probes
             .cal_status(sensor)
             .await
-            .map_err(|e| ApiError::probe(&e))
+            .map_err(|e| ApiError::probe(&e))?;
+        self.remember_points(status);
+        Ok(status)
+    }
+
+    /// What `/api/readings` goes by for `calibrated`.
+    fn remember_points(&self, status: CalStatus) {
+        self.cal_points
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(status.sensor, status.points);
+    }
+
+    /// Ask each calibrated circuit how many points it holds, now and then
+    /// every [`POINTS_REFRESH`], so the readings can say whether a probe is
+    /// calibrated: a circuit swapped or calibrated elsewhere is noticed
+    /// without anyone opening the Calibration view. Each ask is one short
+    /// command behind whatever the bus is doing; a circuit that doesn't
+    /// answer keeps what was last known.
+    pub async fn watch_calibration(self) {
+        let mut tick = tokio::time::interval(POINTS_REFRESH);
+        loop {
+            tick.tick().await;
+            for sensor in self.probes.sensors().iter().copied().filter(|s| calibrates(*s)) {
+                if let Ok(_turn) = self.bus().await {
+                    let _ = self.circuit_status(sensor).await;
+                }
+            }
+        }
     }
 
     /// Now, to the millisecond, as the history keeps it.
@@ -393,7 +425,10 @@ async fn store(
 
     let mut warnings = Vec::new();
     let after = match state.probes.calibrate(sensor, point).await {
-        Ok(after) => after,
+        Ok(after) => {
+            state.remember_points(after);
+            after
+        }
         Err(
             e @ ProbeError::Ezo {
                 source: EzoError::Calibration(_),

@@ -769,12 +769,14 @@ mod tests {
             value: f64::from(minute) / 100.0,
             ts: start() + Duration::from_secs(u64::from(minute) * 60),
             quality: Quality::Good,
+            flag: None,
         }
     }
 
     fn suspect(sensor: SensorKind, minute: u32) -> Reading {
         Reading {
             quality: Quality::Suspect,
+            flag: None,
             ..reading(sensor, minute)
         }
     }

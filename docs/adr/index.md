@@ -8,3 +8,4 @@ Format follows [seedypod/core](https://github.com/seedypod/core/tree/dev/docs/ad
 - [0004 Software stack](0004-software-stack.md) — proposed
 - [0005 Readings, calibration and publishing](0005-readings-and-publishing.md) — proposed
 - [0006 Display and calibration input](0006-display-and-calibration-input.md) — proposed
+- [0007 What the box says about a reading](0007-what-the-page-is-told.md) — proposed

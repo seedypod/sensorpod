@@ -6,6 +6,9 @@
 #   sudo systemctl start sensorsd
 # Values shown are the defaults unless noted.
 
+# What you call this box, shown on its page. Its hostname is used when there is none.
+# name = "Lettuce tank"
+
 # Seconds between readings.
 interval_s = 60
 
@@ -39,6 +42,15 @@ address = 100
 # [[probes]]
 # sensor = "water_temp"
 # address = 102
+
+# The range each reading should sit in: pH, mS/cm. It sets the band on the page's
+# charts and when the page says a reading is off target, nothing else.
+# [targets.ph]
+# low = 5.5
+# high = 6.5
+# [targets.ec]
+# low = 1.0
+# high = 2.0
 
 # Publishers push readings elsewhere. The box reads and keeps history without any.
 # For seedypod, create an external source in its Settings and paste the token here.
