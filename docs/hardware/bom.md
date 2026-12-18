@@ -40,7 +40,7 @@ calibration set is for K 10 probes; don't use it with the K 1.0.
 | microSD card, 16–32 GB, A1 | | 1 |
 
 The Pi 3 B+ is the host because the shield is the full HAT size: it bolts down
-on the 3 B+ but overhangs a Zero 2 W.
+on the 3 B+ but overhangs a Zero 2 W ([ADR 0003](../adr/0003-hardware.md)).
 
 ## Later
 

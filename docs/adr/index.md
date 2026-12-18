@@ -1,3 +1,9 @@
 # Architecture decision records
 
 Format follows [seedypod/core](https://github.com/seedypod/core/tree/dev/docs/adr) (`# ADR NNNN: Title`, Status/Date, Context, Decision, Consequences, amendments appended) with OKF frontmatter on top. `status: stable` = Accepted, `draft` = Proposed.
+
+- [0001 New repository and scope](0001-new-repository.md)
+- [0002 License](0002-license.md) — proposed
+- [0003 Hardware](0003-hardware.md)
+- [0004 Software stack](0004-software-stack.md) — proposed
+- [0005 Readings, calibration and publishing](0005-readings-and-publishing.md) — proposed
