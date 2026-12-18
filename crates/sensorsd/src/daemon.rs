@@ -9,6 +9,7 @@ use std::time::Duration;
 use ezo::{Delay, I2cBus};
 use tokio::sync::watch;
 
+use crate::api::{self, ApiState};
 use crate::config::Config;
 use crate::history::History;
 use crate::probes::ProbeHandle;
@@ -16,6 +17,8 @@ use crate::reading::ReadingSink;
 use crate::sampler::{self, Latest};
 
 const PRUNE_EVERY: Duration = Duration::from_secs(3600);
+/// How long requests in flight get to finish when the daemon stops.
+const API_DRAIN: Duration = Duration::from_secs(5);
 
 /// What `sensorsd --check` found: a line per probe, and whether all answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,10 +69,13 @@ where
     let sink: Arc<dyn ReadingSink> = Arc::new(history.clone());
     tokio::spawn(prune(history.clone()));
 
-    let (latest_tx, _latest) = watch::channel(Latest::default());
+    let (latest_tx, latest) = watch::channel(Latest::default());
 
-    // SEAM (API): spawn the HTTP server on `config.api.listen` with the history,
-    // `_latest` and a clone of `probes` (calibration goes through the handle).
+    let (stop_api, api_stopped) = tokio::sync::oneshot::channel::<()>();
+    let api_state = ApiState::new(&config, history.clone(), latest.clone(), probes.clone());
+    let api = tokio::spawn(api::serve(config.api.listen, api_state, async {
+        let _ = api_stopped.await;
+    }));
 
     // SEAM (publishers): spawn one task per `config.publishers` entry, each
     // catching up from the history on its own; none of them touches this loop.
@@ -82,6 +88,8 @@ where
         "reading"
     );
     sampler::run(probes, sink, config.interval(), latest_tx, shutdown).await;
+    drop(stop_api);
+    let _ = tokio::time::timeout(API_DRAIN, api).await;
     tracing::info!("stopped");
     Ok(())
 }
