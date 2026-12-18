@@ -1,0 +1,301 @@
+#!/usr/bin/env bash
+# seedypod sensors login stats: the live facts login-logo writes beside the logo.
+# One line per fact, in display order: the label, then tab-separated segments,
+# each "state:text" with state ok, warn, bad, dim or - for none, or
+# "bar-state:percent" for a bar, drawn before the text after it. A fact with no
+# source is left out. First, when sensorsd answers, comes "version", the build it
+# runs: login-logo prints it in place of the version file. Read-only: it reads
+# /proc, /sys and /run/sensorsd/listen, runs df and vcgencmd, and GETs sensorsd's
+# /api/login-summary, which answers without going to the probes.
+#
+# Every login waits on this, so sensorsd is asked over bash's /dev/tcp, files are
+# read with builtins and nothing runs in a $(...). The Pi's own facts are gathered
+# while sensorsd answers. It gets 0.6 s; login-logo stops waiting at 1 s.
+#   SENSORSD_API          host:port of sensorsd (what /run/sensorsd/listen says, else 127.0.0.1:80)
+#   SENSORSD_API_MS       how long sensorsd gets to answer (600)
+#   SENSORSD_STATS_ROOT   prefix for /proc, /sys, /run and / (tests)
+exec 2>/dev/null </dev/null
+# A decimal point in EPOCHREALTIME and printf's %f, whatever the locale.
+export LC_NUMERIC=C
+
+root="${SENSORSD_STATS_ROOT:-}"
+deg=C
+case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in *[Uu][Tt][Ff]-8*|*[Uu][Tt][Ff]8*) deg=°C ;; esac
+
+# Where the API listens. The config is the service's alone to read, so sensorsd
+# says in /run/sensorsd/listen (0.0.0.0:80, [::]:8080); every address means here.
+# The file is the service's to write, so only a plain file is read (opening a pipe
+# would wait) and only an address is taken from it.
+listen="$root/run/sensorsd/listen"
+[ -f "$listen" ] && read -r listen < "$listen"
+port=${listen##*:}
+[[ $port =~ ^[0-9]{1,5}$ ]] || port=80
+host=${listen%:*}
+host=${host#[} host=${host%]}
+case "$host" in ""|0.0.0.0|::) host=127.0.0.1 ;; esac
+[[ $host =~ ^[0-9a-fA-F.:]+$ ]] || host=127.0.0.1
+api="${SENSORSD_API:-$host:$port}"
+
+# Helpers set $r rather than print, so that none of them costs a fork.
+emit() { local IFS=$'\t'; printf '%s\n' "$*"; }
+# The Pi's facts wait here until sensorsd's, which go above them, are out.
+pi=()
+note() { local IFS=$'\t'; pi+=("$*"); }
+ago() {
+  local s=$1
+  if [ "$s" -lt 60 ]; then r="${s}s"
+  elif [ "$s" -lt 3600 ]; then r="$((s / 60))m"
+  elif [ "$s" -lt 172800 ]; then r="$((s / 3600))h"
+  else r="$((s / 86400))d"
+  fi
+  r+=" ago"
+}
+span() {
+  local d=$(($1 / 86400)) h=$(($1 % 86400 / 3600)) m=$(($1 % 3600 / 60))
+  if [ "$d" -gt 0 ]; then r="${d}d ${h}h"
+  elif [ "$h" -gt 0 ]; then r="${h}h ${m}m"
+  elif [ "$m" -gt 0 ]; then r="${m}m"
+  else r="${1}s"
+  fi
+}
+human() {
+  if [ "$1" -ge 1048576 ]; then r="$(($1 / 1048576)).$(($1 % 1048576 * 10 / 1048576))G"
+  else r="$(($1 / 1024))M"
+  fi
+}
+
+# ---- sensorsd ----------------------------------------------------------------
+summary=""
+asked=""
+ask() {
+  local host=${api%:*} port=${api##*:}
+  local wait_ms=${SENSORSD_API_MS:-600}
+  [[ $wait_ms =~ ^[0-9]{1,6}$ ]] || wait_ms=600
+  deadline=$((${EPOCHREALTIME/./} + wait_ms * 1000))
+  exec 3<>"/dev/tcp/$host/$port" || return 1
+  # sensorsd answers to its own names only (its DNS rebinding guard); localhost is one.
+  printf 'GET /api/login-summary HTTP/1.0\r\nHost: localhost\r\nAccept: application/json\r\n\r\n' >&3 || return 1
+  asked=1
+}
+answer() {
+  local line body="" status="" in_body="" left t
+  [ -n "$asked" ] || return 1
+  while left=$((deadline - ${EPOCHREALTIME/./})); [ "$left" -gt 0 ]; do
+    printf -v t '%d.%06d' $((left / 1000000)) $((left % 1000000))
+    line=""
+    IFS= read -r -t "$t" -u 3 line || [ -n "$line" ] || break
+    line=${line%$'\r'}
+    if [ -n "$in_body" ]; then body+=$line
+    elif [ -z "$status" ]; then status=$line
+    elif [ -z "$line" ]; then in_body=1
+    fi
+  done
+  exec 3<&-
+  [[ $status == HTTP/1.?\ 200* ]] && [[ $body == '{'*'}' ]] && summary=$body
+}
+# Sets $v to a top-level field of the summary; false when it's null or missing.
+pick() {
+  local re="\"$1\":(\"([^\"]*)\"|[^,}]*)"
+  [[ $summary =~ $re ]] || return 1
+  v=${BASH_REMATCH[1]}
+  [ "${v:0:1}" = '"' ] && v=${BASH_REMATCH[2]}
+  v=${v//[^ -~]/}
+  [ -n "$v" ] && [ "$v" != null ]
+}
+whole() { pick "$1" && [[ $v =~ ^[0-9]+$ ]]; }
+
+# A unit's cgroup holds processes only while it runs: one read where
+# systemctl is-active takes far longer.
+running() {
+  local procs="$root/sys/fs/cgroup/system.slice/$1.service/cgroup.procs" pid=""
+  [ -r "$procs" ] && read -r pid < "$procs"
+  [ -n "$pid" ]
+}
+
+# ---- the Pi ------------------------------------------------------------------
+# Asked first and read last: these take the time sensorsd needs to answer.
+ask
+up=()
+read -r secs _ < "$root/proc/uptime" && secs=${secs%%.*} && [[ $secs =~ ^[0-9]+$ ]] && span "$secs" && up+=("-:$r")
+read -r load _ < "$root/proc/loadavg" && up+=("dim:load $load")
+[ "${#up[@]}" -gt 0 ] && note uptime "${up[@]}"
+
+if read -r milli < "$root/sys/class/thermal/thermal_zone0/temp" && [[ $milli =~ ^[0-9]+$ ]]; then
+  c=$(((milli + 500) / 1000))
+  # The Pi starts throttling at 80 °C.
+  if [ "$c" -ge 80 ]; then state=bad; elif [ "$c" -ge 70 ]; then state=warn; else state=-; fi
+  note cpu "$state:$c$deg"
+fi
+
+# ram and disk: a bar of what's used, then percent and used/total, tinted when low.
+total="" avail=""
+while read -r key value _; do
+  case "$key" in MemTotal:) total=$value ;; MemAvailable:) avail=$value ;; esac
+done < "$root/proc/meminfo"
+if [[ $avail =~ ^[0-9]+$ ]] && [[ $total =~ ^[1-9][0-9]*$ ]] && [ "$avail" -le "$total" ]; then
+  [ $((avail * 10)) -lt "$total" ] && state=warn || state=-
+  used=$((total - avail))
+  human "$used"
+  text="$r/"
+  human "$total"
+  note ram "bar-${state/-/ok}:$((used * 100 / total))" "$state:$((used * 100 / total))% $text$r"
+fi
+
+size="" taken="" left="" pct=""
+{ read -r _; read -r _ size taken left pct _; } < <(df -Pk "${root:-/}")
+pct=${pct%\%}
+if [[ $size =~ ^[1-9][0-9]*$ ]] && [[ $taken =~ ^[0-9]+$ ]] && [[ $left =~ ^[0-9]+$ ]] && [[ $pct =~ ^[0-9]{1,3}$ ]]; then
+  # As seedypod's storage check: under 15% free is low, under 5% full.
+  if [ $((left * 20)) -lt "$size" ]; then state=bad
+  elif [ $((left * 100)) -lt $((size * 15)) ]; then state=warn
+  else state=-
+  fi
+  human "$taken"
+  text="$r/"
+  human "$size"
+  note disk "bar-${state/-/ok}:$pct" "$state:$pct% $text$r"
+fi
+
+# The first wireless interface with a link: its signal, which under -70 dBm
+# starts to drop packets and under -80 barely holds.
+while read -r iface _ _ level _; do
+  [[ $iface == *: ]] && [[ ${level%.} =~ ^-[0-9]+$ ]] || continue
+  level=${level%.}
+  if [ "$level" -lt -80 ]; then state=bad; elif [ "$level" -lt -70 ]; then state=warn; else state=-; fi
+  note wifi "$state:$level dBm" "dim:${iface%:}"
+  break
+done < "$root/proc/net/wireless"
+
+# get_throttled: bits 0-3 are now (under-voltage, capped, throttled, soft
+# limit), bits 16-19 the same since boot.
+if type -P vcgencmd >/dev/null && read -r throttled < <(vcgencmd get_throttled) && [[ $throttled =~ =0x([0-9a-fA-F]+)$ ]]; then
+  flags=$((16#${BASH_REMATCH[1]}))
+  if ((flags & 0x1)); then note power "bad:under-voltage"
+  elif ((flags & 0x6)); then note power "bad:throttled"
+  elif ((flags & 0x10000)); then note power "warn:under-voltage since boot"
+  elif ((flags & 0x60000)); then note power "warn:throttled since boot"
+  else note power "ok:ok"
+  fi
+fi
+
+# ---- sensorsd's answer --------------------------------------------------------
+answer
+pick version && emit version "-:$v"
+
+# What the owner calls the box, if they have said ([name] in the config).
+pick name && emit name "-:$v"
+
+# The hostname is in the address beside the logo already; this is the one to
+# use where .local names don't resolve.
+addr=""
+[ -n "${SSH_CONNECTION:-}" ] && read -r _ _ addr _ <<< "$SSH_CONNECTION"
+case "$addr" in *:*) addr="[$addr]" ;; esac
+[ "$port" = 80 ] && shown="" || shown=":$port"
+[ -n "$addr" ] && emit web "-:http://$addr$shown"
+
+status=()
+if [ -d "$root/sys/fs/cgroup/system.slice" ] && ! running sensorsd; then status+=("bad:sensorsd down")
+elif [ -z "$summary" ]; then status+=("warn:sensorsd not answering")
+else
+  # Degraded: a probe that didn't read, a history that can't be written, a
+  # publisher that needs a person. The lines below say which.
+  if pick status && [ "$v" != ok ]; then status+=("warn:sensorsd $v"); else status+=("ok:sensorsd up"); fi
+  whole uptime_s && span "$v" && status+=("dim:for $r")
+fi
+emit status "${status[@]}"
+
+# The Pi has no clock of its own: until the network sets it, readings are marked suspect.
+pick clock_synchronized && [ "$v" = false ] && emit clock "warn:not synced" "dim:readings are marked suspect"
+
+# ---- the probes --------------------------------------------------------------
+# $1 the sensor's name in the summary, $2 the label, $3 printf's format for its
+# value, $4 what follows the value.
+reading() {
+  local name=$1 value="" state age="" why="" segs=()
+  pick "${name}_status" || return 0
+  state=$v
+  # Why a suspect reading is.
+  if pick "${name}_flag"; then
+    case "$v" in
+      calibration) why="being calibrated" ;;
+      out_of_range) why="out of range" ;;
+      uncompensated) why="no temperature" ;;
+      clock_unset) why="clock not set" ;;
+    esac
+  fi
+  # shellcheck disable=SC2059  # the format is the caller's, %.2f or %.1f
+  pick "${name}_value" && printf -v value "$3" "$v" && value+=$4
+  whole "${name}_age_s" && ago "$v" && age=$r
+  case "$state" in
+    good) segs=("-:$value") ;;
+    # The reason is a segment of its own, so a narrow window drops it before the word.
+    suspect)
+      segs=("warn:$value" "warn:suspect")
+      [ -n "$why" ] && segs+=("warn:$why")
+      ;;
+    stale) segs=("warn:$value" "warn:stale") ;;
+    error)
+      segs=("bad:not reading")
+      [ -n "$value" ] && age="last $value${age:+, $age}"
+      ;;
+    *) segs=("dim:waiting for a reading") age="" ;;
+  esac
+  [ -n "$age" ] && segs+=("dim:$age")
+  emit "$2" "${segs[@]}"
+}
+# What sensorsd knows without asking the circuit: the points it held when last
+# asked, and when the box last recorded one.
+calibration() {
+  local name=$1 points="" max="" age="" segs=()
+  pick "${name}_cal_max_points" || return 0
+  max=$v
+  whole "${name}_cal_points" && points=$v
+  if whole "${name}_cal_age_days"; then
+    case "$v" in 0) age=today ;; *) age="${v}d ago" ;; esac
+  fi
+  if [ "$points" = 0 ] || [ -z "$points$age" ]; then
+    emit "$2" "warn:not calibrated"
+    return 0
+  fi
+  if [ -z "$points" ]; then segs=("-:calibrated")
+  elif [ "$points" -ge "$max" ]; then segs=("ok:$points of $max points")
+  else segs=("-:$points of $max points")
+  fi
+  if pick "${name}_cal_due" && [ "$v" = true ]; then segs+=("warn:${age:+$age, }due again")
+  elif [ -n "$age" ]; then segs+=("dim:$age")
+  fi
+  emit "$2" "${segs[@]}"
+}
+
+if [ -n "$summary" ]; then
+  reading ph ph %.2f ""
+  reading ec ec %.2f " mS/cm"
+  reading water_temp water %.1f "$deg"
+  calibration ph "ph cal"
+  calibration ec "ec cal"
+
+  if whole publishers; then
+    count=$v
+    publish=()
+    [ "$count" -gt 0 ] || publish+=("dim:none configured")
+    for ((i = 1; i <= count && i <= 3; i++)); do
+      pick "publisher_${i}_name" || continue
+      name=$v
+      pick "publisher_${i}_state" || v=""
+      case "$v" in
+        ok) publish+=("ok:$name") ;;
+        backing_off) publish+=("warn:$name retrying") ;;
+        unauthorized) publish+=("bad:$name token refused") ;;
+        rejected) publish+=("bad:$name readings rejected") ;;
+        failed) publish+=("bad:$name not started") ;;
+        *) publish+=("-:$name") ;;
+      esac
+      whole "publisher_${i}_lag" && [ "$v" -gt 0 ] && publish+=("dim:$v behind")
+    done
+    [ "$count" -le 3 ] || publish+=("dim:$((count - 3)) more")
+    emit publish "${publish[@]}"
+  fi
+fi
+
+[ "${#pi[@]}" -gt 0 ] && printf '%s\n' "${pi[@]}"
+exit 0

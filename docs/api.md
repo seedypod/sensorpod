@@ -86,6 +86,7 @@ daemon starts.
 | `GET` | `/api/calibration/{sensor}` | One probe's calibration state |
 | `POST` | `/api/calibration/{sensor}/{point}` | Store a calibration point, or clear the calibration |
 | `GET` | `/api/health` | Version, uptime, probes, history, publishers |
+| `GET` | `/api/login-summary` | What the SSH login banner shows, flat, without going to the probes |
 
 ## Errors
 
@@ -440,6 +441,47 @@ A publisher entry:
 | `lag` | Readings stored after this publisher's position, including ones it will pass over |
 | `delivered`, `refused`, `dropped`, `lost` | Counts since the daemon started: taken by the consumer, refused for good, dropped as unparsable, pruned before delivery |
 
+## Login summary
+
+### `GET /api/login-summary`
+
+What the [SSH login banner](login-banner.md) shows, in one flat object: its
+script has no JSON parser and picks each value out by key, and every login
+waits on it. It never goes to the probes. `GET /api/calibration` asks each
+circuit, which took 0.93 s on the box (three runs, against 7 to 12 ms for
+`/api/readings` and `/api/health`) and makes a round of readings wait behind
+it; that is too slow and too intrusive for every login, and is why this
+endpoint exists.
+
+```json
+{
+  "version": "0.1.0", "name": null, "status": "ok", "uptime_s": 2316, "clock_synchronized": true,
+  "sensors": "ph ec",
+  "ph_value": 6.21, "ph_unit": "pH", "ph_status": "good", "ph_flag": null, "ph_age_s": 35,
+  "ph_cal_points": 3, "ph_cal_max_points": 3, "ph_cal_age_days": 12, "ph_cal_due": false,
+  "ec_value": 1.413, "ec_unit": "mS/cm", "ec_status": "good", "ec_flag": null, "ec_age_s": 34,
+  "ec_cal_points": 0, "ec_cal_max_points": 2, "ec_cal_age_days": null, "ec_cal_due": false,
+  "publishers": 1,
+  "publisher_1_name": "seedypod", "publisher_1_state": "ok", "publisher_1_lag": 0
+}
+```
+
+| Field | |
+|---|---|
+| `version`, `name`, `status`, `uptime_s`, `clock_synchronized` | As in [`/api/health`](#health) |
+| `sensors` | The configured sensors' names, in the config's order, separated by spaces. Each has the five fields below under its name |
+| `{sensor}_value`, `_unit`, `_status`, `_flag`, `_age_s` | As `value`, `unit`, `status`, `flag` and `age_s` in [`/api/readings`](#readings) |
+| `{sensor}_cal_points` | Points the circuit held when it was last asked, which is what `calibrated` in [`/api/readings`](#readings) goes by: as the daemon starts, every ten minutes, and at every `GET` or `POST` under `/api/calibration`. `null` until it has answered once since the start. `ph` and `ec` only, like the three below |
+| `{sensor}_cal_max_points` | 3 for pH, 2 for EC |
+| `{sensor}_cal_age_days` | Days since the box last recorded a point, as `age_days` in [`/api/calibration`](#calibration) |
+| `{sensor}_cal_due` | `true` once a pH calibration is 365 days old |
+| `publishers` | How many are configured. Each has the three fields below, numbered from 1 in the config's order |
+| `publisher_{n}_name`, `_state`, `_lag` | As `name`, `state` and `lag` in a [health](#health) publisher entry |
+
+The calibration is the box's to change ([ADR 0005](adr/0005-readings-and-publishing.md)),
+so the remembered point count only goes wrong if something else writes to a
+circuit, and then for at most ten minutes.
+
 ## The page's files
 
 The page is static files built into the binary: `index.html`, a stylesheet,
@@ -449,7 +491,9 @@ one script per view (`app.js` for the shell and Readings, `calibrate.js`,
 `logo.svg`, three font files and three.js, which draws the charts.
 `logo.svg` is the page's whole logo slot: the mark beside the name (the
 sidebar on a wide screen, the top line on a phone) and the tab icon all load
-that one file, so replacing it replaces the logo everywhere. There is
+that one file, so replacing it replaces the logo everywhere; the
+[SSH login banner](login-banner.md#the-logo)'s frames are made from it too,
+by one command. There is
 no build step, and nothing is fetched from anywhere but the box
 ([ADR 0004](adr/0004-software-stack.md)); what isn't ours is listed in
 [Third-party material](third-party.md).

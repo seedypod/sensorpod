@@ -165,6 +165,8 @@ finished and stored first.
 | `/usr/local/bin/sensorsd` | The binary |
 | `/etc/sensorsd/config.toml` | The config; `0640 root:sensorsd`, because it holds the publisher's token |
 | `/var/lib/sensorsd/history.db` | The history, with SQLite's `-wal` and `-shm` files beside it. The only place the service writes |
+| `/run/sensorsd/listen` | The address the API is bound to, such as `0.0.0.0:80`, written by the service for the [SSH login banner](login-banner.md#finding-sensorsd), which can't read the config. `0644`; kept while the service is stopped |
+| `/etc/profile.d/sensorsd-login.sh`, `/usr/local/share/sensorsd/` | The [SSH login banner](login-banner.md) |
 | `/etc/systemd/system/sensorsd.service` | The unit; runs as user `sensorsd` with groups `i2c`, `spi` and `gpio`, and one capability, `CAP_NET_BIND_SERVICE`, for port 80 |
 | `/dev/i2c-1` | The Pi's I²C bus, which the installer enables |
 | `/dev/spidev0.0` | SPI0 for the display; not enabled by the installer |

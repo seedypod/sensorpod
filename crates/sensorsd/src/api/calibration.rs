@@ -175,8 +175,27 @@ pub(super) struct Calibrated {
     warnings: Vec<String>,
 }
 
-fn calibrates(sensor: SensorKind) -> bool {
+pub(super) fn calibrates(sensor: SensorKind) -> bool {
     matches!(sensor, SensorKind::Ph | SensorKind::Ec)
+}
+
+/// What a full calibration reports: 3 for pH, 2 for EC (dry + low + high).
+fn max_points(sensor: SensorKind) -> u8 {
+    if sensor == SensorKind::Ph {
+        3
+    } else {
+        2
+    }
+}
+
+/// A probe's calibration without asking its circuit.
+pub(super) struct Known {
+    /// `None` until the circuit has answered once since the daemon started.
+    pub points: Option<u8>,
+    pub max_points: u8,
+    pub age_days: Option<i64>,
+    /// Past Atlas's yearly advice for a pH probe.
+    pub due: bool,
 }
 
 fn slope_view(points: u8, slope: PhSlope) -> SlopeView {
@@ -202,14 +221,7 @@ impl ApiState {
         circuit: Result<CalStatus, ApiError>,
     ) -> Result<Status, ApiError> {
         let log = self.calibration_log(sensor)?;
-        // A reset with nothing recorded after it: the box can't say.
-        let unsettled = log.first().is_some_and(|c| c.point == RESET);
-        let last_calibrated = self
-            .history
-            .last_calibrated()
-            .map_err(ApiError::history)?
-            .remove(&sensor)
-            .filter(|_| !unsettled);
+        let last_calibrated = self.last_calibrated(sensor, &log)?;
         let (record, earlier) = record(sensor, &log);
         let (circuit, error) = match circuit {
             Ok(status) => (Some(status), None),
@@ -218,7 +230,7 @@ impl ApiState {
         Ok(Status {
             sensor,
             points: circuit.map(|c| c.points),
-            max_points: if sensor == SensorKind::Ph { 3 } else { 2 },
+            max_points: max_points(sensor),
             slope: circuit.and_then(|c| c.slope.map(|s| slope_view(c.points, s))),
             last_calibrated,
             age_days: last_calibrated.map(|at| (self.now() - at).num_days().max(0)),
@@ -232,6 +244,39 @@ impl ApiState {
                 .collect(),
             record,
             earlier,
+        })
+    }
+
+    /// When the box last recorded a point for `sensor`, whose `log` this is.
+    fn last_calibrated(
+        &self,
+        sensor: SensorKind,
+        log: &[Calibration],
+    ) -> Result<Option<DateTime<Utc>>, ApiError> {
+        // A reset with nothing recorded after it: the box can't say.
+        let unsettled = log.first().is_some_and(|c| c.point == RESET);
+        Ok(self
+            .history
+            .last_calibrated()
+            .map_err(ApiError::history)?
+            .remove(&sensor)
+            .filter(|_| !unsettled))
+    }
+
+    /// What the login summary says of a probe's calibration: the box's record,
+    /// and the circuit's point count as last heard. Never goes to the bus.
+    pub(super) fn calibration_known(&self, sensor: SensorKind) -> Result<Known, ApiError> {
+        let log = self.calibration_log(sensor)?;
+        let age_days = self
+            .last_calibrated(sensor, &log)?
+            .map(|at| (self.now() - at).num_days().max(0));
+        let points = self.cal_points.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(Known {
+            points: points.get(&sensor).copied(),
+            max_points: max_points(sensor),
+            age_days,
+            due: age_days
+                .is_some_and(|age| sensor == SensorKind::Ph && age >= i64::from(PH_RECALIBRATE_DAYS)),
         })
     }
 

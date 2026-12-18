@@ -19,7 +19,7 @@ use crate::reading::{Flag, Quality, Reading, SensorKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Status {
+pub(super) enum Status {
     Good,
     Suspect,
     Stale,
@@ -29,17 +29,17 @@ enum Status {
 
 #[derive(Serialize)]
 pub(super) struct Current {
-    sensor: SensorKind,
-    unit: &'static str,
-    value: Option<f64>,
+    pub sensor: SensorKind,
+    pub unit: &'static str,
+    pub value: Option<f64>,
     /// When the probe was read.
     ts: Option<DateTime<Utc>>,
     quality: Option<Quality>,
     /// Why the reading is suspect, when the box knows.
-    flag: Option<Flag>,
+    pub flag: Option<Flag>,
     /// Seconds since `ts`, by the box's clock.
-    age_s: Option<i64>,
-    status: Status,
+    pub age_s: Option<i64>,
+    pub status: Status,
     /// Why the last round got no reading from this probe.
     error: Option<String>,
     /// Whether the circuit holds a calibration: at least one point, which
@@ -85,7 +85,7 @@ impl ApiState {
         self.interval.as_secs() * 3
     }
 
-    fn current(&self) -> Vec<Current> {
+    pub(super) fn current(&self) -> Vec<Current> {
         let latest = self.latest.borrow().clone();
         let mut stored = None;
         let now = self.now();

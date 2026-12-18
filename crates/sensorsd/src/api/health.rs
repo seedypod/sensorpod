@@ -53,20 +53,20 @@ fn needs_a_person(publishers: &serde_json::Value) -> bool {
 
 #[derive(Serialize)]
 pub(super) struct Health {
-    status: &'static str,
-    version: &'static str,
+    pub status: &'static str,
+    pub version: &'static str,
     /// What the owner calls the box, if they have said.
-    name: Option<String>,
+    pub name: Option<String>,
     now: DateTime<Utc>,
-    uptime_s: u64,
+    pub uptime_s: u64,
     /// False until the clock has been set from the network since boot (the
     /// Pi has no clock of its own); readings taken before are `suspect`.
-    clock_synchronized: bool,
+    pub clock_synchronized: bool,
     interval_s: u64,
     probes: Vec<Probe>,
     history: HistoryHealth,
     #[serde(skip_serializing_if = "Option::is_none")]
-    publishers: Option<serde_json::Value>,
+    pub publishers: Option<serde_json::Value>,
 }
 
 pub(super) async fn health(State(state): State<ApiState>) -> Json<Health> {

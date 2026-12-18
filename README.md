@@ -37,7 +37,9 @@ curl -fsSL https://github.com/seedypod/sensors/releases/latest/download/install 
 There is no release yet, so this doesn't work until the first one is cut
 from `main`. The installer puts `sensorsd` in `/usr/local/bin`, writes
 `/etc/sensorsd/config.toml` if there isn't one, enables I²C and starts the
-service. The local page is then at `http://<the Pi>/` (port 80).
+service. The local page is then at `http://<the Pi>/` (port 80). An SSH
+login to the box opens with a logo and its live readings, calibration and
+health ([SSH login banner](docs/login-banner.md)).
 
 ## Develop
 
@@ -63,6 +65,8 @@ for `aarch64`.
   flags and the paths on the Pi.
 - [Local API](docs/api.md): the JSON API the box serves on the LAN, and the
   local page's files.
+- [SSH login banner](docs/login-banner.md): what a login shows, how to turn it
+  off, and how to regenerate the logo from an SVG.
 - [Third-party material](docs/third-party.md): what the binary carries that
   isn't ours (three.js, the page's fonts), with versions and licences.
 - [Display wiring](docs/hardware/display.md): the optional ST7789 display.

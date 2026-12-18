@@ -13,6 +13,7 @@ contents.
 - [Implementation plan](implementation-plan.md) — Phases to 1.0 with parallelism markers and each task's state, including core's ingest endpoint.
 - [Configuration](configuration.md) — Every key of the TOML config, the command-line flags and the paths on the Pi.
 - [Local API](api.md) — The JSON API on the LAN: readings, history, calibration, health; and how the local page's files are served.
+- [SSH login banner](login-banner.md) — The logo and live facts a login opens with, what each line means, its cost, and regenerating the logo from an SVG.
 - [Third-party material](third-party.md) — three.js and the fonts built into the binary: versions, licences, checksums.
 - [Bill of materials](hardware/bom.md) — Parts, prices and calibration supplies.
 - [Display wiring](hardware/display.md) — The ST7789 on SPI0: pins, panel settings, what's unverified.

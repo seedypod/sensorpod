@@ -32,7 +32,11 @@
           { "path": "release-assets/sensorsd-aarch64-unknown-linux-gnu.sha256", "label": "sensorsd (aarch64) sha256" },
           { "path": "release-assets/install", "label": "install script for Raspberry Pi OS" },
           { "path": "release-assets/sensorsd.service", "label": "systemd unit" },
-          { "path": "release-assets/config.example.toml", "label": "example config" }
+          { "path": "release-assets/config.example.toml", "label": "example config" },
+          { "path": "release-assets/login-logo", "label": "SSH login banner: the logo" },
+          { "path": "release-assets/login-stats", "label": "SSH login banner: the box's live facts" },
+          { "path": "release-assets/logo.frames", "label": "SSH login banner: the logo's frames" },
+          { "path": "release-assets/sensorsd-login.sh", "label": "SSH login banner: the /etc/profile.d hook" }
         ]
       }
     ]

@@ -4,3 +4,4 @@
 target/
 release-assets/
 .reviews/
+__pycache__/

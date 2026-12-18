@@ -16,6 +16,11 @@ RestartSec=5
 StateDirectory=sensorsd
 StateDirectoryMode=0750
 UMask=0027
+# /run/sensorsd/listen: where the API listens, for the SSH login banner, which can't read
+# the config. Kept while the service is stopped, so the banner still names the page's address.
+RuntimeDirectory=sensorsd
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
 
 NoNewPrivileges=yes
 # Port 80 for the local page, as the sensorsd user: the one capability it is given and may
