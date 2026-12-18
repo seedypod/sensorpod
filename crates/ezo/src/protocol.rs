@@ -79,6 +79,9 @@ pub enum EzoError {
     /// A calibration point refused before anything was sent.
     #[error("{0}")]
     Calibration(String),
+    /// The circuit wouldn't take a setting its readings depend on.
+    #[error("EZO: `{command}` wasn't accepted ({reason}), so its readings can't be trusted")]
+    Setup { command: &'static str, reason: String },
 }
 
 /// A calibration step. pH references are in pH; EC references are in mS/cm
@@ -161,6 +164,22 @@ pub fn parse_slope(text: &str) -> Result<Slope, EzoError> {
     })
 }
 
+/// `?K,1.0` → the EC probe's cell constant. The datasheet's I²C example
+/// prints the reply without the `?K,` prefix, so a bare number is taken too.
+pub fn parse_cell_constant(text: &str) -> Result<f64, EzoError> {
+    let text = text.trim();
+    let number = match text.get(..3) {
+        Some(prefix) if prefix.eq_ignore_ascii_case("?K,") => &text[3..],
+        _ => text,
+    };
+    number
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|k| k.is_finite())
+        .ok_or_else(|| EzoError::Malformed(format!("unexpected K,? reply {text:?}")))
+}
+
 /// Turn a calibration point into the EZO `Cal,…` arguments, refusing points
 /// the circuit doesn't have and implausible reference values.
 pub fn calibration_args(kind: EzoKind, point: CalPoint) -> Result<String, EzoError> {
@@ -180,6 +199,11 @@ pub fn calibration_args(kind: EzoKind, point: CalPoint) -> Result<String, EzoErr
         (EzoKind::Ec, EcDry) => Ok("dry".into()),
         (EzoKind::Ec, EcLow(v) | EcHigh(v)) if v > 0.0 && v <= 500.0 => {
             let us = (v * 1000.0).round() as u64;
+            if us == 0 {
+                return bad(format!(
+                    "EC reference {v} mS/cm is less than the 1 µS/cm the circuit can be given"
+                ));
+            }
             Ok(match point {
                 EcLow(_) => format!("low,{us}"),
                 _ => format!("high,{us}"),
@@ -250,6 +274,33 @@ impl<B: I2cBus, D: Delay> Ezo<B, D> {
                 reply: info,
             })
         }
+    }
+
+    /// Put the settings [`Ezo::read`] depends on, which the circuit keeps
+    /// across power cuts, the way it expects them: the RTD reporting °C
+    /// (`S,c`) and the EC circuit with conductivity as an output (`O,EC,1`),
+    /// so the first field of its reading is µS/cm. Sending either again
+    /// changes nothing. A circuit that answers but won't take the setting is
+    /// [`EzoError::Setup`]; one that doesn't answer is the bus error.
+    pub fn configure(&mut self) -> Result<(), EzoError> {
+        let command = match self.kind {
+            EzoKind::Ph => return Ok(()),
+            EzoKind::Ec => "O,EC,1",
+            EzoKind::Rtd => "S,c",
+        };
+        match self.command(command, SHORT_WAIT) {
+            Ok(_) => Ok(()),
+            Err(bus @ EzoError::Bus(_)) => Err(bus),
+            Err(e) => Err(EzoError::Setup {
+                command,
+                reason: e.to_string(),
+            }),
+        }
+    }
+
+    /// `K,?` → the cell constant the EC circuit is set for (1.0 for the K 1.0 probe).
+    pub fn cell_constant(&mut self) -> Result<f64, EzoError> {
+        parse_cell_constant(&self.command("K,?", SHORT_WAIT)?)
     }
 
     /// `R` → one reading, in [`EzoKind::unit`].
@@ -465,6 +516,7 @@ mod tests {
         assert_eq!(calibration_args(EzoKind::Ec, EcLow(1.413)).unwrap(), "low,1413");
         assert_eq!(calibration_args(EzoKind::Ec, EcHigh(80.0)).unwrap(), "high,80000");
         assert_eq!(calibration_args(EzoKind::Rtd, Clear).unwrap(), "clear");
+        assert_eq!(calibration_args(EzoKind::Ec, EcLow(0.0005)).unwrap(), "low,1");
     }
 
     #[test]
@@ -477,6 +529,9 @@ mod tests {
             (EzoKind::Ph, EcDry),
             (EzoKind::Ph, EcLow(1.413)),
             (EzoKind::Ec, EcLow(0.0)),
+            // 0.1 µS/cm would go out as `Cal,low,0`.
+            (EzoKind::Ec, EcLow(0.0001)),
+            (EzoKind::Ec, EcHigh(0.0004)),
             (EzoKind::Ec, EcHigh(501.0)),
             (EzoKind::Ec, EcHigh(f64::INFINITY)),
             (EzoKind::Ec, PhMid(7.0)),
@@ -521,6 +576,61 @@ mod tests {
         assert_eq!(commands(&bus), vec!["Slope,?", "Cal,mid,7.00", "Slope,?"]);
         let (_, mut s) = circuit(EzoKind::Ec);
         assert_eq!(s.slope(), Err(EzoError::Syntax));
+    }
+
+    #[test]
+    fn configuring_sets_what_a_reading_depends_on() {
+        let (bus, mut rtd) = circuit(EzoKind::Rtd);
+        bus.clone().write(0x66, b"S,f").unwrap();
+        rtd.configure().unwrap();
+        bus.set_value(0x66, 25.0);
+        assert_eq!(rtd.read().unwrap(), 25.0, "back in °C");
+        assert_eq!(commands(&bus), vec!["S,f", "S,c", "R"]);
+
+        let (bus, mut ec) = circuit(EzoKind::Ec);
+        ec.configure().unwrap();
+        assert_eq!(commands(&bus), vec!["O,EC,1"]);
+
+        let (bus, mut ph) = circuit(EzoKind::Ph);
+        ph.configure().unwrap();
+        assert!(bus.commands().is_empty(), "the pH circuit has nothing to set");
+    }
+
+    #[test]
+    fn a_setting_the_circuit_refuses_is_told_apart_from_a_silent_circuit() {
+        let (bus, mut rtd) = circuit(EzoKind::Rtd);
+        bus.fail_next(0x66, Fault::Syntax);
+        let refused = rtd.configure().unwrap_err();
+        assert_eq!(
+            refused,
+            EzoError::Setup {
+                command: "S,c",
+                reason: "EZO: syntax error".into()
+            }
+        );
+        assert!(refused.to_string().contains("`S,c` wasn't accepted"), "{refused}");
+
+        bus.set_offline(0x66, true);
+        assert!(matches!(rtd.configure(), Err(EzoError::Bus(_))));
+    }
+
+    #[test]
+    fn the_cell_constant_is_read_back() {
+        assert_eq!(parse_cell_constant("?K,1.0").unwrap(), 1.0);
+        assert_eq!(parse_cell_constant("?k,0.1").unwrap(), 0.1);
+        assert_eq!(parse_cell_constant("10.0").unwrap(), 10.0);
+        for bad in ["", "?K,", "?K,one", "?Cal,2"] {
+            assert!(
+                matches!(parse_cell_constant(bad), Err(EzoError::Malformed(_))),
+                "{bad:?}"
+            );
+        }
+        let (bus, mut ec) = circuit(EzoKind::Ec);
+        assert_eq!(ec.cell_constant().unwrap(), 1.0);
+        bus.clone().write(0x64, b"K,10").unwrap();
+        assert_eq!(ec.cell_constant().unwrap(), 10.0);
+        let (_, mut ph) = circuit(EzoKind::Ph);
+        assert_eq!(ph.cell_constant(), Err(EzoError::Syntax));
     }
 
     #[test]

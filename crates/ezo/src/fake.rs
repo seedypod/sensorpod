@@ -63,6 +63,10 @@ struct Circuit {
     kind: EzoKind,
     value: f64,
     temperature: f64,
+    /// The RTD's scale: `c`, `k` or `f`.
+    scale: char,
+    /// The EC probe's cell constant.
+    k: f64,
     calibration: Calibration,
     processing: Option<Duration>,
     offline: bool,
@@ -71,6 +75,10 @@ struct Circuit {
 }
 
 const SHORT: Duration = Duration::from_millis(300);
+
+/// How many commands the bus remembers for [`FakeBus::commands`]: far more
+/// than a test sends, and a ceiling for a daemon that runs on the fake for days.
+pub const COMMAND_LOG: usize = 1024;
 
 impl Circuit {
     fn new(kind: EzoKind) -> Self {
@@ -82,6 +90,8 @@ impl Circuit {
                 EzoKind::Rtd => 21.0,
             },
             temperature: 25.0,
+            scale: 'c',
+            k: 1.0,
             calibration: Calibration::default(),
             processing: None,
             offline: false,
@@ -124,7 +134,33 @@ impl Circuit {
         let syntax = (2, String::new(), SHORT);
         let long = self.long();
         match (self.kind, parts.as_slice()) {
-            (EzoKind::Ph | EzoKind::Rtd, ["r"]) => ok(format!("{:.3}", self.value), long),
+            (EzoKind::Ph, ["r"]) => ok(format!("{:.3}", self.value), long),
+            (EzoKind::Rtd, ["r"]) => {
+                let reported = match self.scale {
+                    'k' => self.value + 273.15,
+                    'f' => self.value * 1.8 + 32.0,
+                    _ => self.value,
+                };
+                ok(format!("{reported:.3}"), long)
+            }
+            (EzoKind::Rtd, ["s", "?"]) => ok(format!("?S,{}", self.scale), SHORT),
+            (EzoKind::Rtd, ["s", scale @ ("c" | "k" | "f")]) => {
+                self.scale = scale.chars().next().unwrap_or('c');
+                ok(String::new(), SHORT)
+            }
+            // Only conductivity is simulated; it stays on whatever is asked of the other outputs.
+            (EzoKind::Ec, ["o", "?"]) => ok("?,O,EC".into(), SHORT),
+            (EzoKind::Ec, ["o", "ec", "1"] | ["o", "tds" | "s" | "sg", "0" | "1"]) => {
+                ok(String::new(), SHORT)
+            }
+            (EzoKind::Ec, ["k", "?"]) => ok(format!("?K,{:?}", self.k), SHORT),
+            (EzoKind::Ec, ["k", n]) => match number(n) {
+                Some(k) => {
+                    self.k = k;
+                    ok(String::new(), SHORT)
+                }
+                None => syntax,
+            },
             (EzoKind::Ec, ["r"]) => ok(format!("{:.2}", self.value), long),
             // The EC circuit's datasheet shows a space before the version and `?CAL` in capitals.
             (EzoKind::Ec, ["i"]) => ok(format!("?i,EC, {}", self.firmware()), SHORT),
@@ -191,7 +227,7 @@ struct State {
     /// Where the wall clock counts from.
     epoch: Option<Instant>,
     read_latency: Duration,
-    commands: Vec<(u16, String)>,
+    commands: VecDeque<(u16, String)>,
     sleeps: Vec<Duration>,
 }
 
@@ -292,9 +328,10 @@ impl FakeBus {
         FakeDelay(self.clone())
     }
 
-    /// Every command a circuit received, in order, with its address.
+    /// The commands the circuits received, in order, with their addresses:
+    /// all of them up to [`COMMAND_LOG`], then the most recent.
     pub fn commands(&self) -> Vec<(u16, String)> {
-        self.state().commands.clone()
+        self.state().commands.iter().cloned().collect()
     }
 
     /// Every wait asked of [`FakeBus::delay`], in order.
@@ -329,7 +366,10 @@ impl I2cBus for FakeBus {
             text,
             ready_at: now + circuit.processing.unwrap_or(took),
         });
-        state.commands.push((addr, cmd));
+        if state.commands.len() == COMMAND_LOG {
+            state.commands.pop_front();
+        }
+        state.commands.push_back((addr, cmd));
         Ok(())
     }
 
@@ -520,11 +560,57 @@ mod tests {
     #[test]
     fn the_wall_clock_makes_an_early_read_wait() {
         let mut bus = FakeBus::ph_and_ec().with_timing(Timing::WallClock);
-        bus.set_processing_time(0x63, Some(Duration::from_millis(40)));
+        // Long enough that no stall of this thread gets the read in late.
+        bus.set_processing_time(0x63, Some(Duration::from_secs(3600)));
         bus.write(0x63, b"R").unwrap();
         assert_eq!(read(&mut bus, 0x63).0, 254);
+
+        bus.set_processing_time(0x63, Some(Duration::from_millis(40)));
+        bus.write(0x63, b"R").unwrap();
         std::thread::sleep(Duration::from_millis(60));
         assert_eq!(read(&mut bus, 0x63).0, 1);
+    }
+
+    #[test]
+    fn the_rtd_reports_in_the_scale_it_is_set_to() {
+        let mut bus = FakeBus::new().with_circuit(EzoKind::Rtd, 0x66);
+        bus.set_value(0x66, 25.0);
+        assert_eq!(transfer(&mut bus, 0x66, "S,?"), (1, "?S,c".into()));
+        assert_eq!(transfer(&mut bus, 0x66, "S,f"), (1, String::new()));
+        assert_eq!(transfer(&mut bus, 0x66, "R"), (1, "77.000".into()));
+        assert_eq!(transfer(&mut bus, 0x66, "S,k"), (1, String::new()));
+        assert_eq!(transfer(&mut bus, 0x66, "R"), (1, "298.150".into()));
+        assert_eq!(transfer(&mut bus, 0x66, "S,c"), (1, String::new()));
+        assert_eq!(transfer(&mut bus, 0x66, "R"), (1, "25.000".into()));
+        assert_eq!(transfer(&mut bus, 0x66, "S,x").0, 2);
+    }
+
+    #[test]
+    fn the_ec_circuit_answers_for_its_outputs_and_cell_constant() {
+        let mut bus = FakeBus::ph_and_ec();
+        assert_eq!(transfer(&mut bus, 0x64, "O,EC,1"), (1, String::new()));
+        assert_eq!(transfer(&mut bus, 0x64, "O,?"), (1, "?,O,EC".into()));
+        assert_eq!(transfer(&mut bus, 0x64, "K,?"), (1, "?K,1.0".into()));
+        assert_eq!(transfer(&mut bus, 0x64, "K,0.1"), (1, String::new()));
+        assert_eq!(transfer(&mut bus, 0x64, "K,?"), (1, "?K,0.1".into()));
+        for cmd in ["O,EC,0", "O,PH,1", "K,big"] {
+            assert_eq!(transfer(&mut bus, 0x64, cmd).0, 2, "{cmd}");
+        }
+        // Neither belongs to the pH circuit.
+        assert_eq!(transfer(&mut bus, 0x63, "K,?").0, 2);
+        assert_eq!(transfer(&mut bus, 0x63, "S,c").0, 2);
+    }
+
+    #[test]
+    fn the_command_log_keeps_only_the_most_recent() {
+        let mut bus = FakeBus::ph_and_ec();
+        bus.write(0x63, b"i").unwrap();
+        for _ in 0..COMMAND_LOG {
+            bus.write(0x64, b"R").unwrap();
+        }
+        let log = bus.commands();
+        assert_eq!(log.len(), COMMAND_LOG);
+        assert!(log.iter().all(|(addr, c)| *addr == 0x64 && c == "R"));
     }
 
     #[test]
