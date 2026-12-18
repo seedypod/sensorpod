@@ -234,24 +234,37 @@ function icon(status) {
   return svg;
 }
 
-async function api(path, options) {
+// A request the box doesn't answer in time counts as not reaching it. The
+// box itself gives up waiting for the probes after 10 s and says so.
+const TIMEOUT_S = 20;
+function giveUpAfter(seconds) {
+  if (typeof AbortSignal !== "undefined" && AbortSignal.timeout) return AbortSignal.timeout(seconds * 1000);
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), seconds * 1000);
+  return stop.signal;
+}
+async function api(path, options, seconds) {
+  const unreachable = { network: true, message: "Can't reach the box." };
   let response;
   try {
-    response = await fetch(path, options);
+    response = await fetch(path, { ...options, signal: giveUpAfter(seconds || TIMEOUT_S) });
   } catch (e) {
-    throw { network: true, message: "Can't reach the box." };
+    throw unreachable;
   }
   let body = null;
-  try { body = await response.json(); } catch (e) { /* not JSON: handled below */ }
+  try { body = await response.json(); } catch (e) {
+    // Cut off mid-answer is out of reach too; anything else isn't JSON and is handled below.
+    if (e && (e.name === "TimeoutError" || e.name === "AbortError")) throw unreachable;
+  }
   if (!response.ok || body == null) {
     throw { status: response.status, code: body && body.error,
       message: (body && body.message) || "The box gave an answer this page can't read (" + response.status + ")." };
   }
   return body;
 }
-const post = (path, body) => api(path, {
+const post = (path, body, seconds) => api(path, {
   method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}),
-});
+}, seconds);
 
 function fmt(sensor, value) {
   const digits = (SENSORS[sensor] || { digits: 2 }).digits;
@@ -273,7 +286,7 @@ const day = (t) => new Date(t).toLocaleDateString(undefined, { day: "numeric", m
 const clock = (t) => new Date(t).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 const date = (t) => new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
-const state = { range: "24h", cards: {}, readings: null, fetchedAt: 0, interval: 60, unitOf: {}, online: null };
+const state = { range: "24h", cards: {}, readings: null, fetchedAt: 0, interval: 60, unitOf: {}, online: null, asking: false, askedAt: 0, trends: 0 };
 
 // ---- current readings ----------------------------------------------------
 
@@ -284,8 +297,9 @@ function card(sensor, unit) {
   c.num = el("span", { text: "–" });
   c.value = el("p", { class: "value" }, c.num, " ", el("span", { class: "unit", text: unit }));
   c.note = el("p", { class: "note small muted" });
-  c.svg = sv("svg", { class: "chart", role: "img" });
-  c.readout = el("p", { class: "readout small muted" });
+  c.svg = sv("svg", { class: "chart", role: "img", tabindex: "0" });
+  c.svg.addEventListener("keydown", (event) => c.step && c.step(event));
+  c.readout = el("p", { class: "readout small muted", "aria-live": "polite" });
   c.root = el("section", { class: "card", "aria-labelledby": "h-" + sensor },
     el("div", { class: "card-head" }, el("h2", { id: "h-" + sensor, text: meta.name }), c.status),
     c.value, c.note, c.svg, c.readout);
@@ -300,26 +314,35 @@ function showReadings() {
   const waited = (performance.now() - state.fetchedAt) / 1000;
   for (const r of data.readings) {
     const c = state.cards[r.sensor] || (state.cards[r.sensor] = card(r.sensor, r.unit));
+    const age = r.age_s == null ? null : r.age_s + waited;
+    // A reading grows old here too, whether or not the box has said so yet.
+    const own = (r.status === "good" || r.status === "suspect") && age > data.stale_after_s ? "stale" : r.status;
     // While the box is out of reach the last values stay, marked as old.
-    const status = state.online === false && r.status !== "error" ? "stale" : r.status;
+    const status = state.online === false && own !== "error" ? "stale" : own;
     c.status.className = "status s-" + status;
     c.status.replaceChildren(icon(status), STATUS[status] || status);
     c.num.textContent = fmt(r.sensor, r.value);
     c.value.classList.toggle("dim", status !== "good" && status !== "suspect");
-    const age = r.age_s == null ? null : r.age_s + waited;
     const read = age == null ? "" : "Read " + ago(age) + ".";
     let note = read;
-    if (r.status === "error") note = "The probe isn't answering: " + r.error + ". " + (read && "Last value " + ago(age) + ".");
-    else if (r.status === "stale") note = "No new reading for " + span(age) + ". " + "Showing the last one.";
-    else if (r.status === "suspect") note = read + " The box doubts this one: the value is outside what the probe can measure, or the box's clock isn't set yet.";
-    else if (r.status === "waiting") note = "Waiting for the first reading.";
+    if (own === "error") note = "The probe isn't answering: " + r.error + ". " + (read && "Last value " + ago(age) + ".");
+    else if (own === "stale") note = "No new reading for " + span(age) + ". " + "Showing the last one.";
+    else if (own === "suspect") note = read + " The box doubts this one: the value is outside what the probe can measure, or the box's clock isn't set yet.";
+    else if (own === "waiting") note = "Waiting for the first reading.";
     c.note.textContent = note;
   }
 }
 
+// How often the readings are asked for, in seconds: as often as the box
+// reads, within 2 to 10.
+const period = () => Math.max(2, Math.min(10, state.interval));
+
 async function loadReadings() {
+  if (state.asking) return;
+  state.asking = true;
+  state.askedAt = performance.now();
   try {
-    const data = await api("/api/readings");
+    const data = await api("/api/readings", null, 10);
     state.readings = data;
     state.fetchedAt = performance.now();
     state.interval = data.interval_s;
@@ -331,6 +354,8 @@ async function loadReadings() {
   } catch (e) {
     setOnline(false, e.message);
     showReadings();
+  } finally {
+    state.asking = false;
   }
 }
 
@@ -338,7 +363,7 @@ async function loadReadings() {
 function setOnline(online, why) {
   const back = online && state.online !== true;
   state.online = online;
-  $("conn").textContent = online ? "Live, updates every " + Math.min(10, state.interval) + " s" : "Offline";
+  $("conn").textContent = online ? "Live, updates every " + period() + " s" : "Offline";
   $("banner").hidden = online;
   if (!online) $("banner").textContent = (why || "Can't reach the box.") + " Check that it has power and that you're on the same network. Trying again…";
   return back;
@@ -360,7 +385,7 @@ function drawChart(c) {
   const W = Math.max(260, Math.round(svg.clientWidth || 320)), H = 170;
   svg.setAttribute("viewBox", "0 0 " + W + " " + H);
   svg.replaceChildren();
-  const range = RANGES.find((r) => r.key === state.range);
+  const range = c.range || RANGES.find((r) => r.key === state.range);
   const name = (SENSORS[c.sensor] || { name: c.sensor }).name;
   if (!data) { svg.setAttribute("aria-label", name + " trend: loading"); return; }
   const m = { l: 40, r: 10, t: 10, b: 28 };
@@ -372,6 +397,7 @@ function drawChart(c) {
     svg.setAttribute("aria-label", name + " trend: no readings in " + range.words);
     c.summary = "";
     c.readout.textContent = "";
+    c.step = null;
     return;
   }
   const low = Math.min(...pts.map((p) => p.min)), high = Math.max(...pts.map((p) => p.max));
@@ -387,7 +413,7 @@ function drawChart(c) {
     svg.append(sv("line", { class: "grid", x1: m.l, x2: W - m.r, y1: y(v), y2: y(v) }));
     svg.append(sv("text", { x: m.l - 6, y: y(v) + 4, "text-anchor": "end" }, v.toFixed(digits)));
   }
-  const label = state.range === "24h" ? clock : day;
+  const label = range.key === "24h" ? clock : day;
   const stops = W < 420 ? [0, 1 / 2, 1] : [0, 1 / 4, 1 / 2, 3 / 4, 1];
   stops.forEach((f) => {
     const t = t0 + f * (t1 - t0);
@@ -413,29 +439,43 @@ function drawChart(c) {
   c.summary = "Over " + range.words + ": low " + fmt(c.sensor, low) + ", high " + fmt(c.sensor, high) + " " + unit + ". The band shows each period's lowest and highest reading.";
   c.readout.textContent = c.summary;
   svg.setAttribute("aria-label", name + " over " + range.words + ": latest " + fmt(c.sensor, pts[pts.length - 1].mean) +
-    ", low " + fmt(c.sensor, low) + ", high " + fmt(c.sensor, high) + " " + unit);
+    ", low " + fmt(c.sensor, low) + ", high " + fmt(c.sensor, high) + " " + unit + ". The left and right arrow keys step through it.");
 
   const cross = sv("line", { class: "cross", y1: m.t, y2: H - m.b, visibility: "hidden" });
   const mark = sv("circle", { class: "mark", r: 4, visibility: "hidden" });
   const hit = sv("rect", { x: m.l, y: 0, width: W - m.l - m.r, height: H, fill: "transparent" });
   svg.append(cross, mark, hit);
-  const point = (event) => {
-    const box = svg.getBoundingClientRect();
-    const px = ((event.clientX - box.left) / box.width) * W;
-    let best = pts[0];
-    for (const p of pts) if (Math.abs(x(p.t) - px) < Math.abs(x(best.t) - px)) best = p;
+  let picked = -1;
+  const pick = (index) => {
+    picked = index;
+    const best = pts[index];
     cross.setAttribute("x1", x(best.t)); cross.setAttribute("x2", x(best.t));
     mark.setAttribute("cx", x(best.t)); mark.setAttribute("cy", y(best.mean));
     cross.setAttribute("visibility", "visible"); mark.setAttribute("visibility", "visible");
     const spread = best.count > 1 ? " (" + fmt(c.sensor, best.min) + " to " + fmt(c.sensor, best.max) + ")" : "";
     c.readout.textContent = day(best.t) + ", " + clock(best.t) + ": " + fmt(c.sensor, best.mean) + " " + unit + spread;
   };
-  // A finger leaves as soon as it lifts; what it picked stays until the next tap.
-  const leave = (event) => {
-    if (event.pointerType !== "mouse") return;
+  const unpick = () => {
+    picked = -1;
     cross.setAttribute("visibility", "hidden"); mark.setAttribute("visibility", "hidden");
     c.readout.textContent = c.summary;
   };
+  const point = (event) => {
+    const box = svg.getBoundingClientRect();
+    const px = ((event.clientX - box.left) / box.width) * W;
+    let best = 0;
+    pts.forEach((p, i) => { if (Math.abs(x(p.t) - px) < Math.abs(x(pts[best].t) - px)) best = i; });
+    pick(best);
+  };
+  // From the keyboard: arrows step a period at a time from the newest, Home and End jump, Escape lets go.
+  c.step = (event) => {
+    const last = pts.length - 1;
+    const to = { ArrowLeft: picked < 0 ? last : Math.max(0, picked - 1), ArrowRight: picked < 0 ? last : Math.min(last, picked + 1), Home: 0, End: last }[event.key];
+    if (to != null) { pick(to); event.preventDefault(); }
+    else if (event.key === "Escape" && picked >= 0) unpick();
+  };
+  // A finger leaves as soon as it lifts; what it picked stays until the next tap.
+  const leave = (event) => { if (event.pointerType === "mouse") unpick(); };
   hit.addEventListener("pointermove", point);
   hit.addEventListener("pointerdown", point);
   hit.addEventListener("pointerleave", leave);
@@ -443,12 +483,17 @@ function drawChart(c) {
 
 async function loadTrends() {
   const range = RANGES.find((r) => r.key === state.range);
+  // A reply that a newer request (another range, a refresh) has overtaken is dropped.
+  const asked = ++state.trends;
   await Promise.all(Object.values(state.cards).map(async (c) => {
     try {
-      c.trend = await api("/api/history/" + c.sensor + "/buckets?last=" + range.key + "&buckets=" + range.buckets);
+      const trend = await api("/api/history/" + c.sensor + "/buckets?last=" + range.key + "&buckets=" + range.buckets);
+      if (asked !== state.trends) return;
+      c.trend = trend;
+      c.range = range;
       drawChart(c);
     } catch (e) {
-      if (!e.network) c.readout.textContent = "The trend couldn't be loaded: " + e.message;
+      if (!e.network && asked === state.trends) c.readout.textContent = "The trend couldn't be loaded: " + e.message;
     }
   }));
 }
@@ -493,7 +538,7 @@ function showCalibration(data) {
     rows.push(el("dt", { text: "Last calibrated" }), el("dd", { text: s.last_calibrated == null ? "No record" :
       date(s.last_calibrated) + (s.age_days === 0 ? " (today)" : " (" + s.age_days + (s.age_days === 1 ? " day ago)" : " days ago)")) }));
     const [tone, words] = nudge(s);
-    const open = el("button", { type: "button", class: "btn", text: "Calibrate…", onclick: () => openWizard(s.sensor, open) });
+    const open = el("button", { type: "button", class: "btn", text: "Calibrate…", "data-calibrate": s.sensor, onclick: () => openWizard(s.sensor, open) });
     const clear = el("button", { type: "button", class: "btn quiet", text: "Clear…", onclick: () => askClear(s.sensor, name, clear) });
     root.append(el("section", { class: "card", "aria-labelledby": "cal-" + s.sensor },
       el("h3", { id: "cal-" + s.sensor, text: name }), el("dl", null, rows),
@@ -565,12 +610,18 @@ function openWizard(sensor, opener) {
 function closeWizard() {
   if (!wiz) return;
   runs++;
-  const opener = wiz.opener;
+  const { opener, sensor } = wiz;
   wiz = null;
-  loadCalibration().then(() => { if (opener.isConnected) opener.focus(); });
+  // The calibration cards are drawn again, so the button that opened this is a new one.
+  loadCalibration().then(() => {
+    const again = opener.isConnected ? opener : document.querySelector('[data-calibrate="' + sensor + '"]');
+    if (again) again.focus();
+  });
   loadReadings();
 }
 $("wiz-close").addEventListener("click", () => $("wizard").close());
+// Not while a point is being saved: the box finishes the step either way, and the page should show how it went.
+$("wizard").addEventListener("cancel", (event) => { if (wiz && wiz.busy) event.preventDefault(); });
 $("wizard").addEventListener("close", closeWizard);
 $("wiz-go").addEventListener("click", () => wiz && wiz.go && wiz.go());
 
@@ -584,6 +635,7 @@ function showStep() {
   const body = $("wiz-body"), go = $("wiz-go");
   runs++;
   wiz.samples = [];
+  wiz.missed = 0;
   wiz.liveError = null;
   body.replaceChildren();
   $("wiz-title").textContent = plan.title;
@@ -647,21 +699,24 @@ function steady() {
     wiz.liveState.replaceChildren(icon(status), words);
     wiz.liveNote.textContent = note;
   };
-  let ok = false;
+  let ok = false, dead = false;
   if (wiz.liveError) set("error", "Not reading", wiz.liveError);
   else if (s.length < need) set("waiting", "Settling", "Watching the reading: " + s.length + " of " + need + " so far.");
   else {
     const recent = s.slice(-need), mean = recent.reduce((a, b) => a + b, 0) / need;
     const spread = Math.max(...recent) - Math.min(...recent);
-    ok = spread <= STEADY[wiz.sensor](mean);
-    if (ok) set("good", "Steady", "The last " + need + " readings agree. You can save this point.");
+    // Zero is right in air and nowhere else: in a solution it means the probe isn't measuring it.
+    dead = wiz.sensor === "ec" && wiz.plan.steps[wiz.at].ref != null && mean <= 0;
+    ok = !dead && spread <= STEADY[wiz.sensor](mean);
+    if (dead) set("error", "No signal", "The probe reads zero, so it isn't measuring the solution. Check that it's plugged in, that the sensing area is under the surface, and that no air is caught between the plates.");
+    else if (ok) set("good", "Steady", "The last " + need + " readings agree. You can save this point.");
     else set("waiting", "Settling", "Still moving (the last " + need + " readings differ by " + fmt(wiz.sensor, spread) + "). Give it a moment.");
   }
   const waited = (performance.now() - (wiz.since || performance.now())) / 1000;
   const go = $("wiz-go");
   if (wiz.busy) return;
   if (ok) { go.disabled = false; go.textContent = "Save this point"; }
-  else if (!wiz.liveError && s.length >= need && waited > GIVE_UP_WAITING_S) {
+  else if (!wiz.liveError && !dead && s.length >= need && waited > GIVE_UP_WAITING_S) {
     // A person can see what the page can't; after a fair wait the choice is theirs.
     go.disabled = false; go.textContent = "Save anyway";
     wiz.liveNote.textContent += " If it won't settle, stir, check for bubbles, and look at the probe; you can save anyway, but a point saved on a moving reading drifts.";
@@ -680,12 +735,16 @@ async function poll(run) {
     if (!wiz || runs !== run) return;
     if (r) {
       wiz.liveError = null;
+      wiz.missed = 0;
       wiz.samples.push(r.value);
       wiz.liveNum.textContent = fmt(wiz.sensor, r.value);
     } else if (e.code !== "busy") {
       wiz.liveError = e.message;
       wiz.samples = [];
       pause = 3000;
+    } else if (++wiz.missed >= 2) {
+      // Twice in a row without a turn at the probe: what was seen before is too old to call steady.
+      wiz.samples = [];
     }
     steady();
     await sleep(pause);
@@ -694,37 +753,47 @@ async function poll(run) {
 }
 
 async function save() {
-  const step = wiz.plan.steps[wiz.at], go = $("wiz-go"), run = runs;
+  // This wizard and its sensor, held from here on: by the time the reading in
+  // flight returns, `wiz` may be another probe's.
+  const mine = wiz, sensor = mine.sensor, step = mine.plan.steps[mine.at], go = $("wiz-go"), run = runs;
   let body = {};
-  if (wiz.input) {
-    const typed = Number(wiz.input.value);
+  if (mine.input) {
+    const typed = Number(mine.input.value);
     const value = step.micro ? typed / 1000 : typed;
-    if (wiz.input.value.trim() === "" || !Number.isFinite(value) || value <= step.lo || value > step.hi) {
+    // As the box checks it: a pH buffer may sit on either bound, a conductivity must be above zero.
+    const low = step.micro ? value <= step.lo : value < step.lo;
+    if (mine.input.value.trim() === "" || !Number.isFinite(value) || low || value > step.hi) {
       message("alert", step.micro ? "Enter the solution's value in µS/cm, as printed on it (for example 12880)."
         : "Enter the buffer's pH, between " + step.lo + " and " + step.hi + ".");
-      wiz.input.focus();
+      mine.input.focus();
       return;
     }
     body = { reference: value };
   }
-  wiz.busy = true;
+  const current = () => wiz === mine && runs === run;
+  mine.busy = true;
   go.disabled = true; go.textContent = "Saving…";
+  $("wiz-close").disabled = true;
   message("");
-  await wiz.reading;
   try {
-    const result = await post("/api/calibration/" + wiz.sensor + "/" + step.point, body);
-    if (!wiz || runs !== run) return;
-    wiz.busy = false;
-    wiz.saved.push(step.label);
-    wiz.at++;
+    await mine.reading;
+    if (!current()) return;
+    const result = await post("/api/calibration/" + sensor + "/" + step.point, body, 40);
+    if (!current()) return;
+    mine.busy = false;
+    mine.saved.push(step.label);
+    mine.at++;
     showStep();
     message("ok", "Saved: " + step.label + "." + (result.warnings.length ? " " + result.warnings.join(" ") : ""));
     $("wiz-title").focus();
   } catch (e) {
-    if (!wiz || runs !== run) return;
-    wiz.busy = false;
+    if (!current()) return;
+    mine.busy = false;
     message("alert", e.message);
     steady();
+  } finally {
+    mine.busy = false;
+    $("wiz-close").disabled = false;
   }
 }
 
@@ -732,7 +801,7 @@ async function save() {
 
 buildRanges();
 loadReadings();
-setInterval(() => { if (!document.hidden) loadReadings(); }, 10000);
+setInterval(() => { if (!document.hidden && performance.now() - state.askedAt >= period() * 1000 - 100) loadReadings(); }, 1000);
 setInterval(() => { if (!document.hidden && state.online) showReadings(); }, 1000);
 setInterval(() => { if (!document.hidden && state.online) { loadTrends(); loadHealth(); } }, 300000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { loadReadings(); if (state.online) loadTrends(); } });
