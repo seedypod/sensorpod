@@ -232,7 +232,7 @@ impl<B: I2cBus, D: Delay> Ezo<B, D> {
         }
     }
 
-    /// `i` → `?I,pH,2.14`: confirms the circuit type without taking a reading.
+    /// `i` → `?i,pH,2.14`: confirms the circuit type without taking a reading.
     /// Returns the reply, which carries the firmware version.
     pub fn probe(&mut self) -> Result<String, EzoError> {
         let info = self.command("i", SHORT_WAIT)?;
@@ -400,7 +400,7 @@ mod tests {
     #[test]
     fn probe_checks_the_circuit_type() {
         let (_, mut s) = circuit(EzoKind::Ph);
-        assert_eq!(s.probe().unwrap(), "?I,pH,2.14");
+        assert_eq!(s.probe().unwrap(), "?i,pH,2.14");
         // An EC circuit sitting at the address the pH one is expected on.
         let bus = FakeBus::new().with_circuit(EzoKind::Ec, 0x63);
         let mut s = Ezo::new(bus.clone(), bus.delay(), EzoKind::Ph, 0x63);
@@ -515,8 +515,10 @@ mod tests {
             assert!(matches!(parse_slope(bad), Err(EzoError::Malformed(_))), "{bad:?}");
         }
         let (bus, mut s) = circuit(EzoKind::Ph);
+        assert_eq!(s.slope().unwrap().acid_pct, 100.0);
+        s.calibrate(CalPoint::PhMid(7.0)).unwrap();
         assert_eq!(s.slope().unwrap().acid_pct, 99.7);
-        assert_eq!(commands(&bus), vec!["Slope,?"]);
+        assert_eq!(commands(&bus), vec!["Slope,?", "Cal,mid,7.00", "Slope,?"]);
         let (_, mut s) = circuit(EzoKind::Ec);
         assert_eq!(s.slope(), Err(EzoError::Syntax));
     }

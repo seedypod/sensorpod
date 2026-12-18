@@ -126,7 +126,10 @@ impl Circuit {
         match (self.kind, parts.as_slice()) {
             (EzoKind::Ph | EzoKind::Rtd, ["r"]) => ok(format!("{:.3}", self.value), long),
             (EzoKind::Ec, ["r"]) => ok(format!("{:.2}", self.value), long),
-            (kind, ["i"]) => ok(format!("?I,{},{}", kind.circuit_name(), self.firmware()), SHORT),
+            // The EC circuit's datasheet shows a space before the version and `?CAL` in capitals.
+            (EzoKind::Ec, ["i"]) => ok(format!("?i,EC, {}", self.firmware()), SHORT),
+            (kind, ["i"]) => ok(format!("?i,{},{}", kind.circuit_name(), self.firmware()), SHORT),
+            (EzoKind::Ec, ["cal", "?"]) => ok(format!("?CAL,{}", self.calibration_points()), SHORT),
             (_, ["cal", "?"]) => ok(format!("?Cal,{}", self.calibration_points()), SHORT),
             (_, ["cal", "clear"]) => {
                 self.calibration = Calibration::default();
@@ -161,6 +164,9 @@ impl Circuit {
                     ..Default::default()
                 };
                 ok(String::new(), long)
+            }
+            (EzoKind::Ph, ["slope", "?"]) if self.calibration_points() == 0 => {
+                ok("?Slope,100,100,0".into(), SHORT)
             }
             (EzoKind::Ph, ["slope", "?"]) => ok("?Slope,99.7,100.3,-0.89".into(), SHORT),
             (EzoKind::Ph | EzoKind::Ec, ["t", "?"]) => ok(format!("?T,{:.2}", self.temperature), SHORT),
@@ -407,9 +413,9 @@ mod tests {
         assert_eq!(transfer(&mut bus, 0x63, "R"), (1, "6.250".into()));
         assert_eq!(transfer(&mut bus, 0x64, "r"), (1, "1413.00".into()));
         assert_eq!(transfer(&mut bus, 0x66, "R"), (1, "21.000".into()));
-        assert_eq!(transfer(&mut bus, 0x63, "i"), (1, "?I,pH,2.14".into()));
-        assert_eq!(transfer(&mut bus, 0x64, "I"), (1, "?I,EC,2.16".into()));
-        assert_eq!(transfer(&mut bus, 0x66, "i"), (1, "?I,RTD,2.11".into()));
+        assert_eq!(transfer(&mut bus, 0x63, "i"), (1, "?i,pH,2.14".into()));
+        assert_eq!(transfer(&mut bus, 0x64, "I"), (1, "?i,EC, 2.16".into()));
+        assert_eq!(transfer(&mut bus, 0x66, "i"), (1, "?i,RTD,2.11".into()));
     }
 
     #[test]
@@ -434,7 +440,11 @@ mod tests {
             ("Cal,clear", 0),
         ] {
             assert_eq!(transfer(&mut bus, 0x64, cmd), (1, String::new()), "{cmd}");
-            assert_eq!(bus.calibration_points(0x64), points, "{cmd}");
+            assert_eq!(
+                transfer(&mut bus, 0x64, "Cal,?"),
+                (1, format!("?CAL,{points}")),
+                "{cmd}"
+            );
         }
         assert_eq!(bus.calibration_points(0x63), 0);
     }
@@ -446,6 +456,11 @@ mod tests {
         assert_eq!(transfer(&mut bus, 0x64, "T,19.5"), (1, String::new()));
         assert_eq!(bus.temperature(0x64), 19.5);
         assert_eq!(transfer(&mut bus, 0x64, "T,?"), (1, "?T,19.50".into()));
+        assert_eq!(
+            transfer(&mut bus, 0x63, "Slope,?"),
+            (1, "?Slope,100,100,0".into())
+        );
+        bus.write(0x63, b"Cal,mid,7.00").unwrap();
         assert_eq!(
             transfer(&mut bus, 0x63, "Slope,?"),
             (1, "?Slope,99.7,100.3,-0.89".into())
