@@ -1,0 +1,495 @@
+#!/usr/bin/env bash
+# sensorsd update helper (docs/adr/0007-self-update.md). scripts/install puts it root-owned at
+# /usr/local/sbin/sensorsd-update, and sensorsd-update.path starts it as root when sensorsd,
+# which has no privileges, leaves a request file in /var/lib/sensorsd.
+#
+# Usage: sensorsd-update --requested   what the path unit runs: do what the request files ask
+#        sensorsd-update --check       look for a newer build on the configured channel
+#        sensorsd-update --start       install the configured channel's newest build
+#        sensorsd-update --rollback    put the previous build back (for an owner on SSH)
+#        sensorsd-update --status      print the last run's status
+#
+# It installs one thing: the build GitHub holds for seedypod/sensors on the channel named in
+# /etc/sensorsd/config.toml. A request is a file's name and nothing else: its contents are never
+# read, and nothing from the network is used as a command or a path. It downloads over HTTPS,
+# checks every file against the release's manifest, keeps the previous binary and unit, swaps,
+# restarts sensorsd, and puts the previous build back if the new one doesn't answer
+# GET /api/health. It never touches the config or the history.
+set -euo pipefail
+umask 022
+
+REPO_URL="https://github.com/seedypod/sensors"
+BIN_ASSET="sensorsd-aarch64-unknown-linux-gnu"
+MANIFEST="sensorsd-manifest.txt"
+SELF_ASSET="sensorsd-update"
+# Everything an update installs, by its name in the release. Each must be in the manifest.
+ASSETS=("$BIN_ASSET" sensorsd.service "$SELF_ASSET" sensorsd-update.service sensorsd-update.path)
+
+BIN="/usr/local/bin/sensorsd"
+HELPER="/usr/local/sbin/sensorsd-update"
+UNIT_DIR="/etc/systemd/system"
+CONF="/etc/sensorsd/config.toml"
+SVC_USER="sensorsd"
+# The daemon's own directory, the one place it can write. Its parent is root's, so these two
+# names can only ever be entries in it.
+REQ_CHECK="/var/lib/sensorsd/update-request-check"
+REQ_START="/var/lib/sensorsd/update-request-start"
+# Root's. The daemon reads status.json, check.json and check-failed.json from it.
+STATE="/var/lib/sensorsd-update"
+STAGE="$STATE/stage"
+PREVIOUS="$STATE/previous"
+LOG="$STATE/update.log"
+# How long a restarted sensorsd has to answer before the previous build goes back.
+HEALTH_WAIT=90
+
+CHANNEL="stable"
+FROM_VERSION=""
+FROM_COMMIT=""
+TO_VERSION=""
+TO_COMMIT=""
+M_VERSION=""
+M_COMMIT=""
+M_BUILT=""
+declare -A M_SHA=()
+# none: nothing to report. staging: nothing on the box has changed. swapping: it has.
+PHASE="none"
+
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+log() {
+  printf '%s %s\n' "$(now)" "$*"
+  printf '%s %s\n' "$(now)" "$*" >> "$LOG" 2>/dev/null || true
+}
+
+# A JSON string of what's left of $1 once everything but plain characters is dropped, or null.
+# Every value written is made here or matched against a pattern first; this is the second lock.
+json() {
+  local text
+  text="$(printf '%s' "$1" | tr -cd "A-Za-z0-9 .,:;()_+=/@'-")"
+  if [ -n "$text" ]; then printf '"%s"' "$text"; else printf 'null'; fi
+}
+
+build_json() {
+  if [ -n "$1" ]; then
+    printf '{"version":%s,"commit":%s}' "$(json "$1")" "$(json "$2")"
+  else
+    printf 'null'
+  fi
+}
+
+# write_status <state> [code] [message]
+write_status() {
+  printf '{"state":%s,"at":%s,"channel":%s,"from":%s,"to":%s,"code":%s,"message":%s}\n' \
+    "$(json "$1")" "$(json "$(now)")" "$(json "$CHANNEL")" \
+    "$(build_json "$FROM_VERSION" "$FROM_COMMIT")" "$(build_json "$TO_VERSION" "$TO_COMMIT")" \
+    "$(json "${2:-}")" "$(json "${3:-}")" > "$STATE/status.json.tmp"
+  mv -f "$STATE/status.json.tmp" "$STATE/status.json"
+  log "status: $1${2:+ ($2)}${3:+: $3}"
+}
+
+# Nothing on the box changed. Ends the run.
+refuse() {
+  PHASE="none"
+  rm -rf "$STAGE"
+  write_status refused "$1" "$2"
+  exit 0
+}
+
+# The channel from the config, which is root's: "stable" unless [update] says channel = "dev".
+read_channel() {
+  local found=""
+  if [ -r "$CONF" ]; then
+    found="$(awk '
+      /^[[:space:]]*\[/ { section = $0; gsub(/[[:space:]]/, "", section); sub(/#.*/, "", section); next }
+      section == "[update]" && /^[[:space:]]*channel[[:space:]]*=/ {
+        line = $0; sub(/#.*/, "", line)
+        if (match(line, /["\047][a-z]+["\047]/)) print substr(line, RSTART + 1, RLENGTH - 2)
+        exit
+      }' "$CONF" 2>/dev/null || true)"
+  fi
+  case "$found" in
+    dev) CHANNEL="dev" ;;
+    *) CHANNEL="stable" ;;
+  esac
+}
+
+# Where sensorsd answers on this box, from [api] listen: http://127.0.0.1:80 unless it says otherwise.
+local_url() {
+  local listen="" host port
+  if [ -r "$CONF" ]; then
+    listen="$(awk '
+      /^[[:space:]]*\[/ { section = $0; gsub(/[[:space:]]/, "", section); sub(/#.*/, "", section); next }
+      section == "[api]" && /^[[:space:]]*listen[[:space:]]*=/ {
+        line = $0; sub(/#.*/, "", line)
+        if (match(line, /["\047][][0-9a-fA-F:.]+["\047]/)) print substr(line, RSTART + 1, RLENGTH - 2)
+        exit
+      }' "$CONF" 2>/dev/null || true)"
+  fi
+  host="${listen%:*}"
+  port="${listen##*:}"
+  [[ "$port" =~ ^[0-9]{1,5}$ ]] || port=80
+  if [[ "$host" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] && [ "$host" != 0.0.0.0 ]; then
+    :
+  elif [[ "$host" =~ ^\[[0-9a-fA-F:]+\]$ ]] && [ "$host" != "[::]" ]; then
+    :
+  else
+    host=127.0.0.1
+  fi
+  printf 'http://%s:%s' "$host" "$port"
+}
+
+# The build installed now, as it says itself: "sensorsd 0.1.0+989ccdc".
+read_installed() {
+  local said=""
+  FROM_VERSION=""
+  FROM_COMMIT=""
+  [ -x "$BIN" ] || return 0
+  said="$(runuser -u "$SVC_USER" -- "$BIN" --version 2>/dev/null || true)"
+  if [[ "$said" =~ ^sensorsd\ ([0-9A-Za-z.-]{1,40})(\+([0-9a-f]{7,40}))?$ ]]; then
+    FROM_VERSION="${BASH_REMATCH[1]}"
+    FROM_COMMIT="${BASH_REMATCH[3]:-}"
+  fi
+}
+
+# Sets BASE and PROTO. The source is this repository's releases over HTTPS and nothing else.
+# SENSORSD_UPDATE_BASE_URL is for the tests: it comes from the helper's own environment, which
+# is systemd's unit files (root's) or root's shell; neither the daemon nor the page can set it.
+source_for_channel() {
+  PROTO="=https"
+  case "$CHANNEL" in
+    dev) BASE="$REPO_URL/releases/download/dev-latest" ;;
+    *) BASE="$REPO_URL/releases/latest/download" ;;
+  esac
+  if [ -n "${SENSORSD_UPDATE_BASE_URL:-}" ]; then
+    BASE="${SENSORSD_UPDATE_BASE_URL%/}/$CHANNEL"
+    PROTO="=http,https"
+    log "TEST SOURCE: downloading from $BASE instead of GitHub (SENSORSD_UPDATE_BASE_URL is set)"
+  fi
+}
+
+# fetch <asset> <to>: 0 when it arrived, 22 when the server has no such file, else curl's failure.
+fetch() {
+  local rc=0
+  curl -fsSL --proto "$PROTO" --proto-redir "$PROTO" --retry 1 --connect-timeout 20 --max-time 300 \
+    --max-filesize 209715200 -A sensorsd-update -o "$2" "$BASE/$1" 2>> "$LOG" || rc=$?
+  return "$rc"
+}
+
+# Reads the manifest into M_*. Lines it doesn't know are skipped, so a later format can add some.
+parse_manifest() {
+  local line format=""
+  M_VERSION=""
+  M_COMMIT=""
+  M_BUILT=""
+  M_SHA=()
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [[ "$line" =~ ^format\ ([0-9]{1,3})$ ]]; then
+      format="${BASH_REMATCH[1]}"
+    elif [[ "$line" =~ ^version\ ([0-9A-Za-z.-]{1,40})$ ]]; then
+      M_VERSION="${BASH_REMATCH[1]}"
+    elif [[ "$line" =~ ^commit\ ([0-9a-f]{40})$ ]]; then
+      M_COMMIT="${BASH_REMATCH[1]}"
+    elif [[ "$line" =~ ^built\ ([0-9TZ:-]{20})$ ]]; then
+      M_BUILT="${BASH_REMATCH[1]}"
+    elif [[ "$line" =~ ^sha256\ ([0-9a-f]{64})\ \ ([A-Za-z0-9._-]{1,80})$ ]]; then
+      M_SHA["${BASH_REMATCH[2]}"]="${BASH_REMATCH[1]}"
+    fi
+  done < "$1"
+  [ "$format" = 1 ] && [ -n "$M_VERSION" ] && [ -n "$M_COMMIT" ]
+}
+
+# verify <asset> <file>: the file is the one the manifest names.
+verify() {
+  local want="${M_SHA[$1]:-}" have
+  [ -n "$want" ] || return 1
+  have="$(sha256sum < "$2" | cut -d' ' -f1)"
+  [ "$have" = "$want" ]
+}
+
+write_check() {
+  printf '{"at":%s,"channel":%s,"latest":{"version":%s,"commit":%s,"built":%s}}\n' \
+    "$(json "$(now)")" "$(json "$CHANNEL")" "$(json "$M_VERSION")" "$(json "$M_COMMIT")" "$(json "$M_BUILT")" \
+    > "$STATE/check.json.tmp"
+  mv -f "$STATE/check.json.tmp" "$STATE/check.json"
+  rm -f "$STATE/check-failed.json"
+}
+
+write_check_failed() {
+  printf '{"at":%s,"channel":%s,"code":%s,"message":%s}\n' \
+    "$(json "$(now)")" "$(json "$CHANNEL")" "$(json "$1")" "$(json "$2")" > "$STATE/check-failed.json.tmp"
+  mv -f "$STATE/check-failed.json.tmp" "$STATE/check-failed.json"
+  log "check: $1: $2"
+}
+
+# Downloads and reads the channel's manifest. On failure sets WHY_CODE and WHY.
+WHY_CODE=""
+WHY=""
+get_manifest() {
+  local to="$1" rc=0
+  fetch "$MANIFEST" "$to" || rc=$?
+  if [ "$rc" -eq 22 ]; then
+    WHY_CODE="no_release"
+    WHY="there is no build on the $CHANNEL channel to download yet"
+    return 1
+  elif [ "$rc" -ne 0 ]; then
+    WHY_CODE="offline"
+    WHY="couldn't reach GitHub (is the box online); nothing was changed"
+    return 1
+  fi
+  if ! parse_manifest "$to"; then
+    WHY_CODE="manifest"
+    WHY="the release's manifest can't be read; nothing was changed"
+    return 1
+  fi
+}
+
+do_check() {
+  local tmp="$STATE/check-manifest.tmp"
+  read_channel
+  source_for_channel
+  if get_manifest "$tmp"; then
+    write_check
+    log "check: the $CHANNEL channel has $M_VERSION+${M_COMMIT:0:7}"
+  else
+    write_check_failed "$WHY_CODE" "$WHY"
+  fi
+  rm -f "$tmp"
+}
+
+lock() {
+  exec 9> "$STATE/lock"
+  flock -n 9 || { log "another update is running"; exit 0; }
+}
+
+# The first half, run by the installed helper: find the build, fetch its helper, and hand over
+# to it. The release's own helper does the installing, so a release that changes how an update
+# works is installed that way the first time.
+do_start() {
+  lock
+  read_channel
+  read_installed
+  PHASE="staging"
+  write_status downloading
+  rm -rf "$REQ_START" "$REQ_CHECK"
+  [ "$(uname -m)" = aarch64 ] || refuse arch "builds are for 64-bit Raspberry Pi OS (aarch64); this is $(uname -m)"
+  source_for_channel
+  rm -rf "$STAGE"
+  install -d -m 0755 -o root -g root "$STAGE"
+  get_manifest "$STAGE/$MANIFEST" || refuse "$WHY_CODE" "$WHY"
+  TO_VERSION="$M_VERSION"
+  TO_COMMIT="$M_COMMIT"
+  if [ -n "$FROM_COMMIT" ] && [[ "$M_COMMIT" == "$FROM_COMMIT"* ]]; then
+    refuse up_to_date "the box is already on the newest $CHANNEL build"
+  fi
+  write_status downloading
+  fetch "$SELF_ASSET" "$STAGE/$SELF_ASSET" || refuse download "a download from GitHub failed; nothing was changed"
+  verify "$SELF_ASSET" "$STAGE/$SELF_ASSET" \
+    || refuse checksum "a download doesn't match the release's SHA-256; nothing was changed"
+  PHASE="none"
+  exec /bin/bash "$STAGE/$SELF_ASSET" --apply
+}
+
+# healthy [build]: sensorsd is up and answers /api/health three times running as one process,
+# and, given a build, says it is that build.
+healthy() {
+  local url deadline=$((SECONDS + HEALTH_WAIT)) good=0 pid last=""
+  url="$(local_url)"
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    pid="$(systemctl show -p MainPID --value sensorsd.service 2>/dev/null || true)"
+    if [ "$(systemctl is-active sensorsd.service 2>/dev/null || true)" = active ] && [ "${pid:-0}" != 0 ] \
+      && curl -fsS --max-time 5 "$url/api/health" 2>/dev/null | grep -q '"status"' \
+      && { [ -z "${1:-}" ] || curl -fsS --max-time 5 "$url/api/update" 2>/dev/null | grep -qF "\"build\":\"$1\""; }; then
+      if [ "$pid" = "$last" ]; then good=$((good + 1)); else good=1; last="$pid"; fi
+      [ "$good" -ge 3 ] && return 0
+    else
+      good=0
+    fi
+    sleep 2
+  done
+  return 1
+}
+
+# put <mode> <from> <to>: replace a file in one rename, so nothing ever sees half of it.
+put() {
+  install -m "$1" -o root -g root "$2" "$3.new" && mv -f "$3.new" "$3"
+}
+
+keep_previous() {
+  rm -rf "$PREVIOUS.new"
+  install -d -m 0755 -o root -g root "$PREVIOUS.new" || return 1
+  cp -p "$BIN" "$PREVIOUS.new/sensorsd" || return 1
+  cp -p "$UNIT_DIR/sensorsd.service" "$PREVIOUS.new/sensorsd.service" || return 1
+  printf '%s %s\n' "$FROM_VERSION" "$FROM_COMMIT" > "$PREVIOUS.new/build" || return 1
+  rm -rf "$PREVIOUS" && mv "$PREVIOUS.new" "$PREVIOUS"
+}
+
+swap_in() {
+  put 0755 "$STAGE/$BIN_ASSET" "$BIN" || return 1
+  put 0644 "$STAGE/sensorsd.service" "$UNIT_DIR/sensorsd.service" || return 1
+  systemctl daemon-reload || return 1
+}
+
+restore_previous() {
+  [ -f "$PREVIOUS/sensorsd" ] && [ -f "$PREVIOUS/sensorsd.service" ] || return 1
+  put 0755 "$PREVIOUS/sensorsd" "$BIN" || return 1
+  put 0644 "$PREVIOUS/sensorsd.service" "$UNIT_DIR/sensorsd.service" || return 1
+  systemctl daemon-reload || return 1
+  systemctl restart sensorsd.service || true
+}
+
+roll_back() {
+  PHASE="none"
+  write_status rolling-back "" "$1"
+  if restore_previous && healthy; then
+    write_status rolled-back "$2" "$1, so the previous build was put back and is running"
+  else
+    write_status rollback-failed "$2" "$1, and the previous build isn't answering either; see journalctl -u sensorsd"
+  fi
+  rm -rf "$STAGE"
+}
+
+# After a good update: this helper and its units, for the next one. A failure here is logged
+# and the update still counts; scripts/install puts them right.
+refresh_helper() {
+  local unit changed=0
+  put 0755 "$STAGE/$SELF_ASSET" "$HELPER" || log "couldn't refresh $HELPER"
+  for unit in sensorsd-update.service sensorsd-update.path; do
+    if ! cmp -s "$STAGE/$unit" "$UNIT_DIR/$unit"; then
+      put 0644 "$STAGE/$unit" "$UNIT_DIR/$unit" || log "couldn't refresh $unit"
+      changed=1
+    fi
+  done
+  if [ "$changed" -eq 1 ]; then
+    systemctl daemon-reload || true
+    systemctl try-restart sensorsd-update.path || true
+  fi
+}
+
+# The second half, run from the stage as the release's own helper.
+do_apply() {
+  local asset
+  lock
+  read_channel
+  read_installed
+  PHASE="staging"
+  { [ -f "$STAGE/$MANIFEST" ] && parse_manifest "$STAGE/$MANIFEST"; } \
+    || refuse manifest "there is no checked release waiting to be installed"
+  TO_VERSION="$M_VERSION"
+  TO_COMMIT="$M_COMMIT"
+  source_for_channel
+  write_status downloading
+  for asset in "${ASSETS[@]}"; do
+    [ "$asset" = "$SELF_ASSET" ] && continue
+    fetch "$asset" "$STAGE/$asset" || refuse download "a download from GitHub failed; nothing was changed"
+  done
+  write_status verifying
+  for asset in "${ASSETS[@]}"; do
+    verify "$asset" "$STAGE/$asset" \
+      || refuse checksum "a download doesn't match the release's SHA-256; nothing was changed"
+  done
+  chmod 0755 "$STAGE/$BIN_ASSET"
+  # Run as the service's user, never as root: it must start on this Pi and be the build the manifest names.
+  [ "$(runuser -u "$SVC_USER" -- "$STAGE/$BIN_ASSET" --version 2>/dev/null || true)" = "sensorsd $M_VERSION+${M_COMMIT:0:7}" ] \
+    || refuse wrong_build "the downloaded sensorsd doesn't run here or isn't the build the release names; nothing was changed"
+  [ -x "$BIN" ] && [ -f "$UNIT_DIR/sensorsd.service" ] \
+    || refuse not_installed "sensorsd isn't installed where the helper expects it; run scripts/install"
+  keep_previous || refuse internal "couldn't keep a copy of the running build; nothing was changed"
+
+  PHASE="swapping"
+  write_status swapping
+  if ! swap_in; then
+    roll_back "the new build couldn't be put in place" swap
+    return 0
+  fi
+  write_status starting
+  systemctl restart sensorsd.service || true
+  write_status health
+  if healthy "$M_VERSION+${M_COMMIT:0:7}"; then
+    PHASE="none"
+    refresh_helper
+    write_status "done" "" "updated to $M_VERSION+${M_COMMIT:0:7}"
+    rm -rf "$STAGE"
+  else
+    roll_back "the new build didn't come up healthy within ${HEALTH_WAIT} s" unhealthy
+  fi
+}
+
+do_rollback() {
+  lock
+  read_channel
+  read_installed
+  [ -f "$PREVIOUS/sensorsd" ] || { echo "sensorsd-update: there is no previous build to put back" >&2; exit 1; }
+  # Reported like any rollback: the build given up is the one it was "to", so the page says
+  # which build was undone and an automatic update doesn't put it straight back.
+  TO_VERSION="$FROM_VERSION"
+  TO_COMMIT="$FROM_COMMIT"
+  FROM_VERSION=""
+  FROM_COMMIT=""
+  if [[ "$(cat "$PREVIOUS/build" 2>/dev/null || true)" =~ ^([0-9A-Za-z.-]{1,40})\ ([0-9a-f]{0,40})$ ]]; then
+    FROM_VERSION="${BASH_REMATCH[1]}"
+    FROM_COMMIT="${BASH_REMATCH[2]}"
+  fi
+  roll_back "the previous build was asked for by hand" manual
+}
+
+do_requested() {
+  if [ -e "$REQ_START" ] || [ -L "$REQ_START" ]; then
+    do_start
+  elif [ -e "$REQ_CHECK" ] || [ -L "$REQ_CHECK" ]; then
+    do_check
+    rm -rf "$REQ_CHECK"
+  fi
+}
+
+# A run that ends some way this script didn't plan still says so, and never leaves a new
+# build half in place.
+on_exit() {
+  local rc="$1"
+  trap - EXIT
+  case "$PHASE" in
+    staging)
+      PHASE="none"
+      rm -rf "$STAGE" "$REQ_START"
+      write_status refused internal "the update stopped before anything was changed (exit $rc); see $LOG" || true
+      ;;
+    swapping)
+      roll_back "the update was interrupted (exit $rc)" interrupted || true
+      ;;
+  esac
+  exit "$rc"
+}
+
+main() {
+  local mode="${1:-}"
+  [ $# -le 1 ] || { echo "sensorsd-update: one argument at most (see the top of $0)" >&2; exit 2; }
+  case "$mode" in
+    --status)
+      cat "$STATE/status.json" 2>/dev/null || echo '{"state":null}'
+      exit 0
+      ;;
+    --requested | --check | --start | --apply | --rollback) ;;
+    *)
+      echo "usage: sensorsd-update --requested | --check | --start | --rollback | --status" >&2
+      exit 2
+      ;;
+  esac
+  [ "$(id -u)" -eq 0 ] || { echo "sensorsd-update: run this as root" >&2; exit 1; }
+  install -d -m 0755 -o root -g root "$STATE"
+  if [ -f "$LOG" ] && [ "$(wc -l < "$LOG")" -gt 2000 ]; then
+    tail -n 1000 "$LOG" > "$LOG.tmp" && mv -f "$LOG.tmp" "$LOG"
+  fi
+  trap 'on_exit $?' EXIT
+  trap 'exit 143' TERM INT HUP
+  case "$mode" in
+    --requested) do_requested ;;
+    --check) do_check ;;
+    --start) do_start ;;
+    --apply) do_apply ;;
+    --rollback) do_rollback ;;
+  esac
+}
+
+# Called on the last line, so a file cut short runs nothing, and replacing this file while it
+# runs (it does, after a good update) can't change what the running copy does.
+main "$@"
+exit

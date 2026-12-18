@@ -1,0 +1,16 @@
+[Unit]
+Description=seedypod sensors: update helper (checks for and installs sensorsd builds)
+Documentation=https://github.com/seedypod/sensors/blob/dev/docs/adr/0007-self-update.md
+# Started by sensorsd-update.path when sensorsd leaves a request, as often as it is asked:
+# a check that fails at once (no network) must not use up a start limit and stop the path unit.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+# Root, because it replaces /usr/local/bin/sensorsd and restarts the service. What it does is
+# fixed in the script; the request is only a file's name.
+ExecStart=/usr/local/sbin/sensorsd-update --requested
+# A slow download and both health waits fit well inside this.
+TimeoutStartSec=1800
+PrivateTmp=yes
+ProtectHome=yes
