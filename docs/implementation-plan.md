@@ -159,6 +159,7 @@ For bring-up and the core track to check:
 - **The fake bus answers as the datasheets say**, not as the hardware has been seen to. Correct its replies and timings from 1.5.
 - **Temperature during EC calibration.** With an RTD configured, every round sends `T,<°C>` to the EC circuit, also between calibration steps, which [EC calibration](https://github.com/seedypod/sensors/blob/dev/knowledge/calibration/ec.md) says not to do. Fix it in `crates/sensorsd/src/probes.rs` before fitting an RTD.
 - **The display's rotation, offsets and pin labels** come from Adafruit's drivers and are unverified: the list is in [Display wiring](hardware/display.md#to-check-on-the-real-panel).
+- **The SSH login banner** has run over a real `sshd` in Debian containers, not on the Pi: check an interactive login, `ssh host true`, the `wifi` and `power` lines and how long a login takes ([SSH login banner](login-banner.md#not-checked-on-the-box)).
 - **What core's C.2 has to match** (request body, the `refused` reply, status codes) is in the module doc of `crates/sensorsd/src/publish/seedypod.rs`.
 - **Suspect readings stay on the box.** A reading taken with the clock not synchronised, out of the probe's range, or uncompensated with an RTD configured is kept in the local history and shown locally, but the seedypod publisher doesn't send it. A box whose clock never syncs sends seedypod nothing.
 
