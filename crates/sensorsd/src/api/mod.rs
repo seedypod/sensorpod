@@ -31,6 +31,7 @@ mod calibration;
 mod error;
 mod health;
 mod history;
+mod live;
 mod page;
 mod readings;
 #[cfg(test)]
@@ -128,6 +129,7 @@ pub struct ApiState {
     /// How many points each circuit held when it was last asked, so the
     /// readings can say whether a probe is calibrated without asking it.
     cal_points: Arc<std::sync::Mutex<std::collections::HashMap<SensorKind, u8>>>,
+    live: Arc<std::sync::Mutex<live::Live>>,
     interval: Duration,
     started: Instant,
     bus: Arc<Mutex<()>>,
@@ -152,6 +154,7 @@ impl ApiState {
             name: config.name.as_deref().map(Arc::from),
             targets: config.targets,
             cal_points: Arc::default(),
+            live: Arc::default(),
             interval: config.interval(),
             started: Instant::now(),
             bus: Arc::default(),
@@ -229,6 +232,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/readings", get(readings::current))
         .route("/readings/{sensor}", get(readings::one))
         .route("/readings/{sensor}/read", post(readings::read_now))
+        .route("/readings/{sensor}/live", post(live::watch))
         .route("/history/{sensor}", get(history::raw))
         .route("/history/{sensor}/buckets", get(history::buckets))
         .route("/calibration", get(calibration::all))

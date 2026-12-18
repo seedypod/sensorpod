@@ -550,7 +550,7 @@ async fn ph_calibrates_mid_low_high_and_records_each() {
     assert_eq!(mid["points"], 1);
     assert_eq!(
         mid["recorded"],
-        json!({"point": "mid", "at": "2026-12-17T09:00:00Z"})
+        json!({"point": "mid", "at": "2026-12-17T09:00:00Z", "reference": 7.0, "reading": null})
     );
     assert_eq!(mid["warnings"], json!([]));
     let (status, low) = b.post("/api/calibration/ph/low", r#"{"reference": 4.01}"#).await;
@@ -570,11 +570,17 @@ async fn ph_calibrates_mid_low_high_and_records_each() {
             "recalibrate_after_days": 365,
             "error": null,
             "log": [
-                {"point": "high", "at": "2026-12-17T09:00:00Z"},
-                {"point": "low", "at": "2026-12-17T09:00:00Z"},
-                {"point": "mid", "at": "2026-12-17T09:00:00Z"},
+                {"point": "high", "at": "2026-12-17T09:00:00Z", "reference": 10.0, "reading": null},
+                {"point": "low", "at": "2026-12-17T09:00:00Z", "reference": 4.01, "reading": null},
+                {"point": "mid", "at": "2026-12-17T09:00:00Z", "reference": 7.0, "reading": null},
             ],
-            "recorded": {"point": "high", "at": "2026-12-17T09:00:00Z"},
+            "record": [
+                {"point": "mid", "at": "2026-12-17T09:00:00Z", "reference": 7.0, "reading": null},
+                {"point": "low", "at": "2026-12-17T09:00:00Z", "reference": 4.01, "reading": null},
+                {"point": "high", "at": "2026-12-17T09:00:00Z", "reference": 10.0, "reading": null},
+            ],
+            "earlier": [],
+            "recorded": {"point": "high", "at": "2026-12-17T09:00:00Z", "reference": 10.0, "reading": null},
             "warnings": [],
         })
     );
@@ -833,8 +839,177 @@ async fn calibration_status_joins_the_circuit_with_the_box_record() {
     assert_eq!(one["points"], 0);
     assert_eq!(
         one["log"],
-        json!([{"point": "mid", "at": "2025-11-12T09:00:00Z"}])
+        json!([{"point": "mid", "at": "2025-11-12T09:00:00Z", "reference": null, "reading": null}])
     );
+}
+
+/// Ask to watch `sensor` until the box has at least `want` samples of it.
+async fn watched(b: &Box, sensor: &str, want: usize) -> Value {
+    let patience = std::time::Instant::now();
+    loop {
+        let (status, body) = b.post(&format!("/api/readings/{sensor}/live"), "").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        if body["samples"].as_array().unwrap().len() >= want {
+            return body;
+        }
+        assert!(patience.elapsed() < Duration::from_secs(10), "no samples: {body}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn reads(b: &Box, address: u16) -> usize {
+    let commands = b.bus.commands();
+    commands.iter().filter(|(a, c)| *a == address && c == "R").count()
+}
+
+#[tokio::test]
+async fn a_watched_probe_is_read_by_the_box_and_every_request_is_answered_from_what_it_holds() {
+    let b = the_box();
+    b.bus.set_value(PH, 7.03);
+    let (status, first) = b.post("/api/readings/ph/live", "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["samples"], json!([]));
+    assert_eq!(
+        (&first["sensor"], &first["unit"], &first["window_s"]),
+        (&json!("ph"), &json!("pH"), &json!(30))
+    );
+
+    let body = watched(&b, "ph", 3).await;
+    assert!(
+        body["samples"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["value"] == 7.03),
+        "{body}"
+    );
+    assert_eq!(body["error"], Value::Null);
+    assert_eq!(reads(&b, EC), 0, "only the watched probe is read");
+
+    // A burst of requests costs the bus nothing: the reads are the watcher's own.
+    let before = reads(&b, PH);
+    for _ in 0..50 {
+        b.post("/api/readings/ph/live", "").await;
+    }
+    assert!(
+        reads(&b, PH) <= before + 2,
+        "{} reads for 50 requests",
+        reads(&b, PH) - before
+    );
+
+    // The reading loop's round gets its turn between two of the watcher's reads.
+    let round = tokio::time::timeout(Duration::from_secs(5), b.state.probes.read_all()).await;
+    assert_eq!(round.expect("the round was starved").len(), 2);
+
+    // Watching the other probe ends this watch.
+    watched(&b, "ec", 1).await;
+    let ph_reads = reads(&b, PH);
+    watched(&b, "ec", 3).await;
+    assert!(reads(&b, PH) <= ph_reads + 1);
+
+    // It is a write as far as the guards go, and a probe has to exist.
+    let (status, _) = b.get("/api/readings/ph/live").await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    let (status, _) = b.post("/api/readings/orp/live", "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_watch_nobody_asks_after_stops_by_itself() {
+    // The bus answers on a thread of its own, so wait on what it has done, not on the paused clock.
+    async fn until(mut done: impl FnMut() -> bool) {
+        let patience = std::time::Instant::now();
+        while !done() {
+            assert!(patience.elapsed() < Duration::from_secs(10), "nothing happened");
+            tokio::task::yield_now().await;
+        }
+    }
+    let b = the_box();
+    let watching = |b: &Box| b.state.live.lock().unwrap().is_watching();
+    b.post("/api/readings/ph/live", "").await;
+    until(|| reads(&b, PH) > 0).await;
+    assert!(watching(&b));
+
+    // Past the idle time, in steps: the watcher takes a breath of the paused clock between reads.
+    let patience = std::time::Instant::now();
+    while watching(&b) {
+        assert!(patience.elapsed() < Duration::from_secs(10), "still watching");
+        tokio::time::advance(Duration::from_millis(500)).await;
+    }
+    let stopped = reads(&b, PH);
+    tokio::time::advance(Duration::from_secs(60)).await;
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(reads(&b, PH), stopped, "still reading with nobody watching");
+    // And starts afresh, with nothing left over from before.
+    let (_, again) = b.post("/api/readings/ph/live", "").await;
+    assert_eq!(again["samples"], json!([]));
+}
+
+#[tokio::test]
+async fn a_watched_probe_that_stops_answering_says_so() {
+    let b = the_box();
+    watched(&b, "ph", 1).await;
+    b.bus.set_offline(PH, true);
+    let patience = std::time::Instant::now();
+    loop {
+        let (_, body) = b.post("/api/readings/ph/live", "").await;
+        if body["error"].is_string() {
+            assert!(
+                body["error"].as_str().unwrap().contains("isn't answering"),
+                "{body}"
+            );
+            assert_eq!(body["samples"], json!([]));
+            break;
+        }
+        assert!(patience.elapsed() < Duration::from_secs(10));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn the_record_holds_each_point_with_its_solution_and_what_the_probe_read_in_it() {
+    let b = the_box();
+    // An earlier calibration, begun over a year ago and since replaced.
+    b.history
+        .record_calibration(Ph, "mid", now() - TimeDelta::days(400))
+        .unwrap();
+    b.history
+        .record_calibration(Ph, "low", now() - TimeDelta::days(400))
+        .unwrap();
+
+    b.bus.set_value(PH, 7.12);
+    watched(&b, "ph", 2).await;
+    let mid = b.done("/api/calibration/ph/mid").await;
+    assert_eq!(
+        mid["recorded"],
+        json!({"point": "mid", "at": "2026-12-17T09:00:00Z", "reference": 7.0, "reading": 7.12})
+    );
+    assert_eq!(mid["record"], json!([mid["recorded"].clone()]));
+    assert_eq!(mid["earlier"], json!(["2025-11-12T09:00:00Z"]));
+
+    // Without a watch the point is recorded all the same, just without the reading.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    b.post("/api/readings/ec/live", "").await;
+    let (_, high) = b
+        .post("/api/calibration/ph/high", r#"{"reference": 10.01}"#)
+        .await;
+    let record = high["record"].as_array().unwrap();
+    assert_eq!(record.len(), 2);
+    assert_eq!(
+        (
+            &record[1]["point"],
+            &record[1]["reference"],
+            &record[1]["reading"]
+        ),
+        (&json!("high"), &json!(10.01), &Value::Null)
+    );
+
+    // Clearing ends that calibration: nothing is in force, and it joins the earlier ones.
+    let cleared = b.done("/api/calibration/ph/clear").await;
+    assert_eq!(cleared["record"], json!([]));
+    assert_eq!(cleared["earlier"].as_array().unwrap().len(), 2);
 }
 
 #[tokio::test(start_paused = true)]

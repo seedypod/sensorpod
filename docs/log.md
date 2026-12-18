@@ -2,6 +2,8 @@
 
 ## 2026-12-18
 
+- **Creation**: [ADR 0008](adr/0008-watching-a-probe.md) (proposed): one watcher on the box reads a probe back to back for the calibration wizard and answers every request from memory; calibration events keep the solution's value and the reading they were saved on.
+- **Update**: [Local API](api.md): `POST /api/readings/{sensor}/live`; `reference`, `reading`, `record` and `earlier` in calibration replies. [Implementation plan](implementation-plan.md): 7.5 done.
 - **Update**: [Local API](api.md), the page's files: one chart layout drawn by a three.js or an SVG renderer, when each is used, and how often the Readings view asks the box. [Implementation plan](implementation-plan.md): 7.3 and 7.4 done.
 - **Creation**: [ADR 0007](adr/0007-what-the-page-is-told.md) (proposed): status, the reason a reading is suspect, calibrated state (one point counts), target ranges and the interval over time are decided on the box and served additively by the API.
 - **Update**: [Local API](api.md) and [Configuration](configuration.md): `flag`, `calibrated`, `target` and `position` on readings; `intervals` and good-only bucket statistics in history; `name` and `[targets]` in the config. [Implementation plan](implementation-plan.md) gains Phase 7, the page rebuild.

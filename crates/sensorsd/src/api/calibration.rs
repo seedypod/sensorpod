@@ -87,10 +87,55 @@ struct SlopeView {
     health: Option<&'static str>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 struct Event {
     point: String,
     at: DateTime<Utc>,
+    /// The solution's value, in the sensor's unit; `null` where a point takes none.
+    reference: Option<f64>,
+    /// What the probe read in it just before the point was stored.
+    reading: Option<f64>,
+}
+
+impl From<Calibration> for Event {
+    fn from(c: Calibration) -> Self {
+        Self {
+            point: c.point,
+            at: c.at,
+            reference: c.reference,
+            reading: c.reading,
+        }
+    }
+}
+
+/// How many earlier calibrations a reply lists.
+const EARLIER_SHOWN: usize = 10;
+
+/// The calibration the box believes the circuit holds, point by point in the
+/// order they are done, and when each calibration before it was begun; both
+/// read off this sensor's log, newest first. A pH mid point or an EC dry point
+/// begins a calibration; a clear ends one.
+fn record(sensor: SensorKind, log: &[Calibration]) -> (Vec<Event>, Vec<DateTime<Utc>>) {
+    let order: [&str; 3] = match sensor {
+        SensorKind::Ph => ["mid", "low", "high"],
+        _ => ["dry", "low", "high"],
+    };
+    let (mut current, mut earlier): (Vec<Event>, Vec<DateTime<Utc>>) = (Vec::new(), Vec::new());
+    for entry in log.iter().rev() {
+        let point = entry.point.as_str();
+        if point == "clear" || point == RESET || point == order[0] {
+            earlier.extend(current.first().map(|first| first.at));
+            current.clear();
+        }
+        if order.contains(&point) {
+            current.retain(|held| held.point != point);
+            current.push(entry.clone().into());
+        }
+    }
+    current.sort_by_key(|event| order.iter().position(|p| *p == event.point));
+    earlier.reverse();
+    earlier.truncate(EARLIER_SHOWN);
+    (current, earlier)
 }
 
 #[derive(Serialize)]
@@ -109,6 +154,11 @@ pub(super) struct Status {
     error: Option<String>,
     /// This sensor's calibration events, newest first.
     log: Vec<Event>,
+    /// The points of the calibration in force, as the box recorded them, in
+    /// the order they are done. The circuit's own count is `points`.
+    record: Vec<Event>,
+    /// When each calibration before this one was begun, newest first.
+    earlier: Vec<DateTime<Utc>>,
 }
 
 #[derive(Serialize)]
@@ -160,6 +210,7 @@ impl ApiState {
             .map_err(ApiError::history)?
             .remove(&sensor)
             .filter(|_| !unsettled);
+        let (record, earlier) = record(sensor, &log);
         let (circuit, error) = match circuit {
             Ok(status) => (Some(status), None),
             Err(e) => (None, Some(e.message)),
@@ -177,11 +228,10 @@ impl ApiState {
                 .into_iter()
                 .filter(|c| c.point != RESET)
                 .take(LOG_SHOWN)
-                .map(|c| Event {
-                    point: c.point,
-                    at: c.at,
-                })
+                .map(Event::from)
                 .collect(),
+            record,
+            earlier,
         })
     }
 
@@ -423,6 +473,18 @@ async fn store(
             })?;
     }
 
+    // What the probe said of the solution before the point changes what it says: the
+    // wizard's last live sample. Nothing more is asked of the circuit for it.
+    let reading = match point {
+        CalPoint::Clear => None,
+        _ => state.just_read(sensor),
+    };
+    let reference = match point {
+        CalPoint::PhMid(v) | CalPoint::PhLow(v) | CalPoint::PhHigh(v) => Some(v),
+        CalPoint::EcLow(v) | CalPoint::EcHigh(v) => Some(v),
+        CalPoint::EcDry | CalPoint::Clear => None,
+    };
+
     let mut warnings = Vec::new();
     let after = match state.probes.calibrate(sensor, point).await {
         Ok(after) => {
@@ -477,7 +539,10 @@ async fn store(
                 .to_owned(),
         );
     }
-    if let Err(e) = state.history.record_calibration(sensor, &name, at) {
+    if let Err(e) = state
+        .history
+        .record_calibration_point(sensor, &name, at, reference, reading)
+    {
         tracing::error!(
             sensor = sensor.as_str(),
             point = name,
@@ -496,7 +561,12 @@ async fn store(
     );
     Ok(Calibrated {
         status: state.calibration_status(sensor, Ok(after))?,
-        recorded: Event { point: name, at },
+        recorded: Event {
+            point: name,
+            at,
+            reference,
+            reading,
+        },
         warnings,
     })
 }

@@ -79,6 +79,7 @@ daemon starts.
 | `GET` | `/api/readings` | Where every probe stands now |
 | `GET` | `/api/readings/{sensor}` | One probe's entry from the above |
 | `POST` | `/api/readings/{sensor}/read` | Read one probe now; nothing is stored |
+| `POST` | `/api/readings/{sensor}/live` | Watch one probe: the last 30 s of back-to-back readings, for calibration |
 | `GET` | `/api/history/{sensor}` | Raw readings in a time span |
 | `GET` | `/api/history/{sensor}/buckets` | The span reduced to mean, min and max per bucket |
 | `GET` | `/api/calibration` | Calibration state of every calibrated probe |
@@ -174,6 +175,35 @@ to the circuit first. Takes about a second.
 ```
 
 Errors: `404`, `409 busy`, `502`/`503 probe_unavailable`.
+
+### `POST /api/readings/{sensor}/live`
+
+Watches one probe, for the calibration wizard
+([ADR 0008](adr/0008-watching-a-probe.md)). No body. While anyone has asked
+within the last five seconds, the box reads that probe back to back and
+keeps the last 30 seconds of samples; every request is answered at once
+from what it holds and never waits on the bus. Poll it once a second.
+
+```json
+{
+  "sensor": "ph", "unit": "pH", "now": "2026-12-18T21:06:20.512Z", "window_s": 30,
+  "samples": [
+    {"value": 7.03, "ts": "2026-12-18T21:06:18.604Z"},
+    {"value": 7.02, "ts": "2026-12-18T21:06:19.507Z"}
+  ],
+  "error": null
+}
+```
+
+`samples` are oldest first and empty on the first request, before a read
+has answered. If the circuit stops answering, `error` says why and `samples`
+is emptied. One probe is watched at a time: asking for another ends the
+first watch. Samples aren't stored or published, but watching marks the
+probe as handled, so the regular readings taken meanwhile and for five
+minutes after are `suspect` with `flag: "calibration"`. It is a `POST` so
+that a page from elsewhere can't start it.
+
+Errors: `404`.
 
 ## History
 
@@ -277,7 +307,9 @@ per calibrated probe; `/api/calibration/{sensor}` returns that one object:
   "age_days": 0,
   "recalibrate_after_days": 365,
   "error": null,
-  "log": [{"point": "mid", "at": "2026-12-18T07:19:09.547Z"}]
+  "log": [{"point": "mid", "at": "2026-12-18T07:19:09.547Z", "reference": 7.0, "reading": 7.12}],
+  "record": [{"point": "mid", "at": "2026-12-18T07:19:09.547Z", "reference": 7.0, "reading": 7.12}],
+  "earlier": ["2025-11-12T09:00:00Z"]
 }
 ```
 
@@ -289,7 +321,9 @@ per calibrated probe; `/api/calibration/{sensor}` returns that one object:
 | `last_calibrated`, `age_days` | From the box's record; `null` if never calibrated, cleared since, or (EC) a dry point or a clear was sent and the box has no record that it finished |
 | `recalibrate_after_days` | 365 for pH; `null` for EC, which has no schedule |
 | `error` | Why the circuit's side is missing (it didn't answer, or the probes were busy). The request still succeeds with what the box itself knows |
-| `log` | This sensor's last 20 calibration events, newest first |
+| `log` | This sensor's last 20 calibration events, newest first. `reference` is the solution's value in the sensor's unit (`null` for `dry` and `clear`, and for events recorded before the box kept it); `reading` is what the probe read just before the point was stored, taken from the [live watch](#post-apireadingssensorlive) if one was running, else `null` |
+| `record` | The calibration in force as the box recorded it: its points in the order they are done (`mid`, `low`, `high`; `dry`, `low`, `high`), each as in `log`. A pH `mid` or an EC `dry` begins a new one; a `clear` leaves it empty. `points` is the circuit's own count and can differ, for a circuit calibrated elsewhere |
+| `earlier` | When each earlier calibration was begun, newest first, ten at most |
 
 ### `POST /api/calibration/{sensor}/{point}`
 
@@ -333,8 +367,10 @@ warnings:
   "slope": {"acid_pct": 99.7, "base_pct": 100.3, "zero_mv": -0.89, "health": "good"},
   "last_calibrated": "2026-12-18T07:19:09.547Z", "age_days": 0, "recalibrate_after_days": 365,
   "error": null,
-  "log": [{"point": "mid", "at": "2026-12-18T07:19:09.547Z"}],
-  "recorded": {"point": "mid", "at": "2026-12-18T07:19:09.547Z"},
+  "log": [{"point": "mid", "at": "2026-12-18T07:19:09.547Z", "reference": 7.0, "reading": 7.12}],
+  "record": [{"point": "mid", "at": "2026-12-18T07:19:09.547Z", "reference": 7.0, "reading": 7.12}],
+  "earlier": [],
+  "recorded": {"point": "mid", "at": "2026-12-18T07:19:09.547Z", "reference": 7.0, "reading": 7.12},
   "warnings": []
 }
 ```

@@ -9,3 +9,4 @@ Format follows [seedypod/core](https://github.com/seedypod/core/tree/dev/docs/ad
 - [0005 Readings, calibration and publishing](0005-readings-and-publishing.md) — proposed
 - [0006 Display and calibration input](0006-display-and-calibration-input.md) — proposed
 - [0007 What the box says about a reading](0007-what-the-page-is-told.md) — proposed
+- [0008 Watching a probe during calibration](0008-watching-a-probe.md) — proposed
