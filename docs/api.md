@@ -1,7 +1,7 @@
 ---
 type: "API reference"
 title: "Local API"
-description: "The JSON API sensorsd serves on the LAN: current readings, history, calibration and health, with each route's parameters, response shape, status codes and errors, the calibration order rules and the cross-origin guard."
+description: "The JSON API sensorsd serves on the LAN: current readings, history, calibration and health, with each route's parameters, response shape, status codes and errors, the calibration order rules, and the cross-origin and Host guards."
 status: "draft"
 generated: {"by": "claude/fable-5.2", "at": "2026-12-18T07:25:00+00:00"}
 sources: [{"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/mod.rs", "title": "crates/sensorsd/src/api/mod.rs: router, trust model, cross-origin guard"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/readings.rs", "title": "crates/sensorsd/src/api/readings.rs: current readings and read-now"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/history.rs", "title": "crates/sensorsd/src/api/history.rs: raw and bucketed history"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/calibration.rs", "title": "crates/sensorsd/src/api/calibration.rs: calibration status, points and order rules"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/health.rs", "title": "crates/sensorsd/src/api/health.rs: health"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/error.rs", "title": "crates/sensorsd/src/api/error.rs: error codes and statuses"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/tests.rs", "title": "crates/sensorsd/src/api/tests.rs: the behaviour the tests pin"}, {"resource": "./adr/0005-readings-and-publishing.md", "title": "ADR 0005: Readings, calibration and publishing"}]
@@ -23,7 +23,11 @@ what the page itself uses.
 There is no authentication. Anyone who can reach the box on the LAN can read
 it and calibrate it. Don't expose the port beyond the LAN.
 
-What is kept out is other web pages:
+Two guards keep a web page from somewhere else, open in a browser on the
+LAN, from using the box behind its owner's back. Neither stops a person or a
+program on the LAN, which can send any headers it likes.
+
+**Cross-origin forms and fetches.**
 
 - Every `POST` must carry `Content-Type: application/json` (parameters such
   as `; charset=utf-8` are fine), even with an empty body. Without it the
@@ -32,6 +36,22 @@ What is kept out is other web pages:
 - No CORS headers are ever sent and `OPTIONS` is answered `405`, so the
   preflight fails.
 - The page is served with a Content-Security-Policy that forbids framing it.
+
+**DNS rebinding** (a page's own domain re-pointed at the box, so its
+requests count as same-origin). Every request, to the page and the API
+alike, must name the box in its `Host` header, with any port:
+
+- an IP address (`192.168.1.20`, `[fe80::1]`),
+- `localhost`,
+- the machine's hostname, or the hostname with `.local`,
+- a name listed in `allowed_hosts` under `[api]`
+  ([Configuration](configuration.md)): add the name there if you reach the
+  box by another DNS name or through a reverse proxy.
+
+Names are compared without regard to case or a trailing dot. Anything else,
+or a request with no usable `Host`, gets `421 unknown_host`, and the message
+lists the names the box answers to. The hostname is read once, when the
+daemon starts.
 
 ## Conventions
 
@@ -76,7 +96,8 @@ person:
 | 409 | `busy` | Another request has held the probes for more than 10 s; try again |
 | 409 | `out_of_order` | A calibration point asked for before the one it depends on |
 | 415 | `unsupported_media_type` | A `POST` without `Content-Type: application/json` |
-| 500 | `history_failed` | The box couldn't read its history database |
+| 421 | `unknown_host` | The request's `Host` isn't a name the box goes by ([Trust](#trust)) |
+| 500 | `history_failed` | The box couldn't read its history database, or couldn't write to its calibration log before an EC `dry` or `clear` (nothing was sent to the circuit) |
 | 500 | `internal` | A calibration step stopped unexpectedly; check the calibration state |
 | 502 | `probe_unavailable` | The circuit didn't answer, or gave an answer the box can't use |
 | 503 | `probe_unavailable` | The circuit was still busy, or the daemon has stopped talking to its probes; waiting can help |
@@ -141,7 +162,10 @@ Both routes take the same span, `from <= ts < to`:
 | `last` | `24h` | A whole number of minutes, hours or days: `90m`, `24h`, `7d`. Measured on the box's clock |
 
 `from` must be before `to`. Anything unusable is `400 bad_request` with a
-message that says what to send.
+message that says what to send. Readings are kept to the millisecond, so a
+bound given more finely is moved up to the next whole millisecond, which
+selects the same readings; the response's `from` and `to` are the bounds
+used.
 
 ### `GET /api/history/{sensor}`
 
@@ -155,7 +179,7 @@ Raw readings, oldest first.
 {
   "sensor": "ph", "unit": "pH",
   "from": "2026-12-18T06:19:04.956410Z", "to": "2026-12-18T07:19:04.956410Z",
-  "limit": 2, "truncated": false,
+  "limit": 2, "truncated": false, "next_from": null,
   "readings": [
     {"value": 6.0, "ts": "2026-12-18T07:18:55.891Z", "quality": "good"},
     {"value": 6.0, "ts": "2026-12-18T07:19:00.892Z", "quality": "good"}
@@ -164,8 +188,9 @@ Raw readings, oldest first.
 ```
 
 `truncated: true` means the span holds more than `limit` readings and these
-are the oldest; ask again with `from` set to the last `ts` for the rest
-(that reading comes back again, since `from` is inclusive).
+are the oldest. `next_from` is then the last `ts` plus one millisecond: ask
+again with `from` set to it, and the same `to`, for the next page, until
+`truncated` is `false`. Otherwise `next_from` is `null`.
 
 ### `GET /api/history/{sensor}/buckets`
 
@@ -187,7 +212,9 @@ The span cut into equal buckets, for charts.
 ```
 
 Oldest first. A bucket with no readings is left out. `count` includes
-suspect readings; `suspect` says how many of them there were.
+suspect readings; `suspect` says how many of them there were. `bucket_s` is
+the width the span was actually cut into: `to - from` over `buckets`,
+rounded up to a whole millisecond.
 
 ## Calibration
 
@@ -221,7 +248,7 @@ per calibrated probe; `/api/calibration/{sensor}` returns that one object:
 | `points` | Points the circuit holds (`Cal,?`); `null` when it didn't answer |
 | `max_points` | What a full calibration reports: 3 for pH; 2 for EC (dry, low and high) |
 | `slope` | pH only (`Slope,?`); `null` for EC and on firmware without the command. `health` is `good` when both sides are at 90 % or more and the zero offset is within ±15 mV, `check` otherwise, `null` with no points |
-| `last_calibrated`, `age_days` | From the box's record; `null` if never calibrated, or cleared since |
+| `last_calibrated`, `age_days` | From the box's record; `null` if never calibrated, cleared since, or (EC) a dry point or a clear was sent and the box has no record that it finished |
 | `recalibrate_after_days` | 365 for pH; `null` for EC, which has no schedule |
 | `error` | Why the circuit's side is missing (it didn't answer, or the probes were busy). The request still succeeds with what the box itself knows |
 | `log` | This sensor's last 20 calibration events, newest first |
@@ -238,8 +265,8 @@ solution. Unknown fields are refused.
 | `ph` | `low` | 4.00; 1 to 6 | Needs at least one point on the circuit |
 | `ph` | `high` | 10.00; 8 to 13 | Needs at least one point on the circuit |
 | `ec` | `dry` | none | First, probe dry and in air |
-| `ec` | `low` | 12.88; above 0, at most 200 mS/cm | Needs a dry point since the last clear |
-| `ec` | `high` | 80; above 0, at most 200 mS/cm | Needs a dry and then a low point since the last clear |
+| `ec` | `low` | 12.88; above 0, at most 200 mS/cm | Needs a recorded dry point since the last clear |
+| `ec` | `high` | 80; above 0, at most 200 mS/cm | Needs a recorded low point since the last dry point |
 | either | `clear` | none | Deletes the calibration |
 
 Breaking an order rule is `409 out_of_order`. The pH rule is checked against
@@ -247,6 +274,17 @@ the circuit's own point count. The EC circuit doesn't report a dry or a low
 point, so its rules are checked against the box's calibration log: an EC
 circuit calibrated elsewhere has to be taken through dry, low and high again
 here.
+
+That log has to stay true when a step goes wrong. Before an EC `dry` or
+`clear` is sent to the circuit, the box notes in its log that the
+calibration is starting over; from then on the earlier dry and low points
+count for nothing, even if the reply is lost or the step can't be recorded
+afterwards. If the note itself can't be written, the step is refused with
+`500 history_failed` and the circuit isn't touched. So an EC `low` or `high`
+can come back `out_of_order` although the step before it was done: the
+message says the box has no record of it, and
+[`/api/health`](#health) says whether the history is working. Do the earlier
+step again. The note isn't listed in `log`.
 
 A success is the status object above, plus what was recorded and any
 warnings:
@@ -265,7 +303,10 @@ warnings:
 
 `warnings` says what's worth knowing on a step that worked: a new mid point
 has just cleared low and high; the circuit stored the point but its first
-reply was lost; the point is stored but the box couldn't record when.
+reply was lost; the point is stored but the box couldn't record when; the
+box's clock hasn't been set from the network since it started
+(`clock_synchronized` in [health](#health)), so the recorded time may be
+wrong.
 
 If the circuit goes quiet after the point was sent, the box asks it again.
 When the point count proves the point went in, the step succeeds with a
@@ -277,7 +318,8 @@ The step runs to completion on the box even if the client disconnects.
 
 Errors: `400` (reference out of range, a reference where none is taken, bad
 JSON), `404` (no such sensor or point), `409 busy`, `409 out_of_order`,
-`502`/`503 probe_unavailable`, `unconfirmed`.
+`500 history_failed` (EC `dry` and `clear` only), `502`/`503
+probe_unavailable`, `unconfirmed`.
 
 ## Health
 

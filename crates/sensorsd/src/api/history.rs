@@ -1,7 +1,8 @@
 //! A sensor's past: raw readings for whoever wants the data, and buckets
 //! (mean, min, max) for charts.
 //!
-//! Both take the same time span, `from <= ts < to`. `to` defaults to now and
+//! Both take the same time span, `from <= ts < to`, and report it as the
+//! history keeps time, to the millisecond. `to` defaults to now and
 //! `from` to `last` before `to`; `last` is a length such as `90m`, `24h` or
 //! `7d` and defaults to `24h`. `last` is measured on the box's clock, so a
 //! phone whose clock disagrees with the box still gets "the last day".
@@ -46,8 +47,10 @@ pub(super) struct Raw {
     to: DateTime<Utc>,
     limit: usize,
     /// More readings in the span than `limit`: these are the oldest, ask
-    /// again from the last `ts` for the rest.
+    /// again from `next_from` for the rest.
     truncated: bool,
+    /// Just past the last reading returned; `null` unless `truncated`.
+    next_from: Option<DateTime<Utc>>,
     readings: Vec<Point>,
 }
 
@@ -112,6 +115,13 @@ fn count(name: &str, text: Option<&str>, default: usize, max: usize) -> Result<u
         })
 }
 
+/// The first whole millisecond at or after `t`. Readings are kept to the
+/// millisecond, so as a bound this selects exactly what `t` would.
+fn whole_ms(t: DateTime<Utc>) -> DateTime<Utc> {
+    let ms = t.timestamp_millis() + i64::from(t.timestamp_subsec_nanos() % 1_000_000 != 0);
+    DateTime::from_timestamp_millis(ms).unwrap_or(t)
+}
+
 impl Params {
     fn span(&self, now: DateTime<Utc>) -> Result<(DateTime<Utc>, DateTime<Utc>), ApiError> {
         let to = match &self.to {
@@ -127,6 +137,7 @@ impl Params {
                     ApiError::bad_request("last reaches back before any date the box can store")
                 })?,
         };
+        let (from, to) = (whole_ms(from), whole_ms(to));
         if from >= to {
             return Err(ApiError::bad_request(format!(
                 "from ({}) must be before to ({})",
@@ -152,6 +163,11 @@ pub(super) async fn raw(
     let mut readings = blocking(move || history.range(sensor, from, to, limit + 1)).await?;
     let truncated = readings.len() > limit;
     readings.truncate(limit);
+    // A sensor has one reading per round, so one millisecond on is past it.
+    let next_from = readings
+        .last()
+        .filter(|_| truncated)
+        .map(|last| last.ts + TimeDelta::milliseconds(1));
     Ok(Json(Raw {
         sensor,
         unit: sensor.unit(),
@@ -159,6 +175,7 @@ pub(super) async fn raw(
         to,
         limit,
         truncated,
+        next_from,
         readings: readings
             .into_iter()
             .map(|r| Point {
@@ -181,7 +198,7 @@ pub(super) async fn buckets(
     let wanted = count("buckets", params.buckets.as_deref(), DEFAULT_BUCKETS, MAX_BUCKETS)?;
     let history = state.history.clone();
     let buckets = blocking(move || history.buckets(sensor, from, to, wanted)).await?;
-    // The width `History::buckets` cuts the span into.
+    // The width `History::buckets` cuts the span into; `from` and `to` are whole milliseconds.
     let span_ms = (to - from).num_milliseconds();
     let width_ms = span_ms / wanted as i64 + i64::from(span_ms % wanted as i64 != 0);
     Ok(Json(Buckets {

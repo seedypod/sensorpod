@@ -56,6 +56,7 @@ directory, which the `sensorsd` user must be able to write.
 | Key | Type | Default | Valid | |
 |---|---|---|---|---|
 | `listen` | string | `"0.0.0.0:8080"` | an IP address and port | Where the local page and [API](api.md) listen. If it can't be bound, the daemon logs it and reads on without them |
+| `allowed_hosts` | list of strings | `[]` | host names, without scheme, port or path | Extra names the page and API answer to. The box always answers to its IP address, `localhost`, its hostname and `<hostname>.local`; a request under any other name gets `421` ([why](api.md#trust)). List the name here if you reach the box by another DNS name or through a reverse proxy |
 
 ### `[[probes]]`
 
