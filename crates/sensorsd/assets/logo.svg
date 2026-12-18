@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- Placeholder mark. This file is the page's whole logo slot: the sidebar, the phone's top line and the tab icon all load it. -->
+  <rect width="32" height="32" rx="8" fill="#8fb07a"/>
+  <path d="M16 6.5c4.3 4.8 7.4 8.7 7.4 12.9a7.4 7.4 0 0 1-14.8 0c0-4.2 3.1-8.1 7.4-12.9z" fill="none" stroke="#11100c" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

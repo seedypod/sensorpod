@@ -37,8 +37,8 @@ program on the LAN, which can send any headers it likes.
 - No CORS headers are ever sent and `OPTIONS` is answered `405`, so the
   preflight fails.
 - The page is served with a Content-Security-Policy that forbids framing it
-  and lets it load scripts, styles and fonts from the box alone, with nothing
-  inline.
+  and lets it load scripts, styles, fonts and pictures from the box alone, with
+  nothing inline.
 
 **DNS rebinding** (a page's own domain re-pointed at the box, so its
 requests count as same-origin). Every request, to the page and the API
@@ -375,7 +375,12 @@ A publisher entry:
 ## The page's files
 
 The page is static files built into the binary: `index.html`, a stylesheet,
-two scripts, three font files and three.js, which draws the charts. There is
+one script per view (`app.js` for the shell and Readings, `charts.js`,
+`calibrate.js`, `settings.js`, `api.js`, with what they share in `util.js`),
+`logo.svg`, three font files and three.js, which draws the charts.
+`logo.svg` is the page's whole logo slot: the mark beside the name (the
+sidebar on a wide screen, the top line on a phone) and the tab icon all load
+that one file, so replacing it replaces the logo everywhere. There is
 no build step, and nothing is fetched from anywhere but the box
 ([ADR 0004](adr/0004-software-stack.md)); what isn't ours is listed in
 [Third-party material](third-party.md).

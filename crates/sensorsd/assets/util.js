@@ -1,0 +1,123 @@
+// What every view of the page shares: the probes' names, small DOM and time
+// helpers, the one way to ask the box, and the page's state.
+
+export const SENSORS = {
+  ph: { name: "pH", short: "pH", circuit: "EZO-pH", probe: "pH probe", digits: 2, minSpan: 0.5, series: "--chart-ph" },
+  ec: { name: "Conductivity (EC)", short: "EC", circuit: "EZO-EC", probe: "Conductivity probe", digits: 2, minSpan: 0.2, series: "--chart-ec" },
+  water_temp: { name: "Water temperature", short: "Water", circuit: "EZO-RTD", probe: "Temperature probe", digits: 1, minSpan: 2, series: "--chart-water" },
+};
+export const meta = (sensor) => SENSORS[sensor] || { name: sensor, short: sensor, circuit: sensor, probe: sensor, digits: 2, minSpan: 1, series: "--lp-fg-2" };
+
+export const $ = (id) => document.getElementById(id);
+export function el(tag, props, ...kids) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === "class") node.className = v;
+    else if (k === "text") node.textContent = v;
+    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) node.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat(Infinity)) if (kid != null) node.append(kid);
+  return node;
+}
+export function sv(tag, attrs, text) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
+  if (text != null) node.textContent = text;
+  return node;
+}
+// A different shape per status, so it never rests on colour alone.
+export function icon(status) {
+  const svg = sv("svg", { viewBox: "0 0 16 16", "aria-hidden": "true", fill: "none", stroke: "currentColor",
+    "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round" });
+  const shapes = {
+    good: ["M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z", "M4.8 8.2l2.2 2.2l4.3-4.6"],
+    suspect: ["M8 2L14.8 14H1.2z", "M8 6.5v3.5", "M8 12v.2"],
+    stale: ["M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z", "M8 4.5V8l2.6 1.6"],
+    error: ["M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z", "M5.6 5.6l4.8 4.8", "M10.4 5.6l-4.8 4.8"],
+    waiting: ["M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z", "M5 8h.1", "M8 8h.1", "M11 8h.1"],
+  };
+  for (const d of shapes[status] || shapes.waiting) svg.append(sv("path", { d }));
+  return svg;
+}
+
+// A request the box doesn't answer in time counts as not reaching it. The
+// box itself gives up waiting for the probes after 10 s and says so.
+export const TIMEOUT_S = 20;
+export function giveUpAfter(seconds) {
+  if (typeof AbortSignal !== "undefined" && AbortSignal.timeout) return AbortSignal.timeout(seconds * 1000);
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), seconds * 1000);
+  return stop.signal;
+}
+export async function api(path, options, seconds) {
+  const unreachable = { network: true, message: "Can't reach the box." };
+  let response;
+  try {
+    response = await fetch(path, { ...options, signal: giveUpAfter(seconds || TIMEOUT_S) });
+  } catch (e) {
+    throw unreachable;
+  }
+  let body = null;
+  try { body = await response.json(); } catch (e) {
+    // Cut off mid-answer is out of reach too; anything else isn't JSON and is handled below.
+    if (e && (e.name === "TimeoutError" || e.name === "AbortError")) throw unreachable;
+  }
+  if (!response.ok || body == null) {
+    throw { status: response.status, code: body && body.error,
+      message: (body && body.message) || "The box gave an answer this page can't read (" + response.status + ")." };
+  }
+  return body;
+}
+export const post = (path, body, seconds) => api(path, {
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}),
+}, seconds);
+
+export function fmt(sensor, value) {
+  return value == null ? "–" : value.toFixed(meta(sensor).digits);
+}
+export function ago(seconds) {
+  if (seconds < 5) return "just now";
+  if (seconds < 90) return Math.round(seconds) + " s ago";
+  if (seconds < 5400) return Math.round(seconds / 60) + " min ago";
+  if (seconds < 129600) return Math.round(seconds / 3600) + " h ago";
+  return Math.round(seconds / 86400) + " days ago";
+}
+export function span(seconds) {
+  if (seconds < 90) return Math.max(1, Math.round(seconds)) + " s";
+  if (seconds < 5400) return Math.round(seconds / 60) + " min";
+  if (seconds < 129600) return Math.round(seconds / 3600) + " h";
+  return Math.round(seconds / 86400) + " days";
+}
+export function bytes(n) {
+  if (n < 1024) return n + " B";
+  if (n < 1048576) return (n / 1024).toFixed(0) + " kB";
+  return (n / 1048576).toFixed(1) + " MB";
+}
+export const day = (t) => new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+export const clock = (t) => new Date(t).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+export const date = (t) => new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+export const moment = (t) => date(t) + ", " + clock(t);
+
+export const TABS = ["readings", "calibration", "settings", "api"];
+export const state = { tab: "readings", range: "24h", cards: {}, readings: null, fetchedAt: 0, interval: 60, unitOf: {}, online: null,
+  asking: false, askedAt: 0, trends: 0, health: null, calibration: null, webgl: false };
+
+// How often the readings are asked for, in seconds: as often as the box
+// reads, within 2 to 10.
+export const period = () => Math.max(2, Math.min(10, state.interval));
+
+export const rowline = (label, value, hint, soft) => el("div", { class: "rowline" },
+  el("div", { class: "rowtext" }, label, hint ? el("p", { class: "hint", text: hint }) : null),
+  el("div", { class: "rowval" + (soft ? " soft" : "") }, value));
+
+export function panel(title, hint, ...rows) {
+  return el("section", { class: "card panel" },
+    el("div", { class: "panel-head" }, el("div", null, el("h2", { text: title }), hint ? el("p", { class: "hint", text: hint }) : null)), rows);
+}
+export const flag = (tone, words) => el("span", { class: "status" }, el("span", { class: "dot " + tone }), words);
+
+// One view telling the others that something they show has changed.
+const heard = {};
+export function on(name, fn) { (heard[name] || (heard[name] = [])).push(fn); }
+export function emit(name, ...args) { for (const fn of heard[name] || []) fn(...args); }

@@ -5,7 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
 <title>Water sensors</title>
-<link rel="icon" href="data:,">
+<!-- The logo slot: /assets/logo.svg is the tab icon and the mark beside the name. Replace that one file. -->
+<link rel="icon" type="image/svg+xml" href="/assets/logo.svg">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/vendor/fonts/hanken-grotesk-latin-wght-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/vendor/fonts/ibm-plex-mono-latin-400-normal.woff2">
 <link rel="stylesheet" href="/assets/app.css">
 <script type="module" src="/assets/app.js"></script>
 </head>
@@ -13,9 +16,7 @@
 <div class="shell">
   <aside class="side">
     <a class="brand" href="#readings">
-      <span class="mark" aria-hidden="true">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8c2.4 2.7 4.2 4.9 4.2 7.3a4.2 4.2 0 0 1-8.4 0c0-2.4 1.8-4.6 4.2-7.3z"/></svg>
-      </span>
+      <img class="logo" src="/assets/logo.svg" alt="" width="26" height="26">
       <span class="brand-text">
         <span class="brand-name">Water sensors</span>
         <span class="brand-host mono" id="host"></span>

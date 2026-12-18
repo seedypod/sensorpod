@@ -24,6 +24,9 @@
 }
 
 :root {
+  /* seedypod's names (core's web/src/globals.css) with this page's values. Where a value
+     differs from core's it is noted; the status tints and --lp-fg-3 were chosen for this
+     page so labels reach 4.5:1 on cards. Never put --lp-fg-3 text on --lp-ink-2. */
   --lp-ink-0: #11100c;
   --lp-ink-1: #17150f;
   --lp-ink-2: #25221a;
@@ -37,22 +40,26 @@
   --lp-line-grid: #1f1d16;
   --lp-fg-1: #efe8da;
   --lp-fg-2: #b8af9c;
-  --lp-fg-3: #847c6b;
-  --lp-green: oklch(0.76 0.08 140);
-  --lp-amber: oklch(0.82 0.11 85);
-  --lp-red: oklch(0.7 0.13 40);
-  --lp-link: oklch(0.78 0.08 140);
+  --lp-fg-3: #8f8775;
+  --lp-green: #a3c08f;
+  --lp-amber: #e0b25c;
+  --lp-red: #ec6a55;
+  --lp-link: #a3c08f;
   --lp-on-red: #1a0f0a;
+  --lp-on-green: #11100c;
+  --status-good-bg: #1c2416;
+  --status-good-border: #2c3a22;
+  --status-warn-bg: #2a2212;
   --status-warn-border: #3d3520;
-  --status-warn-bg: #2a2414;
-  --status-danger-border: #3d2519;
+  --status-danger-bg: #2e1914;
+  --status-danger-border: #4a281f;
   --chart-ph: #e8877a;
   --chart-ec: #8fb4c4;
   --chart-water: #6db3e3;
   --overlay: rgba(0, 0, 0, 0.62);
   --shadow-dialog: 0 24px 60px rgba(0, 0, 0, 0.35);
-  --font-sans: "Hanken Grotesk Variable", system-ui, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --font-sans: "Hanken Grotesk Variable", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   color-scheme: dark;
 }
 @media (prefers-color-scheme: light) {
@@ -70,14 +77,18 @@
     --lp-line-grid: #ece6d9;
     --lp-fg-1: #1c1a14;
     --lp-fg-2: #6b6455;
-    --lp-fg-3: #958c78;
-    --lp-green: oklch(0.55 0.09 140);
-    --lp-amber: oklch(0.6 0.12 75);
-    --lp-red: oklch(0.57 0.14 40);
-    --lp-link: oklch(0.5 0.09 140);
+    --lp-fg-3: #736b59;
+    --lp-green: #4f7a3a;
+    --lp-amber: #8a5a00;
+    --lp-red: #b23a2a;
+    --lp-link: #46702f;
     --lp-on-red: #fdfaf3;
+    --lp-on-green: #fdfaf3;
+    --status-good-bg: #e6eeda;
+    --status-good-border: #c9d9b4;
+    --status-warn-bg: #f4e6c4;
     --status-warn-border: #e6d6a8;
-    --status-warn-bg: #f8efd6;
+    --status-danger-bg: #f6dcd4;
     --status-danger-border: #ecc9b8;
     --chart-ph: #c94f40;
     --chart-ec: #3f7489;
@@ -105,7 +116,7 @@ svg { flex: none; }
 }
 .hint { font-size: 12px; line-height: 1.5; color: var(--lp-fg-3); text-wrap: pretty; }
 .hint code, .rowtext code { font-size: 11px; color: var(--lp-fg-2); }
-:focus-visible { outline: 2px solid var(--lp-fg-2); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--lp-fg-1); outline-offset: 2px; }
 
 /* ---- shell ---------------------------------------------------------------- */
 
@@ -116,11 +127,8 @@ svg { flex: none; }
   background: var(--lp-ink-1); border-right: 1px solid var(--lp-line-1);
 }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px; text-decoration: none; color: var(--lp-fg-1); }
-.mark {
-  width: 26px; height: 26px; border-radius: 7px; background: var(--lp-green); color: var(--lp-ink-0);
-  display: flex; align-items: center; justify-content: center;
-}
-.mark svg { width: 16px; height: 16px; }
+/* The logo slot: one file, /assets/logo.svg, also the tab icon. */
+.logo { width: 26px; height: 26px; border-radius: 7px; flex: none; display: block; }
 .brand-text { display: flex; flex-direction: column; min-width: 0; }
 .brand-name { font-weight: 600; letter-spacing: -.01em; font-size: 16px; line-height: 1.2; }
 .brand-host { font-size: 10px; color: var(--lp-fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -164,9 +172,9 @@ h1 { font-size: 24px; font-weight: 600; line-height: 1.3; }
 
 .banner, .notice {
   border-radius: 10px; padding: 10px 14px; font-size: 13px; line-height: 1.5;
-  border: 1px solid var(--status-danger-border); background: var(--lp-ink-1);
+  border: 1px solid var(--status-danger-border); background: var(--status-danger-bg);
 }
-.banner { max-width: 1100px; margin: 0 auto 16px; border-left: 3px solid var(--lp-red); }
+.banner { max-width: 1100px; margin: 0 auto 16px; }
 .notice { border-color: var(--status-warn-border); background: var(--status-warn-bg); }
 
 /* ---- controls --------------------------------------------------------------- */
