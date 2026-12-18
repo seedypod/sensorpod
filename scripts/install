@@ -1,0 +1,215 @@
+#!/usr/bin/env bash
+# seedypod sensors (sensorsd) installer for a Raspberry Pi on Raspberry Pi OS (64-bit).
+# Usage: curl -fsSL https://github.com/seedypod/sensors/releases/latest/download/install | sudo bash
+#        sudo scripts/install [--version vX.Y.Z] [--local ./sensorsd]
+#        sudo scripts/install --uninstall
+#
+# Downloads the sensorsd binary from a GitHub release of seedypod/sensors and checks
+# its SHA-256, installs it to /usr/local/bin, creates the `sensorsd` service user in
+# the i2c, spi and gpio groups, writes /etc/sensorsd/config.toml if there isn't one,
+# enables I²C, and installs and starts sensorsd.service. Re-running upgrades the
+# binary and restarts the service; the config and the history are left alone.
+#   --version vX.Y.Z  that release instead of the latest (or SENSORSD_VERSION=vX.Y.Z)
+#   --local <path>    install a binary already on this Pi, such as a dev build
+#   --uninstall       remove the service and the binary; the config and history stay
+set -euo pipefail
+
+REPO="https://github.com/seedypod/sensors"
+ASSET="sensorsd-aarch64-unknown-linux-gnu"
+BIN="/usr/local/bin/sensorsd"
+CONF_DIR="/etc/sensorsd"
+CONF="$CONF_DIR/config.toml"
+DATA_DIR="/var/lib/sensorsd"
+UNIT="/etc/systemd/system/sensorsd.service"
+MODULES_CONF="/etc/modules-load.d/sensorsd.conf"
+SVC_USER="sensorsd"
+# scripts/build-release fills this in on a release's copy, so that copy installs its own release.
+STAMPED_VERSION=""
+
+step() { printf '→ %s\n' "$*"; }
+ok() { printf '✓ %s\n' "$*"; }
+warn() { printf '⚠ %s\n' "$*" >&2; }
+die() { printf '✗ %s\n' "$*" >&2; exit 1; }
+
+# Piped from curl there's no file to read the header from.
+usage() {
+  if [ -f "$0" ]; then sed -n '2,14s/^# \{0,1\}//p' "$0"; else echo "See $REPO/blob/main/scripts/install"; fi
+}
+
+# Without systemd (a container, a chroot) the files still go in place.
+have_systemd() { [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; }
+
+fetch() {
+  curl -fsSL --retry 3 -o "$2" "$RELEASE_URL/$1" || die "couldn't download $RELEASE_URL/$1"
+}
+
+# A file from packaging/: the clone this script sits in, else the release.
+packaged() {
+  if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/../packaging/$1" ]; then
+    printf '%s\n' "$SCRIPT_DIR/../packaging/$1"
+  else
+    fetch "$1" "$TMP/$1"
+    printf '%s\n' "$TMP/$1"
+  fi
+}
+
+# Sets BIN_SRC to a binary that's safe to install: --local's, or the release's once its SHA-256 matches.
+stage_binary() {
+  if [ -n "$LOCAL" ]; then
+    [ -f "$LOCAL" ] || die "--local $LOCAL: no such file"
+    step "installing $LOCAL"
+    BIN_SRC="$LOCAL"
+    return 0
+  fi
+  [ "$(uname -m)" = aarch64 ] \
+    || die "releases are built for 64-bit Raspberry Pi OS (aarch64); this is $(uname -m). Build it here and use --local."
+  step "downloading sensorsd ($VERSION)"
+  fetch "$ASSET" "$TMP/$ASSET"
+  fetch "$ASSET.sha256" "$TMP/$ASSET.sha256"
+  (cd "$TMP" && sha256sum -c --status "$ASSET.sha256") \
+    || die "sensorsd doesn't match its SHA-256; nothing was installed"
+  ok "SHA-256 matches"
+  BIN_SRC="$TMP/$ASSET"
+}
+
+# The groups exist on Raspberry Pi OS; elsewhere they're made so the unit can start.
+create_user() {
+  local group
+  for group in i2c spi gpio; do
+    getent group "$group" >/dev/null || groupadd --system "$group"
+  done
+  if id "$SVC_USER" >/dev/null 2>&1; then
+    usermod -a -G i2c,spi,gpio "$SVC_USER"
+  else
+    useradd --system --user-group --no-create-home --home-dir "$DATA_DIR" \
+      --shell /usr/sbin/nologin --groups i2c,spi,gpio "$SVC_USER"
+    step "created the $SVC_USER user"
+  fi
+}
+
+# 0640 root:sensorsd, because it holds the publisher's token.
+write_config() {
+  install -d -m 0755 "$CONF_DIR"
+  install -d -m 0750 -o "$SVC_USER" -g "$SVC_USER" "$DATA_DIR"
+  local example
+  if [ -e "$CONF" ]; then
+    step "$CONF is yours; left as it is"
+  else
+    example="$(packaged config.example.toml)"
+    install -m 0640 -o root -g "$SVC_USER" "$example" "$CONF"
+    step "wrote $CONF"
+  fi
+}
+
+REBOOT=0
+enable_i2c() {
+  if command -v raspi-config >/dev/null 2>&1; then
+    # get_i2c prints 0 when it's on.
+    if [ "$(raspi-config nonint get_i2c 2>/dev/null)" != 0 ]; then
+      raspi-config nonint do_i2c 0 || { warn "raspi-config couldn't enable I²C; run sudo raspi-config and turn it on under Interface Options"; return 0; }
+      step "enabled I²C"
+    fi
+  else
+    local boot_conf=/boot/firmware/config.txt
+    [ -f "$boot_conf" ] || boot_conf=/boot/config.txt
+    if [ ! -f "$boot_conf" ]; then
+      warn "no raspi-config and no /boot/firmware/config.txt, so I²C is left as it is; sensorsd needs /dev/i2c-1"
+      return 0
+    fi
+    if ! grep -q '^dtparam=i2c_arm=on' "$boot_conf"; then
+      printf '\n# Added by seedypod/sensors scripts/install\ndtparam=i2c_arm=on\n' >> "$boot_conf"
+      step "enabled I²C in $boot_conf"
+    fi
+    echo i2c-dev > "$MODULES_CONF"
+    modprobe i2c-dev 2>/dev/null || true
+  fi
+  [ -e /dev/i2c-1 ] || REBOOT=1
+}
+
+# Run as the service user, so it also shows that user can reach the bus and the config.
+# The service is stopped while this runs: two readers on one bus garble each other's replies.
+check() {
+  step "checking the config and the probes (sensorsd --check)"
+  if runuser -u "$SVC_USER" -- "$BIN" --check --config "$CONF"; then
+    ok "sensorsd --check passed"
+  elif [ "$REBOOT" -eq 1 ]; then
+    warn "sensorsd --check failed, as expected before the reboot that turns I²C on"
+  else
+    warn "sensorsd --check failed (above). The install is done; once the probes are attached and $CONF is right, run:"
+    warn "  sudo sensorsd --check --config $CONF"
+  fi
+}
+
+uninstall() {
+  if have_systemd; then
+    systemctl disable --now sensorsd.service >/dev/null 2>&1 || true
+  fi
+  rm -f "$UNIT" "$BIN" "$MODULES_CONF"
+  if have_systemd; then systemctl daemon-reload || true; fi
+  ok "sensorsd removed"
+  echo "  The config, the history and the $SVC_USER user are still here. To remove them too:"
+  echo "    sudo rm -rf $CONF_DIR $DATA_DIR && sudo userdel $SVC_USER"
+}
+
+main() {
+  local version="${SENSORSD_VERSION:-$STAMPED_VERSION}" do_uninstall=0
+  LOCAL=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --version) version="${2:?--version needs a tag, such as v1.2.3}"; shift 2 ;;
+      --local) LOCAL="${2:?--local needs the path to a sensorsd binary}"; shift 2 ;;
+      --uninstall) do_uninstall=1; shift ;;
+      -h|--help) usage; exit 0 ;;
+      *) die "unknown option: $1 (see --help)" ;;
+    esac
+  done
+  [ "$(id -u)" -eq 0 ] || die "run this as root: sudo $0"
+  if [ "$do_uninstall" -eq 1 ]; then uninstall; exit 0; fi
+
+  VERSION="${version:-latest}"
+  if [ "$VERSION" = latest ]; then
+    RELEASE_URL="$REPO/releases/latest/download"
+  else
+    VERSION="v${VERSION#v}"
+    RELEASE_URL="$REPO/releases/download/$VERSION"
+  fi
+  # Empty when piped from curl: then packaging/ comes from the release too.
+  SCRIPT_DIR=""
+  if [ -f "${BASH_SOURCE[0]:-}" ]; then SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; fi
+  TMP="$(mktemp -d)"
+  trap 'rm -rf "$TMP"' EXIT
+
+  local unit_src
+  unit_src="$(packaged sensorsd.service)"
+  stage_binary
+  # Nothing is touched until the downloads are in and checked.
+  if have_systemd; then systemctl stop sensorsd.service 2>/dev/null || true; fi
+  install -m 0755 -o root -g root "$BIN_SRC" "$BIN"
+  create_user
+  write_config
+  enable_i2c
+  install -m 0644 -o root -g root "$unit_src" "$UNIT"
+  check
+
+  if have_systemd; then
+    systemctl daemon-reload
+    systemctl enable --quiet sensorsd.service
+    systemctl restart sensorsd.service
+    # A config it can't start with shows within a moment.
+    sleep 2
+    if systemctl is-active --quiet sensorsd.service; then
+      ok "sensorsd.service is enabled and running (logs: journalctl -u sensorsd -f)"
+    else
+      warn "sensorsd.service is enabled but isn't staying up; see: journalctl -u sensorsd -n 50"
+    fi
+  else
+    warn "systemd isn't running here, so sensorsd.service is installed but not enabled or started"
+  fi
+  if [ "$REBOOT" -eq 1 ]; then
+    warn "I²C is on from the next boot. Reboot before expecting readings: sudo reboot"
+  fi
+  ok "sensorsd installed: $("$BIN" --version 2>/dev/null || echo "$BIN")"
+}
+
+# Called on the last line, so a download cut short runs nothing.
+main "$@"

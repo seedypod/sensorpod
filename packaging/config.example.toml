@@ -1,0 +1,45 @@
+# sensorsd configuration. scripts/install copies this to /etc/sensorsd/config.toml
+# once and never overwrites it. After a change:
+#   sudo sensorsd --check --config /etc/sensorsd/config.toml
+#   sudo systemctl restart sensorsd
+# Values shown are the defaults unless noted.
+
+# Seconds between readings.
+interval_s = 60
+
+[history]
+path = "/var/lib/sensorsd/history.db"
+# Readings older than this are dropped.
+retention_days = 365
+
+# The local page and JSON API.
+[api]
+listen = "0.0.0.0:8080"
+
+# One block per EZO circuit on the shield. `address` is the circuit's I²C address
+# in decimal, and defaults to Atlas's: ph 99 (0x63), ec 100 (0x64), water_temp 102 (0x66).
+[[probes]]
+sensor = "ph"
+address = 99
+
+[[probes]]
+sensor = "ec"
+address = 100
+
+# An EZO-RTD in the third slot:
+# [[probes]]
+# sensor = "water_temp"
+# address = 102
+
+# Publishers push readings elsewhere. The box reads and keeps history without any.
+# For seedypod, create an external source in its Settings and paste the token here.
+# [[publishers]]
+# kind = "seedypod"
+# name = "seedypod"                    # names this publisher's place in the history; unique
+# url = "http://seedypod.local:3000"
+# token = "…"
+# batch = 500                          # readings per request when catching up; at most 1000
+
+# The ST7789 display on SPI.
+[display]
+enabled = false
