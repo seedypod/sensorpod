@@ -348,7 +348,7 @@ Always `200` while the daemon answers.
 | Field | |
 |---|---|
 | `status` | `ok`, or `degraded` when a probe failed its last round or the history can't be read. Publisher state doesn't change it |
-| `clock_synchronized` | `false` until systemd-timesyncd has set the clock since boot (the Pi has no clock of its own); readings taken before that are `suspect`. `true` where timesyncd isn't present |
+| `clock_synchronized` | `false` until systemd-timesyncd has set the clock since boot (the Pi has no clock of its own); readings taken before that are `suspect`. Also `false` if the kernel can't be asked (the log says so once); always `true` on a system that isn't Linux |
 | `probes[].ok` | Whether the last round got a reading from it; `error` says why not |
 | `history` | Row count, oldest and newest timestamps, the highest reading id ever given, and the database file's size. `{"error": …}` if it can't be read |
 | `publishers` | One entry per configured publisher, below |

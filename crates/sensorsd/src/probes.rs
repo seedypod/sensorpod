@@ -92,9 +92,15 @@ impl<F: Fn() -> bool + Send> TimeSync for F {
 
 /// The kernel's answer on Linux: its clock discipline keeps `STA_UNSYNC` set
 /// from boot until an NTP client (timesyncd, chrony, ntpd) has set the time,
-/// which is what `timedatectl` shows as "System clock synchronized". If the
-/// kernel can't be asked, that is logged once and the clock is taken as
-/// fine, as it is on every other system.
+/// which is what `timedatectl` shows as "System clock synchronized". Reading
+/// it needs no privilege, but a sandbox can refuse the call (`adjtimex`, which
+/// libc makes as `clock_adjtime`): systemd's `ProtectClock=` does, and a
+/// `SystemCallFilter=` without those two kills the process outright, so
+/// `packaging/sensorsd.service` allows them. If the kernel can't be asked,
+/// that is logged once and the clock is taken as not synchronised: a
+/// timestamp nobody can vouch for mustn't go out as good, and readings that
+/// are all `suspect` are noticed where wrong dates in a consumer are not.
+/// Other systems have no such flag and the clock is taken as fine.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct KernelTimeSync;
 
@@ -103,25 +109,38 @@ impl TimeSync for KernelTimeSync {
     fn synchronized(&self) -> bool {
         // SAFETY: `timex` is plain integers, so all zeroes is a valid value,
         // and with `modes` 0 the call only fills the struct in.
-        let (state, status) = unsafe {
+        let status = unsafe {
             let mut timex: libc::timex = std::mem::zeroed();
-            (libc::adjtimex(&mut timex), timex.status)
+            if libc::adjtimex(&mut timex) < 0 {
+                Err(std::io::Error::last_os_error())
+            } else {
+                Ok(timex.status)
+            }
         };
-        if state < 0 {
-            static WARNED: std::sync::Once = std::sync::Once::new();
-            WARNED.call_once(|| {
-                let error = std::io::Error::last_os_error();
-                tracing::warn!(%error, "can't ask the kernel whether the clock is synchronised; assuming it is");
-            });
-            return true;
-        }
-        status & libc::STA_UNSYNC == 0
+        synchronized_by(status.map(|status| status & libc::STA_UNSYNC == 0))
     }
 
     #[cfg(not(target_os = "linux"))]
     fn synchronized(&self) -> bool {
         true
     }
+}
+
+/// The kernel's answer, or "no" (said once in the log) when it wouldn't give one.
+#[cfg(any(target_os = "linux", test))]
+fn synchronized_by(answer: std::io::Result<bool>) -> bool {
+    answer.unwrap_or_else(|error| {
+        static WARNED: std::sync::Once = std::sync::Once::new();
+        WARNED.call_once(|| {
+            tracing::warn!(
+                %error,
+                "can't ask the kernel whether the clock is synchronised (adjtimex), so readings stay suspect; \
+                 a sandbox may be refusing the call: systemd's ProtectClock=, or a SystemCallFilter= \
+                 without adjtimex and clock_adjtime"
+            );
+        });
+        false
+    })
 }
 
 /// Why a probe command failed. Every variant names its sensor, and the
@@ -827,6 +846,18 @@ mod tests {
             synchronized,
             "asking changes nothing"
         );
+    }
+
+    #[test]
+    fn a_kernel_that_cant_be_asked_counts_as_not_synchronised() {
+        let refused = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert!(!synchronized_by(Err(refused())));
+        assert!(
+            !synchronized_by(Err(refused())),
+            "and again once it has been logged"
+        );
+        assert!(synchronized_by(Ok(true)));
+        assert!(!synchronized_by(Ok(false)));
     }
 
     #[tokio::test]

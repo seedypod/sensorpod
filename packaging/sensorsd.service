@@ -26,7 +26,6 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
 ProtectControlGroups=yes
-ProtectClock=yes
 ProtectHostname=yes
 RestrictSUIDSGID=yes
 RestrictRealtime=yes
@@ -35,6 +34,11 @@ LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
+# Asking the kernel whether the clock is synchronised (adjtimex with nothing to change; libc
+# makes it as clock_adjtime). That is also why there is no ProtectClock=yes, which refuses
+# both. Setting the clock stays out of reach: no CAP_SYS_TIME (the empty bounding set above),
+# clock_settime and settimeofday aren't in this filter, and DevicePolicy=closed hides /dev/rtc.
+SystemCallFilter=adjtimex clock_adjtime
 # The API and publishers; AF_UNIX reaches Avahi for .local names, AF_NETLINK is glibc's resolver.
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 # Only the buses it drives: /dev/i2c-*, /dev/spidev* (registered as "spi") and GPIO.
