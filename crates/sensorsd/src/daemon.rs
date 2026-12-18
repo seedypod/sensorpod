@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use ezo::{Delay, I2cBus};
 use tokio::sync::watch;
+use tokio::task::JoinHandle;
 
 use crate::api::{self, ApiState};
 use crate::config::Config;
@@ -57,6 +58,23 @@ where
     CheckReport { lines, ok }
 }
 
+/// The tasks that live as long as [`run`] and no longer: aborted when it
+/// returns, by whichever path, so a caller that keeps its runtime doesn't
+/// keep a pruner, publishers and a listener it can't reach. Aborting ends a
+/// task at its next await; work it handed to the blocking pool (a prune
+/// chunk, a history query) finishes on its own, and a calibration, which the
+/// API runs on a task of its own, isn't among these.
+#[derive(Default)]
+struct Background(Vec<JoinHandle<()>>);
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        for task in &self.0 {
+            task.abort();
+        }
+    }
+}
+
 /// Run the daemon until `shutdown` resolves.
 pub async fn run<B, D>(
     config: Config,
@@ -72,14 +90,16 @@ where
 
     let history = History::open(&config.history.path, config.history.retention())?;
     let sink: Arc<dyn ReadingSink> = Arc::new(history.clone());
-    tokio::spawn(prune(history.clone()));
+    let mut background = Background::default();
+    background.0.push(tokio::spawn(prune(history.clone())));
 
     let (latest_tx, latest) = watch::channel(Latest::default());
 
     // Each publisher catches up from the history on its own task; none of them
     // touches the loop below. The status is for the API and the display.
-    let (publish_status, _publishers) =
+    let (publish_status, publishers) =
         publish::spawn_all(&config.publishers, history.clone(), config.interval_s);
+    background.0.extend(publishers);
 
     let (stop_api, api_stopped) = tokio::sync::oneshot::channel::<()>();
     let api_state =
@@ -87,7 +107,7 @@ where
             let status = publish_status.clone();
             Arc::new(move || serde_json::json!(status.snapshot()))
         });
-    let api = tokio::spawn(api::serve(config.api.listen, api_state, async {
+    let mut api = tokio::spawn(api::serve(config.api.listen, api_state, async {
         let _ = api_stopped.await;
     }));
 
@@ -109,7 +129,10 @@ where
         let _ = tokio::time::timeout(Duration::from_secs(2), display).await;
     }
     drop(stop_api);
-    let _ = tokio::time::timeout(API_DRAIN, api).await;
+    // Requests still in flight after the drain are cut off with the rest.
+    let _ = tokio::time::timeout(API_DRAIN, &mut api).await;
+    background.0.push(api);
+    drop(background);
     tracing::info!("stopped");
     Ok(())
 }
@@ -205,6 +228,33 @@ mod tests {
         assert!(report.lines[0].contains("expected pH"), "{:?}", report.lines);
     }
 
+    #[tokio::test]
+    async fn background_tasks_end_when_the_daemon_lets_go_of_them() {
+        struct Flag(Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for Flag {
+            fn drop(&mut self) {
+                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = Flag(ended.clone());
+        let forever = tokio::spawn(async move {
+            let _held = flag;
+            std::future::pending::<()>().await;
+        });
+        let finished = tokio::spawn(async {});
+
+        let background = Background(vec![forever, finished]);
+        tokio::task::yield_now().await;
+        assert!(!ended.load(std::sync::atomic::Ordering::SeqCst));
+        drop(background);
+        let patience = std::time::Instant::now();
+        while !ended.load(std::sync::atomic::Ordering::SeqCst) {
+            assert!(patience.elapsed() < Duration::from_secs(10), "still running");
+            tokio::task::yield_now().await;
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn run_reads_until_told_to_stop() {
         let bus = FakeBus::ph_and_ec();
@@ -220,7 +270,12 @@ mod tests {
         }));
 
         let reads = || bus.commands().iter().filter(|(_, c)| c == "R").count();
+        let patience = std::time::Instant::now();
         while reads() < 2 {
+            if daemon.is_finished() {
+                panic!("the daemon stopped before it read: {:?}", daemon.await);
+            }
+            assert!(patience.elapsed() < Duration::from_secs(30), "no readings");
             tokio::task::yield_now().await;
         }
         stop.send(()).unwrap();
