@@ -1,0 +1,62 @@
+# sensorsd configuration. scripts/install copies this to /etc/sensorsd/config.toml
+# once and never overwrites it. After a change, with the service stopped
+# (--check talks to the probes, and two processes on one bus garble each other):
+#   sudo systemctl stop sensorsd
+#   sudo sensorsd --check --config /etc/sensorsd/config.toml
+#   sudo systemctl start sensorsd
+# Values shown are the defaults unless noted.
+
+# Seconds between readings.
+interval_s = 60
+
+[history]
+# The service can only write under /var/lib/sensorsd: a path elsewhere passes
+# --check but needs ReadWritePaths= in a drop-in for sensorsd.service.
+path = "/var/lib/sensorsd/history.db"
+# Readings older than this are dropped.
+retention_days = 365
+
+# The local page and JSON API.
+[api]
+# Port 80, so the page is at http://<the box>/ with no port to remember. The service
+# is allowed to bind ports below 1024 (CAP_NET_BIND_SERVICE in sensorsd.service).
+listen = "0.0.0.0:80"
+# The box answers to its IP address, localhost, its hostname and <hostname>.local.
+# If you reach it by another name (your own DNS, a reverse proxy), list that name:
+# allowed_hosts = ["sensors.example.net"]
+
+# One block per EZO circuit on the shield. `address` is the circuit's I²C address
+# in decimal, and defaults to Atlas's: ph 99 (0x63), ec 100 (0x64), water_temp 102 (0x66).
+[[probes]]
+sensor = "ph"
+address = 99
+
+[[probes]]
+sensor = "ec"
+address = 100
+
+# An EZO-RTD in the third slot:
+# [[probes]]
+# sensor = "water_temp"
+# address = 102
+
+# Publishers push readings elsewhere. The box reads and keeps history without any.
+# For seedypod, create an external source in its Settings and paste the token here.
+# [[publishers]]
+# kind = "seedypod"
+# name = "seedypod"                    # names this publisher's place in the history; unique
+# url = "http://seedypod.local:3000"
+# token = "…"                          # sent as it is, over whatever scheme the url uses:
+#                                      # keep http:// to a trusted LAN, or use https://
+# batch = 500                          # readings per request when catching up; at most 1000
+
+# The ST7789 display on SPI.
+[display]
+enabled = false
+# Turn SPI on first: sudo raspi-config nonint do_spi 0
+# rotation = 0                         # 0 or 180
+# backlight = true
+# page_s = 8                           # seconds each page shows
+# dc_pin = 25                          # BCM numbers; wiring in docs/hardware/display.md
+# reset_pin = 24
+# backlight_pin = 18

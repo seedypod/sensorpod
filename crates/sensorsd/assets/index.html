@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>Water sensors</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/assets/app.css">
+<script type="module" src="/assets/app.js"></script>
+</head>
+<body>
+<div class="shell">
+  <aside class="side">
+    <a class="brand" href="#readings">
+      <span class="mark" aria-hidden="true">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8c2.4 2.7 4.2 4.9 4.2 7.3a4.2 4.2 0 0 1-8.4 0c0-2.4 1.8-4.6 4.2-7.3z"/></svg>
+      </span>
+      <span class="brand-text">
+        <span class="brand-name">Water sensors</span>
+        <span class="brand-host mono" id="host"></span>
+      </span>
+    </a>
+    <div class="glance mono" id="glance" hidden></div>
+    <nav class="nav" aria-label="Sections">
+      <p class="label">Observe</p>
+      <a href="#readings" data-tab="readings">
+        <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8.5h2.6l1.8-5 3.2 9 1.9-4h3.5"/></svg>
+        <span>Readings</span>
+      </a>
+      <p class="label">Look after</p>
+      <a href="#calibration" data-tab="calibration">
+        <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 1.8h4"/><path d="M6.6 1.8v4.1L2.9 12.4a1.2 1.2 0 0 0 1 1.8h8.2a1.2 1.2 0 0 0 1-1.8L9.4 5.9V1.8"/><path d="M4.6 10h6.8"/></svg>
+        <span>Calibration</span>
+        <span class="dot" id="cal-dot" hidden></span>
+      </a>
+      <a href="#settings" data-tab="settings">
+        <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M1.8 4.5h6.4"/><path d="M12 4.5h2.2"/><circle cx="10.1" cy="4.5" r="1.8"/><path d="M1.8 11.5H4"/><path d="M7.8 11.5h6.4"/><circle cx="5.9" cy="11.5" r="1.8"/></svg>
+        <span>Settings</span>
+      </a>
+      <p class="label">Build on</p>
+      <a href="#api" data-tab="api">
+        <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5.6 2.2c-1.5 0-2 .7-2 2v1.9c0 .9-.5 1.6-1.6 1.9 1.1.3 1.6 1 1.6 1.9v1.9c0 1.3.5 2 2 2"/><path d="M10.4 2.2c1.5 0 2 .7 2 2v1.9c0 .9.5 1.6 1.6 1.9-1.1.3-1.6 1-1.6 1.9v1.9c0 1.3-.5 2-2 2"/></svg>
+        <span>API</span>
+      </a>
+    </nav>
+    <p class="unit" id="conn" role="status"><span class="dot off"></span><span>Connecting…</span></p>
+  </aside>
+
+  <main>
+    <noscript><p class="banner">This page needs JavaScript. The readings are also at <a href="/api/readings">/api/readings</a>.</p></noscript>
+    <div id="banner" class="banner" role="alert" hidden></div>
+
+    <section id="tab-readings" class="tab" aria-labelledby="readings-title">
+      <header class="head">
+        <div class="head-text">
+          <h1 id="readings-title">Readings</h1>
+          <p class="sub" id="summary">Waiting for the box…</p>
+        </div>
+        <div class="seg mono" id="ranges" role="group" aria-label="Time range" hidden></div>
+      </header>
+      <p class="notice" id="clock-note" hidden>The box's clock hasn't been set from the network since it started, so times may be wrong and new readings are marked suspect.</p>
+      <div class="cards" id="cards" aria-live="off"></div>
+      <p class="hint" id="gl-note" hidden></p>
+    </section>
+
+    <section id="tab-calibration" class="tab" aria-labelledby="cal-title" hidden>
+      <header class="head">
+        <div class="head-text">
+          <h1 id="cal-title">Calibration</h1>
+          <p class="sub">The points are stored on the probe circuits. Only this page changes them.</p>
+        </div>
+      </header>
+      <div class="stack" id="cal"><p class="hint">Asking the circuits…</p></div>
+    </section>
+
+    <section id="tab-settings" class="tab" aria-labelledby="settings-title" hidden>
+      <header class="head">
+        <div class="head-text">
+          <h1 id="settings-title">Settings</h1>
+          <p class="sub" id="settings-sub">This box</p>
+        </div>
+      </header>
+      <div class="stack" id="settings"><p class="hint">Asking the box…</p></div>
+    </section>
+
+    <section id="tab-api" class="tab" aria-labelledby="api-title" hidden>
+      <header class="head">
+        <div class="head-text">
+          <h1 id="api-title">API</h1>
+          <p class="sub">What the box answers, live. Anything on your network can ask the same.</p>
+        </div>
+        <div class="seg mono" id="api-picks" role="group" aria-label="Endpoint"></div>
+      </header>
+      <div class="card api">
+        <div class="api-bar">
+          <span class="tag mono">GET</span>
+          <code class="api-url mono" id="api-url" tabindex="0"></code>
+          <button type="button" class="btn quiet" id="api-copy">Copy URL</button>
+          <a class="btn quiet" id="api-open" target="_blank" rel="noopener">Open</a>
+        </div>
+        <div class="api-opts" id="api-opts" hidden>
+          <label>Probe <select id="api-sensor"></select></label>
+          <label>Span <select id="api-last"></select></label>
+        </div>
+        <div class="api-meta">
+          <p class="mono" id="api-status" role="status">–</p>
+          <button type="button" class="btn quiet" id="api-copy-json">Copy JSON</button>
+          <button type="button" class="btn quiet" id="api-pause" aria-pressed="false">Pause</button>
+        </div>
+        <pre class="json mono" id="api-json" tabindex="0" aria-label="Response body"></pre>
+        <p class="hint" id="api-note"></p>
+      </div>
+      <p class="hint">Only the endpoints that read are shown. The ones that calibrate a probe or take a reading on demand are <code class="mono">POST</code>s, and aren't sent from this view.</p>
+    </section>
+  </main>
+
+  <nav class="tabbar" aria-label="Sections">
+    <a href="#readings" data-tab="readings">
+      <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8.5h2.6l1.8-5 3.2 9 1.9-4h3.5"/></svg>
+      <span>Readings</span>
+    </a>
+    <a href="#calibration" data-tab="calibration">
+      <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 1.8h4"/><path d="M6.6 1.8v4.1L2.9 12.4a1.2 1.2 0 0 0 1 1.8h8.2a1.2 1.2 0 0 0 1-1.8L9.4 5.9V1.8"/><path d="M4.6 10h6.8"/></svg>
+      <span>Calibration</span>
+    </a>
+    <a href="#settings" data-tab="settings">
+      <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.8 4.5h6.4"/><path d="M12 4.5h2.2"/><circle cx="10.1" cy="4.5" r="1.8"/><path d="M1.8 11.5H4"/><path d="M7.8 11.5h6.4"/><circle cx="5.9" cy="11.5" r="1.8"/></svg>
+      <span>Settings</span>
+    </a>
+    <a href="#api" data-tab="api">
+      <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.6 2.2c-1.5 0-2 .7-2 2v1.9c0 .9-.5 1.6-1.6 1.9 1.1.3 1.6 1 1.6 1.9v1.9c0 1.3.5 2 2 2"/><path d="M10.4 2.2c1.5 0 2 .7 2 2v1.9c0 .9.5 1.6 1.6 1.9-1.1.3-1.6 1-1.6 1.9v1.9c0 1.3-.5 2-2 2"/></svg>
+      <span>API</span>
+    </a>
+  </nav>
+</div>
+
+<dialog id="wizard" aria-labelledby="wiz-title">
+  <h2 id="wiz-title" tabindex="-1"></h2>
+  <p id="wiz-sub" class="label"></p>
+  <div id="wiz-body"></div>
+  <p id="wiz-msg" role="alert"></p>
+  <div class="actions">
+    <button type="button" class="btn quiet" id="wiz-close">Close</button>
+    <button type="button" class="btn" id="wiz-go"></button>
+  </div>
+</dialog>
+
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title"></h2>
+  <p id="confirm-text"></p>
+  <p id="confirm-msg" role="alert"></p>
+  <div class="actions">
+    <button type="button" class="btn quiet" id="confirm-no">Cancel</button>
+    <button type="button" class="btn danger" id="confirm-yes">Clear calibration</button>
+  </div>
+</dialog>
+</body>
+</html>

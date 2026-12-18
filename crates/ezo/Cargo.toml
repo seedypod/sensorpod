@@ -1,0 +1,18 @@
+[package]
+name = "ezo"
+description = "Atlas Scientific EZO circuits over I²C: the protocol, an rppal bus behind the `hardware` feature, and a fake bus for development"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+thiserror.workspace = true
+rppal = { workspace = true, optional = true }
+
+[features]
+default = []
+# rppal-backed I²C bus. Compiles on any Linux; only runs on a Pi.
+hardware = ["dep:rppal"]

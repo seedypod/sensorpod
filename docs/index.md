@@ -9,9 +9,13 @@ profile as `knowledge/` and as seedypod/core). Concepts carry frontmatter with
 `status`, `generated` and `sources`; `index.md` files are plain tables of
 contents.
 
-- [Architecture decision records](adr/index.md) — Why things are the way they are.
-- [Implementation plan](implementation-plan.md) — Phases to 1.0 with parallelism markers, including core's ingest endpoint.
+- [Architecture decision records](adr/index.md) — Why things are the way they are, most recently [0006](adr/0006-display-and-calibration-input.md): the display only shows, no buttons.
+- [Implementation plan](implementation-plan.md) — Phases to 1.0 with parallelism markers and each task's state, including core's ingest endpoint.
+- [Configuration](configuration.md) — Every key of the TOML config, the command-line flags and the paths on the Pi.
+- [Local API](api.md) — The JSON API on the LAN: readings, history, calibration, health; and how the local page's files are served.
+- [Third-party material](third-party.md) — three.js and the fonts built into the binary: versions, licences, checksums.
 - [Bill of materials](hardware/bom.md) — Parts, prices and calibration supplies.
+- [Display wiring](hardware/display.md) — The ST7789 on SPI0: pins, panel settings, what's unverified.
 
 Facts and evidence live in the sibling bundle `knowledge/`.
 

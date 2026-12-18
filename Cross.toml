@@ -1,0 +1,3 @@
+# `cross build --release --target aarch64-unknown-linux-gnu -p sensorsd --features hardware`
+# — used by .github/workflows/rust.yml. The stock image is enough: SQLite is
+# bundled and TLS is rustls, so nothing links against the system.

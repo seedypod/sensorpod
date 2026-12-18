@@ -1,0 +1,317 @@
+//! The box on its LAN: the pull API of ADR 0005, the calibration API, and the
+//! static page that uses both. Everything is under `/api/` as JSON, with
+//! timestamps in RFC 3339 UTC and errors as `{"error": <code>, "message": …}`.
+//!
+//! **Trust.** There is no authentication: whoever is on the LAN may read the
+//! box and calibrate it, as with seedypod itself. Two things keep a web page
+//! from somewhere else, open in a browser on the LAN, from doing the same:
+//!
+//! - *Cross-origin forms and fetches.* Every `POST` must carry
+//!   `Content-Type: application/json`, which a browser only sends
+//!   cross-origin after a preflight, and no CORS headers are ever sent, so
+//!   the preflight fails.
+//! - *DNS rebinding*, where a page's own domain is re-pointed at the box so
+//!   its requests count as same-origin. Such a request still names that
+//!   domain in `Host`, so every request must come under a name the box goes
+//!   by ([`Hosts`]); any other gets `421`.
+//!
+//! The page forbids being framed and loads nothing from anywhere else. None of this is a defence against a person
+//! or a program on the LAN, which can send whatever headers it likes.
+//!
+//! **The bus.** Reading never depends on this module. Handlers reach the
+//! circuits only through [`ProbeHandle`], and one at a time ([`ApiState::bus`]),
+//! so however hard the API is called the reading loop waits behind at most
+//! one of its commands. A caller that would wait longer than [`BUSY_WAIT`]
+//! is told the box is busy.
+//!
+//! Current readings come from the sampler's [`Latest`]; history queries that
+//! can be long run on the blocking pool.
+
+mod calibration;
+mod error;
+mod health;
+mod history;
+mod page;
+mod readings;
+#[cfg(test)]
+mod tests;
+
+use std::future::Future;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::http::header::{self, HeaderValue};
+use axum::http::uri::Authority;
+use axum::http::{Method, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::Router;
+use chrono::{DateTime, Utc};
+use tokio::sync::{watch, Mutex, MutexGuard};
+
+use crate::config::{Config, ProbeConfig};
+use crate::history::History;
+use crate::probes::{KernelTimeSync, ProbeHandle, TimeSync};
+use crate::reading::SensorKind;
+use crate::sampler::Latest;
+
+use error::ApiError;
+
+/// How long a request waits for another request's turn on the bus. Each
+/// turn can itself sit behind a round of readings, a few seconds long.
+const BUSY_WAIT: Duration = Duration::from_secs(10);
+
+/// The largest body a calibration takes; it is one number.
+const MAX_BODY: usize = 4096;
+
+/// What the health endpoint reports for the publishers: a cheap snapshot, as JSON.
+pub type PublisherStatus = Arc<dyn Fn() -> serde_json::Value + Send + Sync>;
+
+/// The names the box goes by, lower case: `localhost`, its hostname with and
+/// without `.local`, and `[api] allowed_hosts`. An IP address needs no entry:
+/// no domain can be re-pointed to make a browser send one.
+#[derive(Clone)]
+struct Hosts(Arc<[String]>);
+
+impl Hosts {
+    fn new(hostname: Option<String>, configured: &[String]) -> Self {
+        let tidy = |name: &str| name.trim().trim_end_matches('.').to_ascii_lowercase();
+        let mut names = vec!["localhost".to_owned()];
+        if let Some(name) = hostname.as_deref().map(tidy).filter(|name| !name.is_empty()) {
+            if !name.ends_with(".local") {
+                names.push(format!("{name}.local"));
+            }
+            names.push(name);
+        }
+        names.extend(configured.iter().map(|name| tidy(name)));
+        Self(names.into())
+    }
+
+    /// Whether a `Host` header (or a request target's authority) names the
+    /// box, with any port.
+    fn allows(&self, authority: &str) -> bool {
+        let Ok(authority) = authority.parse::<Authority>() else {
+            return false;
+        };
+        if authority.as_str().contains('@') {
+            return false;
+        }
+        let host = authority.host();
+        if let Some(v6) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+            return v6.parse::<Ipv6Addr>().is_ok();
+        }
+        let host = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
+        host.parse::<Ipv4Addr>().is_ok() || self.0.contains(&host)
+    }
+}
+
+/// As the display finds it (`display::hostname`).
+fn hostname() -> Option<String> {
+    ["/proc/sys/kernel/hostname", "/etc/hostname"]
+        .iter()
+        .filter_map(|path| std::fs::read_to_string(path).ok())
+        .map(|name| name.trim().to_owned())
+        .find(|name| !name.is_empty())
+}
+
+#[derive(Clone)]
+pub struct ApiState {
+    history: History,
+    latest: watch::Receiver<Latest>,
+    probes: ProbeHandle,
+    configured: Arc<[ProbeConfig]>,
+    interval: Duration,
+    started: Instant,
+    bus: Arc<Mutex<()>>,
+    clock: Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>,
+    synced: Arc<dyn Fn() -> bool + Send + Sync>,
+    hosts: Hosts,
+    publishers: Option<PublisherStatus>,
+}
+
+impl ApiState {
+    pub fn new(
+        config: &Config,
+        history: History,
+        latest: watch::Receiver<Latest>,
+        probes: ProbeHandle,
+    ) -> Self {
+        Self {
+            history,
+            latest,
+            probes,
+            configured: config.probes.as_slice().into(),
+            interval: config.interval(),
+            started: Instant::now(),
+            bus: Arc::default(),
+            clock: Arc::new(Utc::now),
+            synced: Arc::new(|| KernelTimeSync.synchronized()),
+            hosts: Hosts::new(hostname(), &config.api.allowed_hosts),
+            publishers: None,
+        }
+    }
+
+    /// Have the health endpoint include the publishers' state.
+    pub fn with_publishers(mut self, status: PublisherStatus) -> Self {
+        self.publishers = Some(status);
+        self
+    }
+
+    fn now(&self) -> DateTime<Utc> {
+        (self.clock)()
+    }
+
+    /// Whether the clock has been set from the network since boot.
+    fn clock_synchronized(&self) -> bool {
+        (self.synced)()
+    }
+
+    /// The sensor a path segment names, if this box has that probe.
+    fn sensor(&self, name: &str) -> Result<SensorKind, ApiError> {
+        self.configured
+            .iter()
+            .map(|p| p.sensor)
+            .find(|s| s.as_str() == name)
+            .ok_or_else(|| {
+                let have: Vec<_> = self.configured.iter().map(|p| p.sensor.as_str()).collect();
+                ApiError::not_found(format!(
+                    "this box has no \"{name}\" probe; it has: {}",
+                    have.join(", ")
+                ))
+            })
+    }
+
+    /// This request's turn at the circuits.
+    async fn bus(&self) -> Result<MutexGuard<'_, ()>, ApiError> {
+        tokio::time::timeout(BUSY_WAIT, self.bus.lock())
+            .await
+            .map_err(|_| {
+                ApiError::busy(
+                    "the probes are busy with another reading or calibration; try again in a few seconds",
+                )
+            })
+    }
+}
+
+/// Serve the page and the API on `listen` until `shutdown` resolves. An
+/// address that can't be bound is logged and nothing more: the box reads
+/// without its page.
+pub async fn serve(listen: SocketAddr, state: ApiState, shutdown: impl Future<Output = ()> + Send + 'static) {
+    let listener = match tokio::net::TcpListener::bind(listen).await {
+        Ok(listener) => listener,
+        Err(e) => {
+            tracing::error!(%listen, error = %e, "can't listen: the local page and API are off, readings carry on");
+            return;
+        }
+    };
+    tracing::info!(%listen, "serving the local page and API");
+    if let Err(e) = axum::serve(listener, router(state))
+        .with_graceful_shutdown(shutdown)
+        .await
+    {
+        tracing::error!(error = %e, "the local page and API stopped");
+    }
+}
+
+pub fn router(state: ApiState) -> Router {
+    let api = Router::new()
+        .route("/readings", get(readings::current))
+        .route("/readings/{sensor}", get(readings::one))
+        .route("/readings/{sensor}/read", post(readings::read_now))
+        .route("/history/{sensor}", get(history::raw))
+        .route("/history/{sensor}/buckets", get(history::buckets))
+        .route("/calibration", get(calibration::all))
+        .route("/calibration/{sensor}", get(calibration::one))
+        .route("/calibration/{sensor}/{point}", post(calibration::calibrate))
+        .route("/health", get(health::health))
+        .fallback(no_such_endpoint)
+        .method_not_allowed_fallback(wrong_method)
+        .layer(middleware::from_fn(json_posts_only))
+        .layer(DefaultBodyLimit::max(MAX_BODY));
+    Router::new()
+        .route("/", get(page::page))
+        .route("/assets/{*path}", get(page::asset))
+        .nest("/api", api)
+        .fallback(no_such_endpoint)
+        .layer(middleware::from_fn_with_state(state.clone(), known_hosts_only))
+        .with_state(state)
+}
+
+async fn no_such_endpoint() -> ApiError {
+    ApiError::not_found("no such endpoint; the API is under /api/: readings, history, calibration, health")
+}
+
+async fn wrong_method() -> ApiError {
+    ApiError::new(
+        StatusCode::METHOD_NOT_ALLOWED,
+        "method_not_allowed",
+        "this endpoint doesn't take that method",
+    )
+}
+
+/// The rebinding guard in the module doc. The name is taken from `Host` and,
+/// where the request target carries one (HTTP/2, a proxy's absolute form),
+/// from there too; each one given must be the box's.
+async fn known_hosts_only(State(state): State<ApiState>, request: Request, next: Next) -> Response {
+    let header = request.headers().get(header::HOST).map(|v| v.to_str().ok());
+    let target = request.uri().authority().map(|a| Some(a.as_str()));
+    let mut given = header.iter().chain(&target);
+    if (header.is_some() || target.is_some())
+        && given.all(|name| name.is_some_and(|name| state.hosts.allows(name)))
+    {
+        return next.run(request).await;
+    }
+    let asked = match header.or(target) {
+        Some(Some(name)) => format!("{name:?}"),
+        Some(None) => "a name that can't be read".to_owned(),
+        None => "nothing (the request has no Host header)".to_owned(),
+    };
+    ApiError::new(
+        StatusCode::MISDIRECTED_REQUEST,
+        "unknown_host",
+        format!(
+            "this box was asked for as {asked}, which isn't one of its names. It answers to its IP \
+             address and to: {}. To use another name (your own DNS, a reverse proxy), add it to \
+             allowed_hosts under [api] in the config and restart sensorsd.",
+            state.hosts.0.join(", ")
+        ),
+    )
+    .into_response()
+}
+
+/// The cross-origin guard in the module doc, and no caching of live data.
+async fn json_posts_only(request: Request, next: Next) -> Response {
+    if request.method() == Method::POST && !is_json(request.headers().get(header::CONTENT_TYPE)) {
+        return ApiError::new(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "unsupported_media_type",
+            "send this request with Content-Type: application/json",
+        )
+        .into_response();
+    }
+    let mut response = next.run(request).await;
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+fn is_json(content_type: Option<&HeaderValue>) -> bool {
+    content_type
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"))
+}
+
+/// A history call that can be long, off the async workers.
+async fn blocking<T: Send + 'static>(
+    call: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+) -> Result<T, ApiError> {
+    match tokio::task::spawn_blocking(call).await {
+        Ok(result) => result.map_err(ApiError::history),
+        Err(e) => Err(ApiError::history(anyhow::anyhow!(e))),
+    }
+}

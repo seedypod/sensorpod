@@ -1,0 +1,40 @@
+{
+  "branches": ["main"],
+  "plugins": [
+    [
+      "@semantic-release/commit-analyzer",
+      {
+        "preset": "conventionalcommits",
+        "releaseRules": [
+          { "type": "docs", "scope": "README", "release": "patch" },
+          { "type": "test", "release": "patch" },
+          { "type": "style", "release": "patch" },
+          { "type": "perf", "release": "patch" },
+          { "type": "ci", "release": "patch" },
+          { "type": "build", "release": "patch" },
+          { "type": "chore", "release": "patch" },
+          { "type": "refactor", "release": "patch" }
+        ]
+      }
+    ],
+    ["@semantic-release/release-notes-generator", { "preset": "conventionalcommits" }],
+    [
+      "@semantic-release/exec",
+      {
+        "prepareCmd": "env -u GITHUB_TOKEN -u GH_TOKEN scripts/build-release ${nextRelease.version}"
+      }
+    ],
+    [
+      "@semantic-release/github",
+      {
+        "assets": [
+          { "path": "release-assets/sensorsd-aarch64-unknown-linux-gnu", "label": "sensorsd (Raspberry Pi 3 B+ and later, aarch64)" },
+          { "path": "release-assets/sensorsd-aarch64-unknown-linux-gnu.sha256", "label": "sensorsd (aarch64) sha256" },
+          { "path": "release-assets/install", "label": "install script for Raspberry Pi OS" },
+          { "path": "release-assets/sensorsd.service", "label": "systemd unit" },
+          { "path": "release-assets/config.example.toml", "label": "example config" }
+        ]
+      }
+    ]
+  ]
+}

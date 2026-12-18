@@ -1,0 +1,44 @@
+[workspace]
+resolver = "2"
+members = ["crates/ezo", "crates/sensorsd"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+repository = "https://github.com/seedypod/sensors"
+rust-version = "1.88"
+
+[workspace.dependencies]
+ezo = { path = "crates/ezo" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal", "sync"] }
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"
+toml = "0.9"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+axum = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rppal = "0.22"
+embedded-graphics = "0.8"
+libc = "0.2"
+u8g2-fonts = "0.9"
+mipidsi = "0.10"
+png = "0.18"
+tempfile = "3"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+# Kept on purpose: a panic anywhere ends the process, and systemd starts it
+# again (Restart=on-failure), so the daemon never runs on with a task missing.
+# A release build therefore never sees a panicked task's JoinError or a
+# poisoned lock; code that handles those only runs in tests and debug builds.
+panic = "abort"

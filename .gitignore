@@ -2,3 +2,5 @@
 
 # Rust
 target/
+release-assets/
+.reviews/

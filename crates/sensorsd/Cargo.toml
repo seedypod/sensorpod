@@ -1,0 +1,52 @@
+[package]
+name = "sensorsd"
+description = "pH and EC monitor daemon: reads Atlas Scientific EZO circuits, keeps history, serves a local page and publishes readings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+name = "sensorsd"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sensorsd"
+path = "src/main.rs"
+
+[dependencies]
+ezo.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+chrono.workspace = true
+clap.workspace = true
+reqwest.workspace = true
+embedded-graphics.workspace = true
+mipidsi = { workspace = true, optional = true }
+rppal = { workspace = true, optional = true, features = ["embedded-hal"] }
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+u8g2-fonts.workspace = true
+
+# adjtimex, for whether the clock is synchronised.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+png.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util", "net", "io-util"] }
+tower = { version = "0.5", features = ["util"] }
+
+[features]
+default = []
+# The real I²C bus and the ST7789 display (rppal). Default builds and CI tests run against ezo::fake::FakeBus.
+hardware = ["ezo/hardware", "dep:mipidsi", "dep:rppal"]

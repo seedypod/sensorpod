@@ -1,0 +1,152 @@
+---
+type: "Reference"
+title: "Configuration"
+description: "Every key of sensorsd's TOML config with its type, default, valid range and effect, plus the command-line flags and the paths the daemon uses on the Pi."
+status: "draft"
+generated: {"by": "claude/fable-5.2", "at": "2026-12-18T07:25:00+00:00"}
+sources: [{"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/config.rs", "title": "crates/sensorsd/src/config.rs: the config's types, defaults and validation"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/main.rs", "title": "crates/sensorsd/src/main.rs: command-line flags and logging"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/packaging/config.example.toml", "title": "packaging/config.example.toml: the config the installer writes"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/packaging/sensorsd.service", "title": "packaging/sensorsd.service: the systemd unit"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/scripts/install", "title": "scripts/install: paths, user and groups"}, {"resource": "./hardware/display.md", "title": "Display wiring"}]
+---
+
+# Configuration
+
+`sensorsd` reads one TOML file, `/etc/sensorsd/config.toml` unless
+`--config` says otherwise. The installer writes it once from
+[`packaging/config.example.toml`](https://github.com/seedypod/sensors/blob/dev/packaging/config.example.toml)
+and never overwrites it.
+
+The file is checked whole when it's loaded. Every problem is reported at
+once, in words that say what to change, and the daemon doesn't start with a
+bad file. Unknown keys are refused, so a typo is an error and not a silent
+default. The file is read at start only. After a change, check it with the
+service stopped, because `--check` talks to the probes and two processes on
+one bus garble each other's replies:
+
+```sh
+sudo systemctl stop sensorsd
+sudo sensorsd --check --config /etc/sensorsd/config.toml
+sudo systemctl start sensorsd
+```
+
+## Keys
+
+### Top level
+
+| Key | Type | Default | Valid | |
+|---|---|---|---|---|
+| `interval_s` | integer | `60` | at least one round's worst case: 4 for pH and EC, 7 with an RTD as well | Seconds between rounds of readings |
+
+The floor is 1.8 s per probe (a read is a 900 ms wait, and the driver waits
+once more on a circuit that's still processing), plus 600 ms for each pH or
+EC probe when an RTD is configured, rounded up to a whole second.
+
+### `[history]`
+
+| Key | Type | Default | Valid | |
+|---|---|---|---|---|
+| `path` | string | `"/var/lib/sensorsd/history.db"` | a path the service can write | The SQLite database of readings, publisher positions and calibration times |
+| `retention_days` | integer | `365` | 1 or more | Readings older than this are deleted, at start and then hourly. Calibration records are kept |
+
+The service's sandbox lets it write only under `/var/lib/sensorsd`. A `path`
+anywhere else passes `--check` and then fails when the service starts, unless
+a drop-in (`sudo systemctl edit sensorsd`) adds `ReadWritePaths=` for its
+directory, which the `sensorsd` user must be able to write.
+
+### `[api]`
+
+| Key | Type | Default | Valid | |
+|---|---|---|---|---|
+| `listen` | string | `"0.0.0.0:80"` | an IP address and port | Where the local page and [API](api.md) listen. If it can't be bound, the daemon logs it and reads on without them |
+| `allowed_hosts` | list of strings | `[]` | host names, without scheme, port or path | Extra names the page and API answer to. The box always answers to its IP address, `localhost`, its hostname and `<hostname>.local`; a request under any other name gets `421` ([why](api.md#trust)). List the name here if you reach the box by another DNS name or through a reverse proxy |
+
+Port 80 is below 1024, which an ordinary user may not bind. The installed
+service may: its unit gives the `sensorsd` user `CAP_NET_BIND_SERVICE` and
+nothing else. Run by hand without root (`--fake-bus` on a development
+machine, for one), set `listen` to a port above 1023, such as
+`"127.0.0.1:8080"`; otherwise the daemon logs that it can't listen and reads
+on without the page. Any other port works under the service too, and the
+display then shows it in the page's address.
+
+### `[[probes]]`
+
+One block per EZO circuit. At least one is required.
+
+| Key | Type | Default | Valid | |
+|---|---|---|---|---|
+| `sensor` | string | required | `"ph"`, `"ec"`, `"water_temp"`; each at most once | What the circuit measures: EZO-pH, EZO-EC, EZO-RTD |
+| `address` | integer | `99` for `ph`, `100` for `ec`, `102` for `water_temp` (Atlas's 0x63, 0x64, 0x66) | 8 to 119, each used once | The circuit's I²C address, in decimal |
+
+With a `water_temp` probe configured, each round reads the temperature first
+and sends it to the pH and EC circuits before reading them.
+
+### `[[publishers]]`
+
+Optional; the box reads and keeps history with none. `kind` selects the
+consumer, and `"seedypod"` is the only one.
+
+| Key | Type | Default | Valid | |
+|---|---|---|---|---|
+| `kind` | string | required | `"seedypod"` | Posts to seedypod core's `POST /api/readings` (core ADR 0033) |
+| `name` | string | required | not empty; unique among publishers | Names this publisher's position in the history. Renaming it starts it again from the oldest reading kept |
+| `url` | string | required | `http://` or `https://` with a host; a port and a path are fine; no query, fragment, user name or password | Core's base URL, e.g. `http://seedypod.local:3000`. `/api/readings` is added to its path |
+| `token` | string | required | not empty | The external source's token from seedypod's Settings. Never logged |
+| `batch` | integer | `500` | 1 to 1000 (core's limit) | Readings per request when catching up |
+
+The seedypod publisher sends only readings whose quality is `good`.
+
+The token is sent as it is, over whatever scheme `url` uses. Core serves
+plain HTTP on the LAN (core ADR 0033 accepts tokens in the clear there), so
+keep an `http://` url to a network you trust, or put core behind `https://`.
+
+A reply only counts as delivered when it is core's: a `2xx` that isn't JSON
+(a captive portal's page, another program at that address) is retried, and
+the publisher's state says to check the url.
+
+### `[display]`
+
+The ST7789 on SPI0. Wiring, and what's unverified, is in
+[Display wiring](hardware/display.md).
+
+| Key | Type | Default | Valid | |
+|---|---|---|---|---|
+| `enabled` | boolean | `false` | | Drive the display. Needs a build with the `hardware` feature, which releases are |
+| `rotation` | integer | `0` | `0` or `180` | `180` turns the picture over for a display mounted the other way up |
+| `backlight` | boolean | `true` | | `false` turns the backlight off, if its pin is wired |
+| `page_s` | integer | `8` | 1 to 3600 | Seconds each page shows |
+| `dc_pin` | integer | `25` | a BCM GPIO from 0 to 27, not 2, 3 or 7 to 11; the three pins must differ | Data/command |
+| `reset_pin` | integer | `24` | same | Reset |
+| `backlight_pin` | integer | `18` | same | Backlight |
+
+The display keys are validated whether or not `enabled` is true.
+
+## Command line
+
+```
+sensorsd [--config <path>] [--check] [--fake-bus [--publish]]
+```
+
+| Flag | |
+|---|---|
+| `--config <path>` | The TOML file. Default `/etc/sensorsd/config.toml` |
+| `--check` | Validate the config, ask each configured circuit what it is (`i`), print a line per probe, and exit: 0 if all answered as configured, 1 otherwise. No reading is taken and nothing is stored. Stop the service first: two processes on one bus garble each other's replies |
+| `--fake-bus` | Run against a simulated bus with one circuit per configured probe, as slow as the real ones. For development; works with `--check` too. The simulated readings are stored in the history as if they were real, so it refuses to start while `[history] path` is the default, `/var/lib/sensorsd/history.db`: point it somewhere else. The configured publishers are not started |
+| `--publish` | Only with `--fake-bus`: start the configured publishers anyway, so the simulated readings are posted as if they were real. For testing against a development seedypod, never one whose readings matter |
+| `--version`, `--help` | |
+
+Without `--fake-bus`, a build without the `hardware` feature exits with an
+error saying it can't reach an I²C bus.
+
+Logs go to standard error, which the service sends to the journal
+(`journalctl -u sensorsd`). The level is `sensorsd=info` unless `RUST_LOG` is
+set. `SIGINT` and `SIGTERM` stop the daemon cleanly: the round in flight is
+finished and stored first.
+
+## Paths on the Pi
+
+| Path | |
+|---|---|
+| `/usr/local/bin/sensorsd` | The binary |
+| `/etc/sensorsd/config.toml` | The config; `0640 root:sensorsd`, because it holds the publisher's token |
+| `/var/lib/sensorsd/history.db` | The history, with SQLite's `-wal` and `-shm` files beside it. The only place the service writes |
+| `/etc/systemd/system/sensorsd.service` | The unit; runs as user `sensorsd` with groups `i2c`, `spi` and `gpio`, and one capability, `CAP_NET_BIND_SERVICE`, for port 80 |
+| `/dev/i2c-1` | The Pi's I²C bus, which the installer enables |
+| `/dev/spidev0.0` | SPI0 for the display; not enabled by the installer |
