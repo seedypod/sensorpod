@@ -2,6 +2,7 @@
 
 ## 2026-12-18
 
+- **Update**: [Implementation plan](implementation-plan.md): the core track is written and open as core#335; the publisher has delivered to it from the fake bus through an outage and a revoked token; Home Assistant and HomeKit don't show external readings yet.
 - **Update**: [Configuration](configuration.md) and [Local API](api.md): `--fake-bus` refuses the default history path and `--publish` runs the publishers on simulated readings; `clock_synchronized` is `false` when the kernel can't be asked.
 - **Update**: [Local API](api.md) and [Configuration](configuration.md) after review: the `Host` allowlist and `[api] allowed_hosts`, `next_from` for walking raw history, the `reset` entry in the calibration log, `interval_s` capped at a day, the publisher url rules and that the token travels as-is, and stopping the service before `--check`.
 - **Creation**: [Local API](api.md): every route under `/api/` with its parameters, response shape, status codes and error body, the calibration order rules, the cross-origin guard and the LAN trust statement; examples captured from the daemon on its simulated bus.

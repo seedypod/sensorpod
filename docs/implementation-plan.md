@@ -9,7 +9,7 @@ sources: [{"resource": "./adr/index.md", "title": "Architecture decision records
 
 # Implementation plan
 
-**Status:** the software of Phases 0, 2, 3, 4 and 6 is written and tested on a fake I²C bus (2026-12-18); none of it has run on the hardware yet. Phase 1, the core track and Phase 5 are open; parts in hand · **Author:** @ng (drafted with Claude)
+**Status:** the software of Phases 0, 2, 3, 4 and 6 is written and tested on a fake I²C bus (2026-12-18); none of it has run on the hardware yet. The core track is written and open as [core#335](https://github.com/seedypod/core/pull/335). Phase 1 and Phase 5 are open; parts in hand · **Author:** @ng (drafted with Claude)
 
 Legend: **∥** = can run in parallel with the preceding item(s) · **⛔** = hard
 dependency · **⏱** = rough effort for one person.
@@ -42,7 +42,7 @@ the code or script exists but hasn't been exercised where it has to work;
 | 1.1 | Flash Raspberry Pi OS Lite (64-bit) on the Pi 3 B+; hostname, Wi-Fi, SSH | | open; Imager settings |
 | 1.2 | Confirm each EZO's mode (`i` over UART at 9600 baud), then switch: `I2C,99` (pH), `I2C,100` (EC) | ∥ 1.1 | open; USB-to-TTL cable, or Atlas's PGND-to-TX method |
 | 1.3 | Seat both circuits on the i3 InterLink, shield on the Pi, probes on the SMA jacks; enable I²C | ⛔ 1.1, 1.2 | open; pH and EC in the two isolated slots; keep the pH probe wet |
-| 1.4 | `i2cdetect -y 1` shows 63 and 64; raw `R` reads with `i2ctransfer` give plausible pH and EC | ⛔ 1.3 | open; include an EC solution above 999 µS/cm (see [Found while building](#found-while-building)) |
+| 1.4 | `i2cdetect -y 1` shows 63 and 64; raw `R` reads with `i2ctransfer` give plausible pH and EC | ⛔ 1.3 | open; include an EC solution above 999 µS/cm (see [Found while building](#found-while-building)); written 2026-12-18, core#335. Adds a 503 while the unit's clock isn't trusted |
 | 1.5 | Record what was seen in `knowledge/`: read times, idle values in tap water, any surprises | ⛔ 1.4 | open; feeds the fake bus's timings and replies |
 | 1.6 | Check whether the shield passes the GPIO header through (for the display in Phase 6) | ∥ 1.4 | open; Atlas says every pin stays available, not checked on the board; else plan an EYESPI adapter |
 
@@ -75,7 +75,7 @@ half is met; the second waits for Phase 1.
 | # | Task | ∥ | Notes |
 |---|---|---|---|
 | 4.1 | Publisher trait; each publisher runs on its own task with its own history cursor, backoff, and batched catch-up oldest first | | done 2026-12-18 |
-| 4.2 | seedypod publisher: `POST /api/readings` with the source token; handles per-reading refusals | ⛔ 4.1 | done 2026-12-18 against a mock server; end to end ⛔ C.2 |
+| 4.2 | seedypod publisher: `POST /api/readings` with the source token; handles per-reading refusals | ⛔ 4.1 | done 2026-12-18 against a mock server, and against core#335 on its simulator from the fake bus (delivery, a 14 s outage with catch-up, a revoked token); from the box ⛔ 5.2 |
 | 4.3 | Tests: core down for an hour, then back; a refused reading; a token revoked | ⛔ 4.2 | done 2026-12-18 |
 
 ## Core track — seedypod/core ADR 0033  ⏱ 1 week  **∥ Phases 2–4**
@@ -84,11 +84,11 @@ All open: this is work in seedypod/core, where only the ADR exists so far.
 
 | # | Task | ∥ | Notes |
 |---|---|---|---|
-| C.1 | External sources in Settings: create and revoke, token shown once, hashed at rest | | |
+| C.1 | External sources in Settings: create and revoke, token shown once, hashed at rest | | written 2026-12-18, core#335 (open) |
 | C.2 | `POST /api/readings`: validation, unit conversion, per-reading refusals, OpenAPI entry | ⛔ C.1 | follows `POST /api/analyses/results`; has to match what the publisher sends and expects (see [Found while building](#found-while-building)) |
-| C.3 | Merging `HalClient`: freshness, one source per quantity, `calibrate()` refused | ∥ C.2 | tests with `SimHal` |
-| C.4 | Sensors screen: External sources section | ⛔ C.1, C.3 | |
-| C.5 | Update core's Adding a probe guide | ⛔ C.4 | |
+| C.3 | Merging `HalClient`: freshness, one source per quantity, `calibrate()` refused | ∥ C.2 | tests with `SimHal`; written 2026-12-18, core#335 |
+| C.4 | Sensors screen: External sources section | ⛔ C.1, C.3 | written 2026-12-18, core#335 |
+| C.5 | Update core's Adding a probe guide | ⛔ C.4 | written 2026-12-18, core#335 |
 
 ## Phase 5 — End to end  ⏱ 1 day hands-on, then a two-week soak  ⛔ 1.4, 3.3, 4.2, C.4
 
@@ -97,7 +97,7 @@ All open: needs the box brought up (Phase 1) and core's endpoint (C.1–C.4).
 | # | Task | ∥ | Notes |
 |---|---|---|---|
 | 5.1 | Calibrate both probes on the box; probes into the Gardyn's tank | | |
-| 5.2 | Register the box in seedypod; readings appear under Water quality, in Home Assistant and HomeKit | ⛔ 5.1 | |
+| 5.2 | Register the box in seedypod; readings appear under Water quality, in Home Assistant and HomeKit | ⛔ 5.1 | core#335 shows them under Water quality; Home Assistant and HomeKit don't get external readings yet and need a decision in core |
 | 5.3 | Pull the network for an hour; the box keeps reading and catches up; seedypod shows the gap as stale, then backfills history | ⛔ 5.2 | |
 | 5.4 | Two-week soak: drift against a pH 7 check, posting failures, memory and SD writes | ⛔ 5.2 | record in `knowledge/` |
 
