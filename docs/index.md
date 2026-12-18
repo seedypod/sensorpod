@@ -10,6 +10,7 @@ profile as `knowledge/` and as seedypod/core). Concepts carry frontmatter with
 contents.
 
 - [Architecture decision records](adr/index.md) — Why things are the way they are.
+- [Implementation plan](implementation-plan.md) — Phases to 1.0 with parallelism markers, including core's ingest endpoint.
 - [Bill of materials](hardware/bom.md) — Parts, prices and calibration supplies.
 
 Facts and evidence live in the sibling bundle `knowledge/`.
