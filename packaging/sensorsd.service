@@ -42,7 +42,10 @@ DevicePolicy=closed
 DeviceAllow=char-i2c rw
 DeviceAllow=char-spi rw
 DeviceAllow=char-gpiochip rw
+# rppal maps the GPIO registers through /dev/gpiomem, or /dev/gpiomem0 on a Pi 5 (RP1).
+# Whichever this Pi lacks is skipped at start.
 DeviceAllow=/dev/gpiomem rw
+DeviceAllow=/dev/gpiomem0 rw
 
 [Install]
 WantedBy=multi-user.target

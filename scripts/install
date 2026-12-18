@@ -53,7 +53,9 @@ packaged() {
   fi
 }
 
-# Sets BIN_SRC to a binary that's safe to install: --local's, or the release's once its SHA-256 matches.
+# Sets BIN_SRC to the binary to install: --local's, or the release's once it matches the SHA-256
+# published beside it. That shows the download arrived whole. Both files come from the same release,
+# so it says nothing about whether the release itself can be trusted.
 stage_binary() {
   if [ -n "$LOCAL" ]; then
     [ -f "$LOCAL" ] || die "--local $LOCAL: no such file"
@@ -67,8 +69,8 @@ stage_binary() {
   fetch "$ASSET" "$TMP/$ASSET"
   fetch "$ASSET.sha256" "$TMP/$ASSET.sha256"
   (cd "$TMP" && sha256sum -c --status "$ASSET.sha256") \
-    || die "sensorsd doesn't match its SHA-256; nothing was installed"
-  ok "SHA-256 matches"
+    || die "the sensorsd download doesn't match the release's SHA-256 (cut short or corrupted); nothing was installed"
+  ok "the download is intact (it matches the release's SHA-256)"
   BIN_SRC="$TMP/$ASSET"
 }
 
@@ -136,7 +138,9 @@ check() {
     warn "sensorsd --check failed, as expected before the reboot that turns I²C on"
   else
     warn "sensorsd --check failed (above). The install is done; once the probes are attached and $CONF is right, run:"
+    warn "  sudo systemctl stop sensorsd"
     warn "  sudo sensorsd --check --config $CONF"
+    warn "  sudo systemctl start sensorsd"
   fi
 }
 
