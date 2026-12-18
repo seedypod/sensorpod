@@ -9,7 +9,7 @@ use sensorsd::daemon;
 use tokio::signal::unix::{signal, SignalKind};
 
 #[derive(Parser, Debug)]
-#[command(name = "sensorsd", version, about = "pH and EC monitor daemon")]
+#[command(name = "sensorsd", version = sensorsd::version::BUILD, about = "pH and EC monitor daemon")]
 struct Cli {
     /// Path to the TOML config.
     #[arg(long, default_value = "/etc/sensorsd/config.toml")]

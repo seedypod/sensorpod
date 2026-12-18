@@ -47,7 +47,10 @@ jobs:
           key: aarch64-unknown-linux-gnu
       - name: Install cross
         uses: taiki-e/install-action@cross
+      # The build container has no git, so the commit `sensorsd --version` shows is handed in (Cross.toml).
       - run: cross build --locked --release --target aarch64-unknown-linux-gnu -p sensorsd --features hardware
+        env:
+          SENSORSD_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/upload-artifact@v6
         with:
           name: sensorsd-aarch64-unknown-linux-gnu
