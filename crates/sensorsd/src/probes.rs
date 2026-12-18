@@ -12,6 +12,18 @@
 //! processing, and nothing here retries beyond that: the next round is the
 //! retry.
 //!
+//! **First contact.** A round doesn't read a circuit it hasn't made sure of:
+//! it asks what the circuit is (`i`), then sets what a reading depends on and
+//! the circuit keeps across power cuts, °C on the RTD (`S,c`) and the
+//! conductivity output on the EC circuit (`O,EC,1`), and reads back the EC
+//! probe's cell constant (`K,?`), which is only logged when it isn't 1.0. A
+//! circuit that turns out to be another kind, or refuses its setting, is an
+//! error for that sensor every round until it passes, and until then a live
+//! read or a calibration of it is refused too. A read error puts a circuit
+//! back to unknown, since what was unplugged may have been swapped, and the
+//! next round makes sure of it again. The extra commands are 300 ms each and
+//! happen only then, so a first round is up to 1.8 s longer than the rest.
+//!
 //! A reading is `suspect`, rather than `good`, when any of these holds:
 //!
 //! - its value is outside what the probe can measure: pH outside 0–14, EC
@@ -20,12 +32,18 @@
 //! - an RTD is configured but this pH or EC read went uncompensated: the
 //!   temperature read failed or was out of range, or the circuit refused it;
 //! - the system clock isn't synchronised yet, so the timestamp can't be
-//!   trusted (the Pi has no RTC and the daemon doesn't wait for the network).
+//!   trusted (the Pi has no RTC and the daemon doesn't wait for the network);
+//! - a person read or calibrated that probe on its own within the last
+//!   [`HANDLED_FOR`]: it is likely sitting in a buffer or drying on the
+//!   bench, not in the reservoir. Such readings stay in the box's history
+//!   and are kept from consumers that act on them. A temperature probe
+//!   being handled isn't used for compensation either.
 
-use std::path::PathBuf;
+use std::collections::HashMap;
 use std::sync::mpsc;
+use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use ezo::{CalPoint, Delay, Ezo, EzoError, I2cBus};
 use serde::Serialize;
 use tokio::sync::oneshot;
@@ -37,6 +55,9 @@ use crate::reading::{Quality, Reading, SensorKind};
 const EC_MAX: f64 = 200.0;
 /// The EZO-RTD's range, in °C.
 const RTD_RANGE: std::ops::RangeInclusive<f64> = -126.0..=1254.0;
+/// How long after a live read or a calibration a probe's readings stay
+/// `suspect`: time to finish the step, rinse the probe and put it back.
+pub const HANDLED_FOR: Duration = Duration::from_secs(300);
 
 /// Where timestamps come from; tests pass a closure.
 pub trait Clock: Send {
@@ -69,30 +90,37 @@ impl<F: Fn() -> bool + Send> TimeSync for F {
     }
 }
 
-/// systemd-timesyncd's answer: it creates `synchronized` in its runtime
-/// directory at the first sync after boot. Where that directory doesn't
-/// exist (no systemd, another NTP client, a laptop) there's nothing to go
-/// on, and the clock is taken as fine.
-#[derive(Debug, Clone)]
-pub struct Timesyncd {
-    dir: PathBuf,
-}
+/// The kernel's answer on Linux: its clock discipline keeps `STA_UNSYNC` set
+/// from boot until an NTP client (timesyncd, chrony, ntpd) has set the time,
+/// which is what `timedatectl` shows as "System clock synchronized". If the
+/// kernel can't be asked, that is logged once and the clock is taken as
+/// fine, as it is on every other system.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct KernelTimeSync;
 
-impl Timesyncd {
-    pub fn at(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into() }
-    }
-}
-
-impl Default for Timesyncd {
-    fn default() -> Self {
-        Self::at("/run/systemd/timesync")
-    }
-}
-
-impl TimeSync for Timesyncd {
+impl TimeSync for KernelTimeSync {
+    #[cfg(target_os = "linux")]
     fn synchronized(&self) -> bool {
-        !self.dir.is_dir() || self.dir.join("synchronized").exists()
+        // SAFETY: `timex` is plain integers, so all zeroes is a valid value,
+        // and with `modes` 0 the call only fills the struct in.
+        let (state, status) = unsafe {
+            let mut timex: libc::timex = std::mem::zeroed();
+            (libc::adjtimex(&mut timex), timex.status)
+        };
+        if state < 0 {
+            static WARNED: std::sync::Once = std::sync::Once::new();
+            WARNED.call_once(|| {
+                let error = std::io::Error::last_os_error();
+                tracing::warn!(%error, "can't ask the kernel whether the clock is synchronised; assuming it is");
+            });
+            return true;
+        }
+        status & libc::STA_UNSYNC == 0
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn synchronized(&self) -> bool {
+        true
     }
 }
 
@@ -162,13 +190,13 @@ pub struct ProbeHandle {
 }
 
 impl ProbeHandle {
-    /// Start the bus thread with the system clock and timesyncd's marker.
+    /// Start the bus thread with the system clock and the kernel's word on it.
     pub fn spawn<B, D>(bus: B, delay: D, probes: &[ProbeConfig]) -> Self
     where
         B: I2cBus + 'static,
         D: Delay + 'static,
     {
-        Self::spawn_with(bus, delay, probes, SystemClock, Timesyncd::default())
+        Self::spawn_with(bus, delay, probes, SystemClock, KernelTimeSync)
     }
 
     pub fn spawn_with<B, D>(
@@ -189,6 +217,7 @@ impl ProbeHandle {
             probes: probes.to_vec(),
             clock,
             time_sync,
+            circuits: HashMap::new(),
         };
         std::thread::Builder::new()
             .name("probes".into())
@@ -230,7 +259,8 @@ impl ProbeHandle {
 
     /// One reading from one probe, now: what a person watches settle while
     /// calibrating. Only that circuit is touched; no temperature is sent, so
-    /// the circuit compensates with whatever the last round left it.
+    /// the circuit compensates with whatever the last round left it, and the
+    /// reading's quality says whether that round's compensation went through.
     pub async fn read_one(&self, sensor: SensorKind) -> Result<Reading, ProbeError> {
         self.request(|reply| Command::ReadOne(sensor, reply))
             .await
@@ -266,24 +296,108 @@ impl ProbeHandle {
     }
 }
 
+/// Whether a circuit is what the config says and set up to be read.
+#[derive(Debug, Default)]
+enum Trust {
+    /// Not asked yet, or not since its last read error.
+    #[default]
+    Unknown,
+    Verified,
+    /// It answered as another kind of circuit, or refused its setting.
+    Refused(EzoError),
+}
+
+/// What the worker remembers about one circuit between commands.
+#[derive(Debug, Default)]
+struct Circuit {
+    trust: Trust,
+    /// When a person last read or calibrated it on its own.
+    handled: Option<DateTime<Utc>>,
+    /// Whether the last round got the water temperature to it; `None`
+    /// before the first round.
+    compensated: Option<bool>,
+}
+
 struct Worker<B, D, C, T> {
     bus: B,
     delay: D,
     probes: Vec<ProbeConfig>,
     clock: C,
     time_sync: T,
+    circuits: HashMap<SensorKind, Circuit>,
 }
 
 impl<B: I2cBus, D: Delay, C: Clock, T: TimeSync> Worker<B, D, C, T> {
-    /// A dropped caller has stopped waiting; its reply has nowhere to go.
+    /// A caller that has stopped waiting has dropped its end of the reply.
+    /// Its command is skipped, so requests abandoned while the bus was busy
+    /// don't hold up the round queued behind them. A calibration is the
+    /// exception: it changes the circuit, its caller is told to expect it,
+    /// and it runs whoever is still listening.
     fn run(&mut self, command: Command) {
         match command {
-            Command::ReadAll(reply) => drop(reply.send(self.read_all())),
-            Command::ReadOne(sensor, reply) => drop(reply.send(self.read_one(sensor))),
             Command::Calibrate(sensor, point, reply) => drop(reply.send(self.calibrate(sensor, point))),
-            Command::CalStatus(sensor, reply) => drop(reply.send(self.cal_status(sensor))),
-            Command::Check(reply) => drop(reply.send(self.check())),
+            Command::ReadAll(reply) if !reply.is_closed() => drop(reply.send(self.read_all())),
+            Command::ReadOne(sensor, reply) if !reply.is_closed() => drop(reply.send(self.read_one(sensor))),
+            Command::CalStatus(sensor, reply) if !reply.is_closed() => {
+                drop(reply.send(self.cal_status(sensor)))
+            }
+            Command::Check(reply) if !reply.is_closed() => drop(reply.send(self.check())),
+            Command::ReadAll(_) | Command::ReadOne(..) | Command::CalStatus(..) | Command::Check(_) => {}
         }
+    }
+
+    fn circuit(&mut self, sensor: SensorKind) -> &mut Circuit {
+        self.circuits.entry(sensor).or_default()
+    }
+
+    /// First contact, in the module doc. Nothing is sent to a verified circuit.
+    fn make_sure_of(&mut self, probe: ProbeConfig) -> Result<(), ProbeError> {
+        let sensor = probe.sensor;
+        if matches!(self.circuit(sensor).trust, Trust::Verified) {
+            return Ok(());
+        }
+        let mut ezo = self.ezo(probe);
+        let contact = ezo.probe().and_then(|_| ezo.configure());
+        if contact.is_ok() && sensor == SensorKind::Ec {
+            match ezo.cell_constant() {
+                Ok(k) if (k - 1.0).abs() > 1e-6 => tracing::warn!(
+                    k,
+                    "the EC circuit is set for a K {k} probe, not the K 1.0 this box expects: \
+                     its readings will be off until that is changed (K,1.0) and it is calibrated again"
+                ),
+                Ok(_) => {}
+                Err(e) => tracing::debug!(error = %e, "couldn't read the EC probe's cell constant"),
+            }
+        }
+        self.circuit(sensor).trust = match &contact {
+            Ok(()) => Trust::Verified,
+            Err(e @ (EzoError::WrongCircuit { .. } | EzoError::Setup { .. })) => Trust::Refused(e.clone()),
+            Err(_) => Trust::Unknown,
+        };
+        contact.map_err(|source| ProbeError::Ezo { sensor, source })
+    }
+
+    /// The error a live read or a calibration gets from a circuit the last
+    /// round found to be the wrong one.
+    fn refused(&mut self, sensor: SensorKind) -> Result<(), ProbeError> {
+        match &self.circuit(sensor).trust {
+            Trust::Refused(source) => Err(ProbeError::Ezo {
+                sensor,
+                source: source.clone(),
+            }),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether a person had `sensor`'s probe out of the water a moment ago.
+    /// Either way round, so a clock that steps back doesn't leave a probe
+    /// suspect for as long as the step.
+    fn handled(&mut self, sensor: SensorKind) -> bool {
+        let now = self.clock.now();
+        let window = TimeDelta::from_std(HANDLED_FOR).unwrap_or(TimeDelta::MAX);
+        self.circuit(sensor)
+            .handled
+            .is_some_and(|at| (now - at).abs() < window)
     }
 
     fn ezo(&mut self, probe: ProbeConfig) -> Ezo<&mut B, &mut D> {
@@ -311,17 +425,24 @@ impl<B: I2cBus, D: Delay, C: Clock, T: TimeSync> Worker<B, D, C, T> {
 
         let mut temperature = None;
         if let Some(i) = rtd {
-            let read = self.read(probes[i], true, clock_synced);
+            let in_water = !self.handled(SensorKind::WaterTemp);
+            let read = self
+                .make_sure_of(probes[i])
+                .and_then(|()| self.read(probes[i], in_water && clock_synced));
             temperature = read
                 .as_ref()
                 .ok()
                 .map(|r| r.value)
-                .filter(|t| RTD_RANGE.contains(t));
+                .filter(|t| in_water && RTD_RANGE.contains(t));
             results[i] = Some(read);
         }
 
         for (i, &probe) in probes.iter().enumerate() {
             if Some(i) == rtd {
+                continue;
+            }
+            if let Err(e) = self.make_sure_of(probe) {
+                results[i] = Some(Err(e));
                 continue;
             }
             let compensated = match (rtd, temperature) {
@@ -335,38 +456,46 @@ impl<B: I2cBus, D: Delay, C: Clock, T: TimeSync> Worker<B, D, C, T> {
                     }
                 },
             };
-            results[i] = Some(self.read(probe, compensated, clock_synced));
+            self.circuit(probe.sensor).compensated = Some(compensated);
+            let in_water = !self.handled(probe.sensor);
+            results[i] = Some(self.read(probe, compensated && in_water && clock_synced));
         }
         results.into_iter().flatten().collect()
     }
 
     fn read_one(&mut self, sensor: SensorKind) -> Result<Reading, ProbeError> {
         let probe = self.configured(sensor)?;
+        self.refused(sensor)?;
         let clock_synced = self.time_sync.synchronized();
-        self.read(probe, true, clock_synced)
+        let uncompensated = self.probes.iter().any(|p| p.sensor == SensorKind::WaterTemp)
+            && sensor != SensorKind::WaterTemp
+            && self.circuit(sensor).compensated != Some(true);
+        self.circuit(sensor).handled = Some(self.clock.now());
+        self.read(probe, !uncompensated && clock_synced)
     }
 
-    fn read(
-        &mut self,
-        probe: ProbeConfig,
-        compensated: bool,
-        clock_synced: bool,
-    ) -> Result<Reading, ProbeError> {
+    /// One `R`. `sound` is everything but the value that makes a reading good.
+    fn read(&mut self, probe: ProbeConfig, sound: bool) -> Result<Reading, ProbeError> {
         let sensor = probe.sensor;
-        let value = self
-            .ezo(probe)
-            .read()
-            .map_err(|source| ProbeError::Ezo { sensor, source })?;
+        let value = match self.ezo(probe).read() {
+            Ok(value) => value,
+            Err(source) => {
+                self.circuit(sensor).trust = Trust::Unknown;
+                return Err(ProbeError::Ezo { sensor, source });
+            }
+        };
         Ok(Reading {
             sensor,
             value,
             ts: self.clock.now(),
-            quality: quality(sensor, value, compensated, clock_synced),
+            quality: quality(sensor, value, sound),
         })
     }
 
     fn calibrate(&mut self, sensor: SensorKind, point: CalPoint) -> Result<CalStatus, ProbeError> {
         let probe = self.configured(sensor)?;
+        self.refused(sensor)?;
+        self.circuit(sensor).handled = Some(self.clock.now());
         self.ezo(probe)
             .calibrate(point)
             .map_err(|source| ProbeError::Ezo { sensor, source })?;
@@ -414,13 +543,13 @@ impl<B: I2cBus, D: Delay, C: Clock, T: TimeSync> Worker<B, D, C, T> {
 }
 
 /// The rules in the module doc.
-fn quality(sensor: SensorKind, value: f64, compensated: bool, clock_synced: bool) -> Quality {
+fn quality(sensor: SensorKind, value: f64, sound: bool) -> Quality {
     let in_range = match sensor {
         SensorKind::Ph => (0.0..=14.0).contains(&value),
         SensorKind::Ec => (0.0..=EC_MAX).contains(&value),
         SensorKind::WaterTemp => RTD_RANGE.contains(&value),
     };
-    if in_range && compensated && clock_synced {
+    if in_range && sound {
         Quality::Good
     } else {
         Quality::Suspect
@@ -497,8 +626,28 @@ mod tests {
     const BOX: [SensorKind; 2] = [Ph, Ec];
     const WITH_RTD: [SensorKind; 3] = [Ph, Ec, WaterTemp];
 
+    /// What the bus saw apart from first contact, which only the tests about it spell out.
     fn commands(bus: &FakeBus) -> Vec<(u16, String)> {
-        bus.commands()
+        let contact = ["i", "S,c", "O,EC,1", "K,?"];
+        let mut all = bus.commands();
+        all.retain(|(_, c)| !contact.contains(&c.as_str()));
+        all
+    }
+
+    /// A handle whose circuits have been through a first round.
+    async fn settled(bus: &FakeBus, sensors: &[SensorKind]) -> ProbeHandle {
+        let probes = handle(bus, sensors);
+        assert!(probes.read_all().await.iter().all(Result::is_ok));
+        probes
+    }
+
+    /// Start `command` on its way to the bus thread, then stop waiting for it.
+    async fn abandon<T>(command: impl std::future::Future<Output = T>) {
+        tokio::select! {
+            biased;
+            _ = command => panic!("the bus thread should have been busy"),
+            _ = std::future::ready(()) => {}
+        }
     }
 
     fn sent(addr: u16, cmd: &str) -> (u16, String) {
@@ -526,13 +675,15 @@ mod tests {
                 Ok(Reading {
                     sensor: Ph,
                     value: 6.2,
-                    ts: start() + Duration::from_millis(900),
+                    // 300 ms asking pH what it is, then its 900 ms read.
+                    ts: start() + Duration::from_millis(1200),
                     quality: Quality::Good
                 }),
                 Ok(Reading {
                     sensor: Ec,
                     value: 1.413,
-                    ts: start() + Duration::from_millis(1800),
+                    // Three 300 ms commands on first contact with EC, then its read.
+                    ts: start() + Duration::from_millis(3000),
                     quality: Quality::Good
                 }),
             ]
@@ -611,7 +762,7 @@ mod tests {
     #[tokio::test]
     async fn a_circuit_that_refuses_the_temperature_reads_suspect_on_its_own() {
         let bus = fake_bus(&WITH_RTD);
-        let probes = handle(&bus, &WITH_RTD);
+        let probes = settled(&bus, &WITH_RTD).await;
 
         // Used up by the reply to pH's `T,21.0`.
         bus.fail_next(PH, Fault::Syntax);
@@ -665,27 +816,315 @@ mod tests {
     }
 
     #[test]
-    fn timesyncd_is_believed_only_where_it_runs() {
-        let dir = std::env::temp_dir().join(format!("sensorsd-timesync-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let timesyncd = Timesyncd::at(&dir);
-
-        assert!(timesyncd.synchronized(), "no timesyncd: nothing to go on");
-        std::fs::create_dir_all(&dir).unwrap();
-        assert!(
-            !timesyncd.synchronized(),
-            "timesyncd running, not yet synchronised"
+    fn the_kernel_is_asked_whether_the_clock_is_synchronised() {
+        let synchronized = KernelTimeSync.synchronized();
+        println!("KernelTimeSync.synchronized() = {synchronized}");
+        // Only Linux has the flag; everywhere else there's nothing to go on.
+        #[cfg(not(target_os = "linux"))]
+        assert!(synchronized);
+        assert_eq!(
+            KernelTimeSync.synchronized(),
+            synchronized,
+            "asking changes nothing"
         );
-        std::fs::write(dir.join("synchronized"), "").unwrap();
-        assert!(timesyncd.synchronized());
+    }
 
-        std::fs::remove_dir_all(&dir).unwrap();
+    #[tokio::test]
+    async fn first_contact_checks_each_circuit_and_sets_what_readings_depend_on() {
+        let bus = fake_bus(&WITH_RTD);
+        let probes = handle(&bus, &WITH_RTD);
+
+        assert_eq!(qualities(&probes.read_all().await), [Some(Quality::Good); 3]);
+        assert_eq!(
+            bus.commands(),
+            [
+                sent(RTD, "i"),
+                sent(RTD, "S,c"),
+                sent(RTD, "R"),
+                sent(PH, "i"),
+                sent(PH, "T,21.0"),
+                sent(PH, "R"),
+                sent(EC, "i"),
+                sent(EC, "O,EC,1"),
+                sent(EC, "K,?"),
+                sent(EC, "T,21.0"),
+                sent(EC, "R"),
+            ]
+        );
+
+        // Once sure of a circuit, a round is only the reads.
+        let before = bus.commands().len();
+        probes.read_all().await;
+        assert_eq!(bus.commands()[before..], commands(&bus)[5..]);
+        assert_eq!(commands(&bus).len(), 10);
+    }
+
+    #[tokio::test]
+    async fn another_kind_of_circuit_at_the_address_is_an_error_until_it_is_put_right() {
+        // The pH probe configured at the address the RTD circuit answers on.
+        let bus = fake_bus(&[Ec, WaterTemp]);
+        let swapped = [
+            ProbeConfig {
+                sensor: Ph,
+                address: RTD,
+            },
+            ProbeConfig {
+                sensor: Ec,
+                address: EC,
+            },
+        ];
+        let probes = ProbeHandle::spawn_with(bus.clone(), bus.delay(), &swapped, bus_clock(&bus), || true);
+
+        let wrong = |result: &Result<Reading, ProbeError>| {
+            matches!(
+                result,
+                Err(ProbeError::Ezo {
+                    sensor: Ph,
+                    source: EzoError::WrongCircuit { .. }
+                })
+            )
+        };
+        for _ in 0..2 {
+            let round = probes.read_all().await;
+            assert!(wrong(&round[0]), "{round:?}");
+            assert_eq!(round[1].as_ref().unwrap().quality, Quality::Good);
+        }
+        // Nothing but the question was ever sent to it, and a person can't
+        // read or calibrate it from the page either.
+        assert!(wrong(&probes.read_one(Ph).await));
+        assert!(matches!(
+            probes.calibrate(Ph, CalPoint::Clear).await,
+            Err(ProbeError::Ezo {
+                source: EzoError::WrongCircuit { .. },
+                ..
+            })
+        ));
+        assert!(bus.commands().iter().all(|(addr, c)| *addr != RTD || c == "i"));
+
+        // The right circuit goes in at that address.
+        let _ = bus.clone().with_circuit(ezo::EzoKind::Ph, RTD);
+        assert_eq!(qualities(&probes.read_all().await), [Some(Quality::Good); 2]);
+        assert!(probes.read_one(Ph).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_circuit_that_stopped_answering_is_checked_again_before_it_is_read() {
+        let bus = fake_bus(&BOX);
+        let probes = settled(&bus, &BOX).await;
+        let questions = |bus: &FakeBus| bus.commands().iter().filter(|c| **c == sent(PH, "i")).count();
+        assert_eq!(questions(&bus), 1);
+
+        bus.set_offline(PH, true);
+        let round = probes.read_all().await;
+        assert!(matches!(
+            round[0],
+            Err(ProbeError::Ezo {
+                source: EzoError::Bus(_),
+                ..
+            })
+        ));
+        // While it was out, someone put an EC circuit in its place.
+        let _ = bus.clone().with_circuit(ezo::EzoKind::Ec, PH);
+        let round = probes.read_all().await;
+        assert!(
+            matches!(
+                round[0],
+                Err(ProbeError::Ezo {
+                    source: EzoError::WrongCircuit { .. },
+                    ..
+                })
+            ),
+            "{round:?}"
+        );
+        assert!(round[1].is_ok());
+    }
+
+    #[tokio::test]
+    async fn an_rtd_that_will_not_report_celsius_is_not_read() {
+        let bus = fake_bus(&WITH_RTD);
+        // Left in Fahrenheit by whoever had the circuit before.
+        bus.clone().write(RTD, b"S,f").unwrap();
+        bus.set_value(RTD, 25.0);
+        let probes = handle(&bus, &WITH_RTD);
+
+        // It says what it is, then refuses `S,c`.
+        bus.fail_next(RTD, Fault::Text("?i,RTD,2.11".into()));
+        bus.fail_next(RTD, Fault::Syntax);
+        let round = probes.read_all().await;
+        let refused = round[2].as_ref().unwrap_err();
+        assert!(
+            matches!(
+                refused,
+                ProbeError::Ezo {
+                    sensor: WaterTemp,
+                    source: EzoError::Setup { command: "S,c", .. }
+                }
+            ),
+            "{refused:?}"
+        );
+        assert!(refused.to_string().contains("can't be trusted"), "{refused}");
+        // No 77 "°C" went to the other circuits.
+        assert_eq!(qualities(&round[..2]), [Some(Quality::Suspect); 2]);
+        assert_eq!(bus.temperature(PH), 25.0);
+        assert!(!commands(&bus).contains(&sent(RTD, "R")));
+
+        // The next round sets it, and from then on it reads in °C.
+        let round = probes.read_all().await;
+        assert_eq!(qualities(&round), [Some(Quality::Good); 3]);
+        assert_eq!(round[2].as_ref().unwrap().value, 25.0);
+    }
+
+    #[tokio::test]
+    async fn an_ec_circuit_that_will_not_output_conductivity_is_not_read() {
+        let bus = fake_bus(&BOX);
+        let probes = handle(&bus, &BOX);
+
+        bus.fail_next(EC, Fault::Text("?i,EC,2.16".into()));
+        bus.fail_next(EC, Fault::Syntax);
+        let round = probes.read_all().await;
+        assert!(round[0].is_ok());
+        assert!(matches!(
+            round[1],
+            Err(ProbeError::Ezo {
+                sensor: Ec,
+                source: EzoError::Setup {
+                    command: "O,EC,1",
+                    ..
+                }
+            })
+        ));
+        assert!(probes.read_all().await.iter().all(Result::is_ok));
+    }
+
+    #[tokio::test]
+    async fn an_unexpected_cell_constant_is_only_a_warning() {
+        let bus = fake_bus(&BOX);
+        bus.clone().write(EC, b"K,10").unwrap();
+        let probes = handle(&bus, &BOX);
+        assert_eq!(qualities(&probes.read_all().await), [Some(Quality::Good); 2]);
+        assert!(bus.commands().contains(&sent(EC, "K,?")));
+
+        // Nor does a circuit that won't say hold up its readings.
+        let bus = fake_bus(&BOX);
+        let probes = handle(&bus, &BOX);
+        bus.fail_next(EC, Fault::Text("?i,EC,2.16".into()));
+        bus.fail_next(EC, Fault::Text(String::new()));
+        bus.fail_next(EC, Fault::Syntax);
+        assert_eq!(qualities(&probes.read_all().await), [Some(Quality::Good); 2]);
+    }
+
+    #[tokio::test]
+    async fn a_probe_someone_is_handling_reads_suspect_for_a_while_after() {
+        let bus = fake_bus(&BOX);
+        let probes = settled(&bus, &BOX).await;
+
+        // The live read a person watches while calibrating is judged on its own.
+        assert_eq!(probes.read_one(Ph).await.unwrap().quality, Quality::Good);
+        assert_eq!(
+            qualities(&probes.read_all().await),
+            [Some(Quality::Suspect), Some(Quality::Good)]
+        );
+
+        probes.calibrate(Ec, CalPoint::EcDry).await.unwrap();
+        assert_eq!(qualities(&probes.read_all().await), [Some(Quality::Suspect); 2]);
+
+        // The bus clock, moved to just short of the window and then past it.
+        let margin = Duration::from_secs(10);
+        bus.delay().sleep(HANDLED_FOR - margin);
+        assert_eq!(qualities(&probes.read_all().await), [Some(Quality::Suspect); 2]);
+        bus.delay().sleep(margin);
+        assert_eq!(qualities(&probes.read_all().await), [Some(Quality::Good); 2]);
+    }
+
+    #[tokio::test]
+    async fn a_temperature_probe_being_handled_is_not_used_for_compensation() {
+        let bus = fake_bus(&WITH_RTD);
+        let probes = settled(&bus, &WITH_RTD).await;
+        assert_eq!(bus.temperature(PH), 21.0);
+
+        // Held in a cup of hot water to check it.
+        bus.set_value(RTD, 60.0);
+        probes.read_one(WaterTemp).await.unwrap();
+        assert_eq!(qualities(&probes.read_all().await), [Some(Quality::Suspect); 3]);
+        assert_eq!(bus.temperature(PH), 21.0);
+
+        bus.set_value(RTD, 21.5);
+        bus.delay().sleep(HANDLED_FOR);
+        assert_eq!(qualities(&probes.read_all().await), [Some(Quality::Good); 3]);
+        assert_eq!(bus.temperature(PH), 21.5);
+    }
+
+    #[tokio::test]
+    async fn a_live_read_is_as_good_as_the_last_rounds_compensation() {
+        // No round yet: the circuit still holds its power-on 25 °C.
+        let bus = fake_bus(&WITH_RTD);
+        let probes = handle(&bus, &WITH_RTD);
+        assert_eq!(probes.read_one(Ph).await.unwrap().quality, Quality::Suspect);
+        assert_eq!(probes.read_one(WaterTemp).await.unwrap().quality, Quality::Good);
+
+        let bus = fake_bus(&WITH_RTD);
+        let probes = handle(&bus, &WITH_RTD);
+        probes.read_all().await;
+        assert_eq!(probes.read_one(Ph).await.unwrap().quality, Quality::Good);
+
+        bus.set_offline(RTD, true);
+        probes.read_all().await;
+        assert_eq!(probes.read_one(Ph).await.unwrap().quality, Quality::Suspect);
+        assert_eq!(probes.read_one(Ec).await.unwrap().quality, Quality::Suspect);
+
+        // Without an RTD there is nothing to have missed.
+        let bus = fake_bus(&BOX);
+        assert_eq!(
+            handle(&bus, &BOX).read_one(Ph).await.unwrap().quality,
+            Quality::Good
+        );
+    }
+
+    #[tokio::test]
+    async fn commands_nobody_waits_for_any_more_are_skipped_except_calibrations() {
+        // A clock the test can hold, to keep the bus thread inside a round.
+        let held = Arc::new((std::sync::Mutex::new(true), std::sync::Condvar::new()));
+        let waiting = Arc::new(AtomicBool::new(false));
+        let bus = fake_bus(&BOX);
+        let (gate, flag) = (held.clone(), waiting.clone());
+        let clock = move || {
+            flag.store(true, Ordering::SeqCst);
+            let (lock, opened) = &*gate;
+            drop(opened.wait_while(lock.lock().unwrap(), |held| *held).unwrap());
+            start()
+        };
+        let probes = ProbeHandle::spawn_with(bus.clone(), bus.delay(), &probe_configs(&BOX), clock, || true);
+
+        let round = tokio::spawn({
+            let probes = probes.clone();
+            async move { probes.read_all().await }
+        });
+        while !waiting.load(Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+        // Requests pile up behind the round and their callers give up.
+        for _ in 0..5 {
+            abandon(probes.read_one(Ph)).await;
+            abandon(probes.cal_status(Ph)).await;
+            abandon(probes.check()).await;
+            abandon(probes.read_all()).await;
+        }
+        abandon(probes.calibrate(Ph, CalPoint::PhMid(7.0))).await;
+        *held.0.lock().unwrap() = false;
+        held.1.notify_all();
+
+        assert!(round.await.unwrap().iter().all(Result::is_ok));
+        // Answered after everything queued before it.
+        assert_eq!(probes.cal_status(Ec).await.unwrap().points, 0);
+        let log: Vec<String> = commands(&bus).into_iter().map(|(_, c)| c).collect();
+        assert_eq!(log, ["R", "R", "Cal,mid,7.00", "Cal,?", "Slope,?", "Cal,?"]);
+        assert_eq!(bus.calibration_points(PH), 1);
     }
 
     #[tokio::test]
     async fn a_failed_read_is_an_error_for_that_sensor_and_the_others_still_read() {
         let bus = fake_bus(&BOX);
-        let probes = handle(&bus, &BOX);
+        let probes = settled(&bus, &BOX).await;
 
         // Still processing after the driver's one extra wait.
         bus.fail_next(PH, Fault::Busy);
@@ -733,7 +1172,8 @@ mod tests {
                 sensor: Ec,
                 value: 12.88,
                 ts: start() + Duration::from_millis(900),
-                quality: Quality::Good
+                // No round has sent it the water temperature yet.
+                quality: Quality::Suspect
             }
         );
         // No temperature goes out: calibration wants the circuit left alone.
@@ -893,7 +1333,7 @@ mod tests {
             ]
         );
         assert!(
-            commands(&bus).iter().all(|(_, c)| c == "i"),
+            bus.commands().iter().all(|(_, c)| c == "i"),
             "a check takes no readings"
         );
 

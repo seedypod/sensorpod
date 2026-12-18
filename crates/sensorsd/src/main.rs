@@ -54,13 +54,7 @@ async fn start(cli: &Cli) -> anyhow::Result<ExitCode> {
     })?;
 
     if cli.fake_bus {
-        // A circuit per configured probe, as slow as the real ones.
-        let bus = config
-            .probes
-            .iter()
-            .fold(FakeBus::new().with_timing(Timing::WallClock), |bus, probe| {
-                bus.with_circuit(ProbeConfig::circuit(probe.sensor), probe.address)
-            });
+        let (config, bus) = simulated(config);
         return go(cli, config, bus, StdDelay).await;
     }
 
@@ -75,6 +69,25 @@ async fn start(cli: &Cli) -> anyhow::Result<ExitCode> {
         "this build can't reach an I²C bus (it was built without the `hardware` feature); \
          run it with --fake-bus for a simulated one"
     )
+}
+
+/// What `--fake-bus` runs on: a circuit per configured probe, as slow as the
+/// real ones, and no publishers, so made-up readings stay on this machine.
+fn simulated(mut config: Config) -> (Config, FakeBus) {
+    let bus = config
+        .probes
+        .iter()
+        .fold(FakeBus::new().with_timing(Timing::WallClock), |bus, probe| {
+            bus.with_circuit(ProbeConfig::circuit(probe.sensor), probe.address)
+        });
+    if !config.publishers.is_empty() {
+        tracing::warn!(
+            publishers = config.publishers.len(),
+            "--fake-bus: the configured publishers are not started, simulated readings are not sent anywhere"
+        );
+        config.publishers.clear();
+    }
+    (config, bus)
 }
 
 async fn go<B, D>(cli: &Cli, config: Config, bus: B, delay: D) -> anyhow::Result<ExitCode>
@@ -107,4 +120,26 @@ where
     };
     daemon::run(config, bus, delay, shutdown).await?;
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_fake_bus_has_the_configured_circuits_and_publishes_nowhere() {
+        let config: Config = "[[probes]]\nsensor = \"ph\"\n[[probes]]\nsensor = \"ec\"\naddress = 101\n\
+                              [[publishers]]\nkind = \"seedypod\"\nname = \"tank\"\n\
+                              url = \"http://seedypod.local:3000\"\ntoken = \"t\"\n"
+            .parse()
+            .unwrap();
+        assert_eq!(config.publishers.len(), 1);
+
+        let (config, mut bus) = simulated(config);
+        assert!(config.publishers.is_empty());
+        assert_eq!(config.probes.len(), 2);
+        assert!(bus.write(99, b"i").is_ok());
+        assert!(bus.write(101, b"i").is_ok());
+        assert!(bus.write(100, b"i").is_err(), "nothing was configured there");
+    }
 }

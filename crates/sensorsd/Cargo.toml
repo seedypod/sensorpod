@@ -36,6 +36,10 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 u8g2-fonts.workspace = true
 
+# adjtimex, for whether the clock is synchronised.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+
 [dev-dependencies]
 png.workspace = true
 tempfile.workspace = true
