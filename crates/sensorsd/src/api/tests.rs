@@ -58,6 +58,13 @@ fn box_on(sensors: &[SensorKind], history: History, config: &str) -> Box {
     }
 }
 
+/// Call the box something, as its Settings page would.
+fn rename(b: &Box, name: &str) {
+    let version = b.state.settings.view().version;
+    let change = serde_json::from_value(json!({"version": version, "name": name})).unwrap();
+    b.state.settings.save(change).unwrap();
+}
+
 /// How a browser on the LAN names the box when it has nothing better.
 const ADDRESS: &str = "192.168.1.20";
 
@@ -214,7 +221,7 @@ async fn a_reading_older_than_three_intervals_is_stale() {
 async fn a_reading_says_where_it_sits_against_its_target_and_whether_the_probe_is_calibrated() {
     let history = History::open_in_memory(Duration::from_secs(86_400)).unwrap();
     let mut b = box_on(&[Ph, Ec], history, "[targets.ph]\nlow = 5.8\nhigh = 6.2\n");
-    b.state.name = Some("Lettuce tank".into());
+    rename(&b, "Lettuce tank");
     b.show(
         &[
             reading(Ph, 6.21, TimeDelta::seconds(3)),
@@ -1619,7 +1626,7 @@ async fn the_login_summary_knows_the_points_once_the_circuits_were_asked() {
 #[tokio::test]
 async fn the_login_summary_says_what_is_wrong_with_a_probe_and_the_clock() {
     let mut b = box_with(&[Ph, Ec, WaterTemp]);
-    b.state.name = Some("Tank A".into());
+    rename(&b, "Tank A");
     b.state.synced = Arc::new(|| false);
     b.show(&[reading(Ph, 6.21, TimeDelta::minutes(10))], &[(Ec, "no reply")]);
     let (_, body) = b.get("/api/login-summary").await;
@@ -2017,4 +2024,219 @@ async fn an_update_request_names_nothing_and_passes_the_same_guards_as_every_pos
     let said = std::fs::read_to_string(installed.paths.requests.join("update-request-start")).unwrap();
     assert!(!said.contains("elsewhere") && !said.contains("9.9.9"), "{said}");
     assert!(b.bus.commands().is_empty());
+}
+
+impl Box {
+    async fn put(&self, path: &str, body: Value) -> (StatusCode, Value) {
+        let request = Request::put(path)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        self.send(request).await
+    }
+}
+
+#[tokio::test]
+async fn settings_show_what_is_in_effect_and_what_only_the_file_can_change_without_any_token() {
+    let b = box_with_events(
+        "[[publishers]]\nkind = \"seedypod\"\nname = \"tank\"\nurl = \"http://seedypod.local:3000\"\ntoken = \"s3cret-pub\"\n\
+         [[events]]\nname = \"core\"\nurl = \"http://seedypod.local:3000\"\ntoken = \"s3cret-events\"\nkinds = [\"light\"]\n",
+    );
+    let (status, body) = b.get("/api/settings").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["name"], Value::Null);
+    assert_eq!(body["interval_s"], 60);
+    assert_eq!(body["targets"]["ph"], json!({"low": 5.5, "high": 6.5}));
+    assert_eq!(body["from_page"], json!([]));
+    assert_eq!(body["file"]["interval_s"], 60);
+    assert_eq!(body["limits"]["interval_choices"], json!([30, 60, 300, 900]));
+    assert_eq!(
+        body["limits"]["targets"]["ec"],
+        json!({"low": 0.0, "high": 200.0})
+    );
+    assert_eq!(body["restart_pending"], false);
+    assert!(body["version"].as_str().unwrap().len() == 16);
+    let file_only = &body["file_only"];
+    assert_eq!(
+        file_only["probes"],
+        json!([{"sensor": "ph", "address": 99}, {"sensor": "ec", "address": 100}])
+    );
+    assert_eq!(file_only["history"], json!({"retention_days": 365}));
+    assert_eq!(
+        file_only["publishers"],
+        json!([{"name": "tank", "kind": "seedypod", "url": "http://seedypod.local:3000"}])
+    );
+    assert_eq!(
+        file_only["events"],
+        json!([{"name": "core", "url": "http://seedypod.local:3000", "kinds": ["light"]}])
+    );
+    assert!(!body.to_string().contains("s3cret"), "{body}");
+}
+
+#[tokio::test]
+async fn a_saved_setting_is_in_effect_at_once_everywhere_the_box_reports_it() {
+    let b = the_box();
+    b.show(&[reading(Ph, 6.21, TimeDelta::seconds(3))], &[]);
+    let (_, loaded) = b.get("/api/settings").await;
+
+    let change = json!({
+        "version": loaded["version"], "name": "Lettuce tank", "interval_s": 300,
+        "targets": {"ph": {"low": 5.6, "high": 6.0}},
+    });
+    let (status, saved) = b.put("/api/settings", change).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["from_page"], json!(["name", "interval_s", "targets.ph"]));
+    assert_ne!(saved["version"], loaded["version"]);
+    assert!(
+        saved["file_only"]["probes"].is_array(),
+        "a save answers as a read does"
+    );
+
+    let (_, now) = b.get("/api/readings").await;
+    assert_eq!(
+        (&now["name"], &now["interval_s"], &now["stale_after_s"]),
+        (&json!("Lettuce tank"), &json!(300), &json!(900))
+    );
+    assert_eq!(now["readings"][0]["target"], json!({"low": 5.6, "high": 6.0}));
+    assert_eq!(now["readings"][0]["position"], "above");
+    let (_, health) = b.get("/api/health").await;
+    assert_eq!(
+        (&health["name"], &health["interval_s"]),
+        (&json!("Lettuce tank"), &json!(300))
+    );
+    // Charts are told from when the readings are further apart; what is stored is untouched.
+    let (_, history) = b
+        .get("/api/history/ph?from=2026-12-17T08:00:00Z&to=2026-12-17T10:00:00Z")
+        .await;
+    assert_eq!(
+        history["intervals"],
+        json!([{"from": "2026-12-17T09:00:00Z", "interval_s": 300}])
+    );
+
+    // null goes back to what the config file says.
+    let back = json!({"version": saved["version"], "interval_s": null, "targets": {"ph": null}});
+    let (_, saved) = b.put("/api/settings", back).await;
+    assert_eq!(saved["from_page"], json!(["name"]));
+    assert_eq!(saved["interval_s"], 60);
+}
+
+#[tokio::test]
+async fn a_stale_or_invalid_save_changes_nothing_and_says_which() {
+    let b = the_box();
+    let (_, loaded) = b.get("/api/settings").await;
+    let version = loaded["version"].clone();
+    b.put("/api/settings", json!({"version": version, "interval_s": 300}))
+        .await;
+
+    let (status, body) = b
+        .put("/api/settings", json!({"version": version, "interval_s": 30}))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["error"], "stale");
+    assert_eq!(body["settings"]["interval_s"], 300);
+    let current = body["settings"]["version"].clone();
+
+    let bad = json!({"version": current, "interval_s": 45, "targets": {"ph": {"low": 8, "high": 6}}});
+    let (status, body) = b.put("/api/settings", bad).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["error"], "invalid_settings");
+    assert_eq!(
+        body["fields"]["targets.ph.high"],
+        "The highest must be above the lowest."
+    );
+    assert!(body["fields"]["interval_s"]
+        .as_str()
+        .unwrap()
+        .contains("30 seconds"));
+    let (_, after) = b.get("/api/settings").await;
+    assert_eq!((&after["interval_s"], &after["version"]), (&json!(300), &current));
+
+    // What isn't one of the three can't be sent at all, a token least of all.
+    for body in [
+        json!({"version": current, "publishers": [{"name": "x", "url": "http://evil.example", "token": "t"}]}),
+        json!({"version": current, "events": []}),
+        json!({"version": current, "history": {"retention_days": 1}}),
+        json!({"interval_s": 30}),
+        json!("interval_s = 30"),
+    ] {
+        let (status, reply) = b.put("/api/settings", body.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {reply}");
+        assert_eq!(reply["error"], "bad_request");
+    }
+    let (status, _) = b.post("/api/settings", "{}").await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+}
+
+#[tokio::test]
+async fn a_write_from_another_sites_page_is_refused_whatever_the_method() {
+    let b = the_box();
+    let (_, loaded) = b.get("/api/settings").await;
+    let body = json!({"version": loaded["version"], "interval_s": 300}).to_string();
+    let put = |headers: &[(&str, &str)]| {
+        let mut request = Request::put("/api/settings");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        b.send(request.body(Body::from(body.clone())).unwrap())
+    };
+    let json_type = ("content-type", "application/json");
+
+    // No JSON content type: the rule that used to cover POST covers every write.
+    let (status, reply) = put(&[("content-type", "text/plain")]).await;
+    assert_eq!(
+        (status, error(&reply).0),
+        (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type")
+    );
+    // A page on another origin, however it got the request out.
+    for foreign in [
+        vec![json_type, ("origin", "http://evil.example")],
+        vec![json_type, ("origin", "null")],
+        vec![json_type, ("origin", "http://192.168.1.20:8080")],
+        vec![json_type, ("sec-fetch-site", "cross-site")],
+        vec![
+            json_type,
+            ("sec-fetch-site", "same-site"),
+            ("origin", "http://192.168.1.20"),
+        ],
+    ] {
+        let (status, reply) = put(&foreign).await;
+        assert_eq!(
+            (status, error(&reply).0),
+            (StatusCode::FORBIDDEN, "cross_origin"),
+            "{foreign:?}"
+        );
+    }
+    let (_, after) = b.get("/api/settings").await;
+    assert_eq!(after["interval_s"], 60, "nothing got through");
+    // The same guard is in front of the POSTs: a calibration, a watch.
+    for path in ["/api/calibration/ph/clear", "/api/readings/ph/live"] {
+        let request = Request::post(path)
+            .header("content-type", "application/json")
+            .header("origin", "http://evil.example")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(b.send(request).await.0, StatusCode::FORBIDDEN, "{path}");
+    }
+    // A read is never stopped by where it comes from.
+    let request = Request::get("/api/readings")
+        .header("origin", "http://evil.example")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(b.send(request).await.0, StatusCode::OK);
+
+    // The box's own page (same origin, as a browser marks it) and a program that says nothing.
+    let (status, _) = put(&[
+        json_type,
+        ("origin", "http://192.168.1.20"),
+        ("sec-fetch-site", "same-origin"),
+    ])
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, now) = b.get("/api/settings").await;
+    let body = json!({"version": now["version"], "interval_s": 60}).to_string();
+    let request = Request::put("/api/settings")
+        .header("content-type", "application/json")
+        .body(Body::from(body))
+        .unwrap();
+    assert_eq!(b.send(request).await.0, StatusCode::OK);
 }

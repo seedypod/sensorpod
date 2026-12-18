@@ -59,6 +59,7 @@ use tokio::task::JoinHandle;
 use crate::config::PublisherConfig;
 use crate::history::{self, History};
 use crate::reading::{Reading, SensorKind};
+use crate::settings::Interval;
 
 /// How often a publisher that has caught up looks for new readings.
 pub const POLL: Duration = Duration::from_secs(2);
@@ -224,8 +225,9 @@ impl Slot {
 pub fn spawn_all(
     configs: &[PublisherConfig],
     history: History,
-    interval_s: u64,
+    interval_s: impl Into<Interval>,
 ) -> (Status, Vec<JoinHandle<()>>) {
+    let interval_s = interval_s.into();
     let status = Status::default();
     let mut tasks = Vec::new();
     for config in configs {
@@ -236,7 +238,7 @@ pub fn spawn_all(
                     Ok(publisher) => tasks.push(spawn(
                         publisher,
                         history.clone(),
-                        interval_s,
+                        interval_s.clone(),
                         slot,
                         Pace::default(),
                     )),
@@ -279,7 +281,7 @@ impl Default for Pace {
 fn spawn<P: Publisher>(
     publisher: P,
     history: History,
-    interval_s: u64,
+    interval_s: impl Into<Interval>,
     slot: Slot,
     pace: Pace,
 ) -> JoinHandle<()> {
@@ -287,7 +289,7 @@ fn spawn<P: Publisher>(
     let runner = Runner {
         publisher,
         history,
-        interval_s,
+        interval_s: interval_s.into(),
         slot,
         pace,
         cursor: None,
@@ -304,7 +306,8 @@ fn spawn<P: Publisher>(
 struct Runner<P> {
     publisher: P,
     history: History,
-    interval_s: u64,
+    /// As it is now: it can be changed from the page while this runs.
+    interval_s: Interval,
     slot: Slot,
     pace: Pace,
     /// `None` until it has been read from the history.
@@ -372,7 +375,7 @@ impl<P: Publisher> Runner<P> {
         let batch = Batch {
             readings: &wanted,
             calibrated: &calibrated,
-            interval_s: self.interval_s,
+            interval_s: self.interval_s.get(),
         };
         let delivery = tokio::time::timeout(self.pace.answer_within, self.publisher.deliver(&batch))
             .await

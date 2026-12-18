@@ -7,10 +7,11 @@
 //! official build for its configured channel and nothing else (ADR 0011). Two things keep a web page
 //! from somewhere else, open in a browser on the LAN, from doing the same:
 //!
-//! - *Cross-origin forms and fetches.* Every `POST` must carry
-//!   `Content-Type: application/json`, which a browser only sends
-//!   cross-origin after a preflight, and no CORS headers are ever sent, so
-//!   the preflight fails.
+//! - *Cross-origin forms and fetches.* Every write (anything but `GET` and
+//!   `HEAD`) must carry `Content-Type: application/json`, which a browser
+//!   only sends cross-origin after a preflight, and no CORS headers are ever
+//!   sent, so the preflight fails. A write that says it comes from another
+//!   origin (`Origin`, `Sec-Fetch-Site`) is refused outright (ADR 0010).
 //! - *DNS rebinding*, where a page's own domain is re-pointed at the box so
 //!   its requests count as same-origin. Such a request still names that
 //!   domain in `Host`, so every request must come under a name the box goes
@@ -37,6 +38,7 @@ mod live;
 mod login;
 mod page;
 mod readings;
+mod settings;
 #[cfg(test)]
 mod tests;
 mod update;
@@ -58,12 +60,13 @@ use axum::Router;
 use chrono::{DateTime, Utc};
 use tokio::sync::{watch, Mutex, MutexGuard};
 
-use crate::config::{Config, ProbeConfig, Targets};
+use crate::config::{Config, ProbeConfig};
 use crate::events::Events;
 use crate::history::History;
 use crate::probes::{KernelTimeSync, ProbeHandle, TimeSync};
 use crate::reading::SensorKind;
 use crate::sampler::Latest;
+use crate::settings::Settings;
 use crate::update::{Paths, Updater};
 
 use error::ApiError;
@@ -131,14 +134,15 @@ pub struct ApiState {
     latest: watch::Receiver<Latest>,
     probes: ProbeHandle,
     configured: Arc<[ProbeConfig]>,
-    name: Option<Arc<str>>,
-    targets: Targets,
+    /// The name, the reading interval and the targets, as they are now.
+    settings: Settings,
+    /// What the config file holds that the page may only look at.
+    file_only: Arc<serde_json::Value>,
     /// How many points each circuit held when it was last asked, so the
     /// readings can say whether a probe is calibrated without asking it.
     cal_points: Arc<std::sync::Mutex<std::collections::HashMap<SensorKind, u8>>>,
     live: Arc<std::sync::Mutex<live::Live>>,
     events: Events,
-    interval: Duration,
     started: Instant,
     bus: Arc<Mutex<()>>,
     clock: Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>,
@@ -160,12 +164,11 @@ impl ApiState {
             latest,
             probes,
             configured: config.probes.as_slice().into(),
-            name: config.name.as_deref().map(Arc::from),
-            targets: config.targets,
+            settings: Settings::detached(config),
+            file_only: Arc::new(settings::file_only(config)),
             cal_points: Arc::default(),
             live: Arc::default(),
             events: Events::new(&config.events),
-            interval: config.interval(),
             started: Instant::now(),
             bus: Arc::default(),
             clock: Arc::new(Utc::now),
@@ -179,6 +182,13 @@ impl ApiState {
     /// The box's side of self-update, for the daemon to run its checks.
     pub fn updater(&self) -> Updater {
         self.updater.clone()
+    }
+
+    /// Run on the settings the daemon keeps, so a change from the page lasts
+    /// and reaches the reading loop.
+    pub fn with_settings(mut self, settings: Settings) -> Self {
+        self.settings = settings;
+        self
     }
 
     /// Have the health endpoint include the publishers' state.
@@ -287,6 +297,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/calibration/{sensor}", get(calibration::one))
         .route("/calibration/{sensor}/{point}", post(calibration::calibrate))
         .route("/events", get(events::events))
+        .route("/settings", get(settings::show).put(settings::change))
         .route("/health", get(health::health))
         .route("/login-summary", get(login::summary))
         .route("/update", get(update::status))
@@ -307,7 +318,7 @@ pub fn router(state: ApiState) -> Router {
 
 async fn no_such_endpoint() -> ApiError {
     ApiError::not_found(
-        "no such endpoint; the API is under /api/: readings, history, calibration, events, health, update",
+        "no such endpoint; the API is under /api/: readings, history, calibration, events, settings, health, update",
     )
 }
 
@@ -349,9 +360,20 @@ async fn known_hosts_only(State(state): State<ApiState>, request: Request, next:
     .into_response()
 }
 
-/// The cross-origin guard in the module doc, and no caching of live data.
+/// The cross-origin guards in the module doc, and no caching of live data.
+/// Anything that isn't a plain read (`GET`, `HEAD`) is a write here.
 async fn json_posts_only(request: Request, next: Next) -> Response {
-    if request.method() == Method::POST && !is_json(request.headers().get(header::CONTENT_TYPE)) {
+    let write = !matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS);
+    if write && !same_origin(request.headers()) {
+        return ApiError::new(
+            StatusCode::FORBIDDEN,
+            "cross_origin",
+            "this request comes from another site's page; the box only takes changes from its own page \
+             or from a program on the network",
+        )
+        .into_response();
+    }
+    if write && !is_json(request.headers().get(header::CONTENT_TYPE)) {
         return ApiError::new(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "unsupported_media_type",
@@ -364,6 +386,23 @@ async fn json_posts_only(request: Request, next: Next) -> Response {
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
+}
+
+/// Whether a write may have come from the box's own page. A browser says
+/// where a request comes from: `Sec-Fetch-Site` on every request it makes,
+/// `Origin` on every cross-origin one and on same-origin writes. A request
+/// that says it comes from another site is refused; one that says nothing is
+/// a program, not a page, and is the LAN's to send.
+fn same_origin(headers: &axum::http::HeaderMap) -> bool {
+    let text = |name: &str| headers.get(name).map(|v| v.to_str().unwrap_or("\u{0}"));
+    if text("sec-fetch-site").is_some_and(|site| site != "same-origin" && site != "none") {
+        return false;
+    }
+    let Some(origin) = text("origin") else { return true };
+    let host = text("host").unwrap_or_default();
+    origin.split_once("://").is_some_and(|(scheme, authority)| {
+        matches!(scheme, "http" | "https") && authority.eq_ignore_ascii_case(host)
+    })
 }
 
 fn is_json(content_type: Option<&HeaderValue>) -> bool {

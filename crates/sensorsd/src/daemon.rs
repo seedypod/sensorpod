@@ -21,6 +21,7 @@ use crate::probes::ProbeHandle;
 use crate::publish::{self, State};
 use crate::reading::ReadingSink;
 use crate::sampler::{self, Latest};
+use crate::settings::Settings;
 
 const PRUNE_EVERY: Duration = Duration::from_secs(3600);
 /// How long requests in flight get to finish when the daemon stops.
@@ -86,6 +87,18 @@ where
     B: I2cBus + 'static,
     D: Delay + 'static,
 {
+    // What the page has changed is laid over the config file before anything reads it.
+    let mut config = config;
+    let settings = Settings::open(&config);
+    settings.apply(&mut config);
+    let from_page = settings.view().from_page;
+    if !from_page.is_empty() {
+        tracing::info!(
+            settings = from_page.join(", "),
+            "settings changed from the page take the place of the config file's"
+        );
+    }
+
     let probes = ProbeHandle::spawn(bus, delay, &config.probes);
 
     let history = History::open(&config.history.path, config.history.retention())?;
@@ -98,12 +111,13 @@ where
     // Each publisher catches up from the history on its own task; none of them
     // touches the loop below. The status is for the API and the display.
     let (publish_status, publishers) =
-        publish::spawn_all(&config.publishers, history.clone(), config.interval_s);
+        publish::spawn_all(&config.publishers, history.clone(), settings.interval());
     background.0.extend(publishers);
 
     let (stop_api, api_stopped) = tokio::sync::oneshot::channel::<()>();
-    let api_state =
-        ApiState::new(&config, history.clone(), latest.clone(), probes.clone()).with_publishers({
+    let api_state = ApiState::new(&config, history.clone(), latest.clone(), probes.clone())
+        .with_settings(settings.clone())
+        .with_publishers({
             let status = publish_status.clone();
             Arc::new(move || serde_json::json!(status.snapshot()))
         });
@@ -125,6 +139,7 @@ where
         latest.clone(),
         history.clone(),
         publisher_views(publish_status.clone()),
+        settings.interval(),
     );
 
     tracing::info!(
@@ -132,7 +147,7 @@ where
         interval_s = config.interval_s,
         "reading"
     );
-    sampler::run(probes, sink, config.interval(), latest_tx, shutdown).await;
+    sampler::run_following(probes, sink, settings.interval_changes(), latest_tx, shutdown).await;
     if let Some(display) = display {
         // Long enough for it to leave "stopped" on the panel.
         let _ = tokio::time::timeout(Duration::from_secs(2), display).await;
