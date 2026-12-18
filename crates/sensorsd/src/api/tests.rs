@@ -1550,3 +1550,110 @@ async fn a_point_stored_before_the_clock_is_set_says_its_time_may_be_wrong() {
     b.state.synced = Arc::new(|| true);
     assert_eq!(b.done("/api/calibration/ph/low").await["warnings"], json!([]));
 }
+
+#[tokio::test]
+async fn the_login_summary_is_flat_and_never_goes_to_the_bus() {
+    let mut b = the_box();
+    b.state = b.state.clone().with_publishers(Arc::new(|| {
+        json!([
+            {"name": "seedypod", "kind": "seedypod", "state": "ok", "lag": 0},
+            {"name": "spare", "kind": "seedypod", "state": "backing_off", "lag": 12},
+        ])
+    }));
+    b.history
+        .record_calibration(Ph, "mid", now() - TimeDelta::days(400))
+        .unwrap();
+    let mut suspect = reading(Ec, 1.413, TimeDelta::seconds(12));
+    suspect.quality = Quality::Suspect;
+    suspect.flag = Some(Flag::OutOfRange);
+    b.show(&[reading(Ph, 6.21, TimeDelta::seconds(13)), suspect], &[]);
+
+    let (status, body) = b.get("/api/login-summary").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({
+            "version": env!("CARGO_PKG_VERSION"), "name": null, "status": "ok", "uptime_s": 0,
+            "clock_synchronized": true,
+            "sensors": "ph ec",
+            "ph_value": 6.21, "ph_unit": "pH", "ph_status": "good", "ph_flag": null, "ph_age_s": 13,
+            "ph_cal_points": null, "ph_cal_max_points": 3, "ph_cal_age_days": 400, "ph_cal_due": true,
+            "ec_value": 1.413, "ec_unit": "mS/cm", "ec_status": "suspect", "ec_flag": "out_of_range", "ec_age_s": 12,
+            "ec_cal_points": null, "ec_cal_max_points": 2, "ec_cal_age_days": null, "ec_cal_due": false,
+            "publishers": 2,
+            "publisher_1_name": "seedypod", "publisher_1_state": "ok", "publisher_1_lag": 0,
+            "publisher_2_name": "spare", "publisher_2_state": "backing_off", "publisher_2_lag": 12,
+        })
+    );
+    // Flat: the banner's script picks each value out with a regex.
+    assert!(body
+        .as_object()
+        .unwrap()
+        .values()
+        .all(|v| !v.is_object() && !v.is_array()));
+    assert!(b.bus.commands().is_empty(), "{:?}", b.bus.commands());
+}
+
+#[tokio::test]
+async fn the_login_summary_knows_the_points_once_the_circuits_were_asked() {
+    let b = the_box();
+    // Asking the circuits (the daemon does as it starts, and every ten minutes) is what tells it.
+    b.get("/api/calibration").await;
+    let (_, body) = b.get("/api/login-summary").await;
+    assert_eq!(
+        (&body["ph_cal_points"], &body["ec_cal_points"]),
+        (&json!(0), &json!(0))
+    );
+
+    // A point stored from the box is known without asking again.
+    b.done("/api/calibration/ph/mid").await;
+    let after = b.bus.commands().len();
+    let (_, body) = b.get("/api/login-summary").await;
+    assert_eq!(body["ph_cal_points"], json!(1));
+    assert_eq!(body["ph_cal_age_days"], json!(0));
+    assert_eq!(body["ph_cal_due"], json!(false));
+    assert_eq!(b.bus.commands().len(), after);
+}
+
+#[tokio::test]
+async fn the_login_summary_says_what_is_wrong_with_a_probe_and_the_clock() {
+    let mut b = box_with(&[Ph, Ec, WaterTemp]);
+    b.state.name = Some("Tank A".into());
+    b.state.synced = Arc::new(|| false);
+    b.show(&[reading(Ph, 6.21, TimeDelta::minutes(10))], &[(Ec, "no reply")]);
+    let (_, body) = b.get("/api/login-summary").await;
+    assert_eq!(body["status"], json!("degraded"));
+    assert_eq!(body["name"], json!("Tank A"));
+    assert_eq!(body["clock_synchronized"], json!(false));
+    assert_eq!(body["sensors"], json!("ph ec water_temp"));
+    assert_eq!(
+        (&body["ph_status"], &body["ph_age_s"]),
+        (&json!("stale"), &json!(600))
+    );
+    assert_eq!(
+        (&body["ec_status"], &body["ec_value"]),
+        (&json!("error"), &Value::Null)
+    );
+    assert_eq!(body["water_temp_status"], json!("waiting"));
+    // Only pH and EC are calibrated from the box.
+    assert!(body.get("water_temp_cal_points").is_none());
+    assert_eq!(body["publishers"], json!(0));
+}
+
+#[test]
+fn where_the_api_listens_is_written_for_any_login_to_read() {
+    let dir = tempfile::tempdir().unwrap();
+    announce(dir.path(), "0.0.0.0:8080".parse().unwrap());
+    let file = dir.path().join("listen");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "0.0.0.0:8080\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
+    }
+    // A directory that isn't there is no reason to stop serving.
+    announce(&dir.path().join("gone"), "[::]:80".parse().unwrap());
+}

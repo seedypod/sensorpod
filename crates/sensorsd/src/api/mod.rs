@@ -32,6 +32,7 @@ mod error;
 mod health;
 mod history;
 mod live;
+mod login;
 mod page;
 mod readings;
 #[cfg(test)]
@@ -39,6 +40,7 @@ mod tests;
 
 use std::future::Future;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -207,6 +209,35 @@ impl ApiState {
     }
 }
 
+/// Set by systemd to the unit's `RuntimeDirectory=`, `/run/sensorsd`.
+const RUNTIME_DIRECTORY: &str = "RUNTIME_DIRECTORY";
+
+/// Says where the API listens in `<dir>/listen`, as `0.0.0.0:80`, for the SSH
+/// login banner: the config is the service's alone to read, and a login isn't
+/// the service. World-readable whatever the unit's umask. Only ever a nicety,
+/// so a failure is logged and nothing more.
+fn announce(dir: &Path, listen: SocketAddr) {
+    let file = dir.join("listen");
+    let written = std::fs::write(
+        &file,
+        format!(
+            "{listen}
+"
+        ),
+    )
+    .and_then(|()| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644))?;
+        }
+        Ok(())
+    });
+    if let Err(e) = written {
+        tracing::warn!(file = %file.display(), error = %e, "couldn't write where the API listens; the login banner assumes port 80");
+    }
+}
+
 /// Serve the page and the API on `listen` until `shutdown` resolves. An
 /// address that can't be bound is logged and nothing more: the box reads
 /// without its page.
@@ -219,6 +250,9 @@ pub async fn serve(listen: SocketAddr, state: ApiState, shutdown: impl Future<Ou
         }
     };
     tracing::info!(%listen, "serving the local page and API");
+    if let Some(dir) = std::env::var_os(RUNTIME_DIRECTORY) {
+        announce(Path::new(&dir), listener.local_addr().unwrap_or(listen));
+    }
     if let Err(e) = axum::serve(listener, router(state))
         .with_graceful_shutdown(shutdown)
         .await
@@ -239,6 +273,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/calibration/{sensor}", get(calibration::one))
         .route("/calibration/{sensor}/{point}", post(calibration::calibrate))
         .route("/health", get(health::health))
+        .route("/login-summary", get(login::summary))
         .fallback(no_such_endpoint)
         .method_not_allowed_fallback(wrong_method)
         .layer(middleware::from_fn(json_posts_only))
