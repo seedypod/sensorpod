@@ -50,7 +50,10 @@ cargo run -p sensorsd -- --fake-bus --config <file>
 
 `--fake-bus` runs against simulated EZO circuits, so no Pi is needed. For
 `<file>`, copy `packaging/config.example.toml` and point `[history] path`
-somewhere writable (the example's is `/var/lib/sensorsd`). The `hardware` feature
+somewhere else: `--fake-bus` refuses the example's, `/var/lib/sensorsd/history.db`,
+so simulated readings never land in an installed box's history. Publishers in
+the config are not started unless `--publish` is given too, which posts the
+simulated readings. The `hardware` feature
 (the Pi's I²C bus and the display) builds only on Linux; CI cross-builds it
 for `aarch64`.
 

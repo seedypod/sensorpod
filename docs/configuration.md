@@ -113,14 +113,15 @@ The display keys are validated whether or not `enabled` is true.
 ## Command line
 
 ```
-sensorsd [--config <path>] [--check] [--fake-bus]
+sensorsd [--config <path>] [--check] [--fake-bus [--publish]]
 ```
 
 | Flag | |
 |---|---|
 | `--config <path>` | The TOML file. Default `/etc/sensorsd/config.toml` |
 | `--check` | Validate the config, ask each configured circuit what it is (`i`), print a line per probe, and exit: 0 if all answered as configured, 1 otherwise. No reading is taken and nothing is stored. Stop the service first: two processes on one bus garble each other's replies |
-| `--fake-bus` | Run against a simulated bus with one circuit per configured probe, as slow as the real ones. For development; works with `--check` too |
+| `--fake-bus` | Run against a simulated bus with one circuit per configured probe, as slow as the real ones. For development; works with `--check` too. The simulated readings are stored in the history as if they were real, so it refuses to start while `[history] path` is the default, `/var/lib/sensorsd/history.db`: point it somewhere else. The configured publishers are not started |
+| `--publish` | Only with `--fake-bus`: start the configured publishers anyway, so the simulated readings are posted as if they were real. For testing against a development seedypod, never one whose readings matter |
 | `--version`, `--help` | |
 
 Without `--fake-bus`, a build without the `hardware` feature exits with an
