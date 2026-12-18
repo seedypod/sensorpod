@@ -1,0 +1,33 @@
+[package]
+name = "sensorsd"
+description = "pH and EC monitor daemon: reads Atlas Scientific EZO circuits, keeps history, serves a local page and publishes readings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+name = "sensorsd"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sensorsd"
+path = "src/main.rs"
+
+[dependencies]
+ezo.workspace = true
+chrono.workspace = true
+clap.workspace = true
+serde.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[features]
+default = []
+# The real I²C bus (rppal). Default builds and CI tests run against ezo::fake::FakeBus.
+hardware = ["ezo/hardware"]
