@@ -50,7 +50,13 @@ export function showSettings() {
           p.last_refusal ? el("p", { class: "hint", text: "Last refusal: " + p.last_refusal }) : null),
         p.kind ? el("span", { class: "pill", text: p.kind }) : null, flag(tone, words));
     }));
+  const sources = panel("Events", "Where the charts' shading comes from: when the light was on, when the pump ran.",
+    (h.events || []).length === 0 ? rowline("None configured", "", "The charts are drawn without.") : h.events.map((s) => el("div", { class: "rowline" },
+      el("div", { class: "rowtext" }, s.name,
+        el("p", { class: "hint", text: s.last_success ? "last answered " + moment(s.last_success) : s.state === "idle" ? "not asked yet: it is asked when a chart is shown" : "hasn't answered yet" }),
+        s.last_error ? el("p", { class: "hint", text: "Last error: " + s.last_error }) : null),
+      flag(s.state === "failing" ? "warn" : s.state === "idle" ? "off" : "", s.state === "failing" ? "Not answering" : s.state === "idle" ? "Idle" : "Answering"))));
   const config = el("p", { class: "hint" }, "Nothing is changed from this page. The settings are in ",
     el("code", { class: "mono", text: "/etc/sensorsd/config.toml" }), " on the box, read when sensorsd starts.");
-  root.replaceChildren(box, probes, history, publishers, config);
+  root.replaceChildren(box, probes, history, publishers, sources, config);
 }

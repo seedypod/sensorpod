@@ -4,6 +4,8 @@
 
 - **Creation**: [SSH login banner](login-banner.md): the logo and live facts an interactive SSH login opens with, ported from seedypod/core; when it shows, each line and its states, the files and `/run/sensorsd/listen`, what a login waits, and regenerating the logo from an SVG.
 - **Update**: [Local API](api.md): `GET /api/login-summary`, the banner's facts in one flat object that never goes to the probes, and why it exists (`GET /api/calibration` took 0.93 s on the box). [Configuration](configuration.md): the banner's paths and `/run/sensorsd/listen`.
+- **Creation**: [ADR 0009](adr/0009-events-from-other-systems.md) (proposed): the events contract, pulled by the box from configured sources with a short cache, served on its own API, and drawn as shading behind the charts; a source that is down is never an error.
+- **Update**: [Local API](api.md): `GET /api/events` and `events` in health. [Configuration](configuration.md): `[[events]]`. [Implementation plan](implementation-plan.md): 7.8 done.
 - **Update**: [Local API](api.md): what the page's API view does. [Implementation plan](implementation-plan.md): 7.6 done.
 - **Creation**: [ADR 0008](adr/0008-watching-a-probe.md) (proposed): one watcher on the box reads a probe back to back for the calibration wizard and answers every request from memory; calibration events keep the solution's value and the reading they were saved on.
 - **Update**: [Local API](api.md): `POST /api/readings/{sensor}/live`; `reference`, `reading`, `record` and `earlier` in calibration replies. [Implementation plan](implementation-plan.md): 7.5 done.

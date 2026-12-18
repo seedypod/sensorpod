@@ -1657,3 +1657,230 @@ fn where_the_api_listens_is_written_for_any_login_to_read() {
     // A directory that isn't there is no reason to stop serving.
     announce(&dir.path().join("gone"), "[::]:80".parse().unwrap());
 }
+
+/// A system that speaks the events contract, for the box to pull from: it
+/// answers with `reply` (or `status` when that isn't 200) and notes what it was asked.
+#[derive(Clone)]
+struct FakeCore {
+    url: String,
+    reply: Arc<std::sync::Mutex<(u16, Value)>>,
+    asked: Arc<std::sync::Mutex<Vec<(String, String)>>>,
+}
+
+impl FakeCore {
+    async fn start(reply: Value) -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let core = Self {
+            url: format!("http://{}", listener.local_addr().unwrap()),
+            reply: Arc::new(std::sync::Mutex::new((200, reply))),
+            asked: Arc::default(),
+        };
+        let shared = core.clone();
+        let app = Router::new().route(
+            "/api/events",
+            axum::routing::get(move |request: Request<Body>| {
+                let core = shared.clone();
+                async move {
+                    let auth = request.headers().get(header::AUTHORIZATION);
+                    let auth = auth.and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
+                    let query = request.uri().query().unwrap_or_default().to_owned();
+                    core.asked.lock().unwrap().push((query, auth));
+                    let (status, body) = core.reply.lock().unwrap().clone();
+                    (StatusCode::from_u16(status).unwrap(), axum::Json(body))
+                }
+            }),
+        );
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        core
+    }
+
+    fn source(&self, name: &str) -> String {
+        format!(
+            "[[events]]\nname = \"{name}\"\nurl = \"{}\"\ntoken = \"s3cret-{name}\"\n",
+            self.url
+        )
+    }
+
+    fn answer(&self, status: u16, body: Value) {
+        *self.reply.lock().unwrap() = (status, body);
+    }
+
+    fn asked(&self) -> Vec<(String, String)> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+fn box_with_events(config: &str) -> Box {
+    let history = History::open_in_memory(Duration::from_secs(86_400)).unwrap();
+    box_on(&[Ph, Ec], history, config)
+}
+
+fn a_day_of_events() -> Value {
+    json!({
+        "from": "2026-12-16T09:00:00Z", "to": "2026-12-17T09:00:00Z", "kinds": ["light", "pump"],
+        "events": [
+            {"kind": "light", "start": "2026-12-16T14:00:00Z", "end": "2026-12-17T06:00:00Z", "level": 0.8},
+            {"kind": "pump", "start": "2026-12-17T08:00:00Z", "end": "2026-12-17T08:05:00Z"},
+            {"kind": "light", "start": "2026-12-17T08:40:00Z", "end": null, "level": 1.0, "label": "Follow the sun"},
+        ],
+        "truncated": false,
+    })
+}
+
+#[tokio::test]
+async fn a_box_with_no_event_sources_answers_with_no_events() {
+    let b = the_box();
+    let (status, body) = b.get("/api/events?last=1h").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({"from": "2026-12-17T08:00:00Z", "to": "2026-12-17T09:00:00Z", "kinds": [], "events": [], "truncated": false})
+    );
+    let (_, health) = b.get("/api/health").await;
+    assert_eq!(health["events"], json!([]));
+
+    for bad in ["from=yesterday", "last=1h&from=2026-12-17T08:00:00Z", "last=401d"] {
+        let (status, body) = b.get(&format!("/api/events?{bad}")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");
+    }
+}
+
+#[tokio::test]
+async fn events_are_pulled_from_the_source_and_served_in_the_agreed_shape() {
+    let core = FakeCore::start(a_day_of_events()).await;
+    let b = box_with_events(&core.source("seedypod"));
+
+    let (status, body) = b.get("/api/events?last=24h").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({
+            "from": "2026-12-16T09:00:00Z", "to": "2026-12-17T09:00:00Z", "kinds": ["light", "pump"],
+            "events": [
+                {"kind": "light", "start": "2026-12-16T14:00:00Z", "end": "2026-12-17T06:00:00Z", "level": 0.8},
+                {"kind": "pump", "start": "2026-12-17T08:00:00Z", "end": "2026-12-17T08:05:00Z"},
+                {"kind": "light", "start": "2026-12-17T08:40:00Z", "end": null, "level": 1.0, "label": "Follow the sun"},
+            ],
+            "truncated": false,
+        })
+    );
+    // The source was asked once, for that span, with its token; the token goes nowhere else.
+    let asked = core.asked();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].1, "Bearer s3cret-seedypod");
+    assert!(
+        asked[0].0.contains("from=2026-12-16T09%3A00%3A00.000Z")
+            && asked[0].0.contains("to=2026-12-17T09%3A00%3A00.000Z"),
+        "{asked:?}"
+    );
+    let (_, health) = b.get("/api/health").await;
+    assert_eq!(health["events"][0]["name"], "seedypod");
+    assert_eq!(health["events"][0]["state"], "ok");
+    assert!(!format!("{body}{health}").contains("s3cret"));
+
+    // A second chart, a shorter span inside it, one kind: all from what the box holds.
+    b.get("/api/events?last=24h").await;
+    let (_, pumps) = b.get("/api/events?last=6h&kinds=pump,dose").await;
+    assert_eq!(core.asked().len(), 1, "asked again within the cache's life");
+    assert_eq!(pumps["kinds"], json!(["pump"]));
+    assert_eq!(pumps["events"].as_array().unwrap().len(), 1);
+    // An event is given whole when it overlaps the span, not clipped to it.
+    let (_, lit) = b.get("/api/events?last=6h&kinds=light").await;
+    assert_eq!(lit["events"][0]["start"], "2026-12-16T14:00:00Z");
+    assert_eq!(lit["events"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_source_that_is_down_costs_the_chart_its_shading_and_nothing_else() {
+    let core = FakeCore::start(a_day_of_events()).await;
+    core.answer(503, json!({"error": "not ready"}));
+    let dead = "[[events]]\nname = \"gone\"\nurl = \"http://127.0.0.1:1\"\ntoken = \"s3cret-gone\"\n";
+    let b = box_with_events(&format!("{}{dead}", core.source("seedypod")));
+
+    let (status, body) = b.get("/api/events?last=24h").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["events"], json!([]));
+    let (_, health) = b.get("/api/health").await;
+    assert_eq!(
+        health["status"], "ok",
+        "event sources never make the box degraded"
+    );
+    let sources = health["events"].as_array().unwrap();
+    assert_eq!(
+        (&sources[0]["state"], &sources[0]["last_error"]),
+        (&json!("failing"), &json!("it answered 503"))
+    );
+    assert_eq!(sources[1]["state"], "failing");
+    assert!(
+        sources[1]["last_error"]
+            .as_str()
+            .unwrap()
+            .contains("can't be reached"),
+        "{health}"
+    );
+    assert!(!health.to_string().contains("s3cret"));
+
+    // Asked straight away again, the box doesn't knock on a source it has just tried.
+    core.answer(200, a_day_of_events());
+    b.get("/api/events?last=24h").await;
+    assert_eq!(core.asked().len(), 1);
+    // A little later it does, and the shading is back.
+    tokio::time::sleep(crate::events::MIN_GAP + Duration::from_millis(200)).await;
+    let (_, body) = b.get("/api/events?last=24h").await;
+    assert_eq!(body["events"].as_array().unwrap().len(), 3);
+    let (_, health) = b.get("/api/health").await;
+    assert_eq!(health["events"][0]["state"], "ok");
+    assert_eq!(health["events"][0]["last_error"], Value::Null);
+
+    // A 401 says to check the token, without saying what it is.
+    let refused = FakeCore::start(json!({})).await;
+    refused.answer(401, json!({"error": "unauthorized"}));
+    let b = box_with_events(&refused.source("seedypod"));
+    b.get("/api/events?last=1h").await;
+    let (_, health) = b.get("/api/health").await;
+    assert_eq!(
+        health["events"][0]["last_error"],
+        "it refused the token (401); check the token"
+    );
+}
+
+#[tokio::test]
+async fn what_a_source_sends_is_checked_and_two_sources_are_merged_in_order() {
+    let odd = FakeCore::start(json!({
+        "from": "2026-12-17T08:00:00Z", "to": "2026-12-17T09:00:00Z", "kinds": ["light", "<script>"],
+        "events": [
+            {"kind": "light", "start": "2026-12-17T08:30:00Z", "end": "2026-12-17T08:50:00Z", "level": 7.5, "label": "x".repeat(500)},
+            {"kind": "<script>", "start": "2026-12-17T08:10:00Z", "end": null},
+            {"kind": "pump", "start": "2026-12-17T08:20:00Z", "end": "2026-12-17T08:00:00Z"},
+        ],
+        "truncated": true,
+    }))
+    .await;
+    let other = FakeCore::start(json!({
+        "from": "2026-12-17T08:00:00Z", "to": "2026-12-17T09:00:00Z", "kinds": ["pump"],
+        "events": [{"kind": "pump", "start": "2026-12-17T08:05:00Z", "end": "2026-12-17T08:06:00Z"}],
+    }))
+    .await;
+    let b = box_with_events(&format!("{}{}", odd.source("one"), other.source("two")));
+    let (_, body) = b.get("/api/events?last=1h").await;
+    assert_eq!(body["kinds"], json!(["light", "pump"]));
+    assert_eq!(body["truncated"], true);
+    let events = body["events"].as_array().unwrap();
+    assert_eq!(events.len(), 2, "{body}");
+    assert_eq!(
+        (&events[0]["kind"], &events[1]["kind"]),
+        (&json!("pump"), &json!("light"))
+    );
+    assert_eq!(events[1]["level"], 1.0);
+    assert_eq!(events[1]["label"].as_str().unwrap().len(), 80);
+    // A reply that isn't the contract's is a source that is failing, not a broken chart.
+    odd.answer(200, json!({"hello": "world"}));
+    tokio::time::sleep(crate::events::MIN_GAP + Duration::from_millis(200)).await;
+    let (status, _) = b.get("/api/events?last=2h").await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, health) = b.get("/api/health").await;
+    assert!(health["events"][0]["last_error"]
+        .as_str()
+        .unwrap()
+        .contains("isn't the events reply"));
+}

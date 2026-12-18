@@ -9,10 +9,10 @@ profile as `knowledge/` and as seedypod/core). Concepts carry frontmatter with
 `status`, `generated` and `sources`; `index.md` files are plain tables of
 contents.
 
-- [Architecture decision records](adr/index.md) — Why things are the way they are, most recently [0008](adr/0008-watching-a-probe.md): the box watches a probe for the calibration wizard, one reader on the bus.
+- [Architecture decision records](adr/index.md) — Why things are the way they are, most recently [0009](adr/0009-events-from-other-systems.md): light and pump intervals pulled from seedypod for the charts.
 - [Implementation plan](implementation-plan.md) — Phases to 1.0 with parallelism markers and each task's state, including core's ingest endpoint.
 - [Configuration](configuration.md) — Every key of the TOML config, the command-line flags and the paths on the Pi.
-- [Local API](api.md) — The JSON API on the LAN: readings, history, calibration, health; and how the local page's files are served.
+- [Local API](api.md) — The JSON API on the LAN: readings, history, calibration, events, health; and how the local page's files are served.
 - [SSH login banner](login-banner.md) — The logo and live facts a login opens with, what each line means, its cost, and regenerating the logo from an SVG.
 - [Third-party material](third-party.md) — three.js and the fonts built into the binary: versions, licences, checksums.
 - [Bill of materials](hardware/bom.md) — Parts, prices and calibration supplies.
