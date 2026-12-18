@@ -372,6 +372,15 @@ impl History {
         Ok(())
     }
 
+    /// The highest id ever given to a reading, pruned or not; 0 before the
+    /// first. A publisher whose cursor equals it has caught up. One row of
+    /// SQLite's own bookkeeping, where [`History::stats`] counts every reading.
+    pub fn last_id(&self) -> Result<i64> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare_cached("SELECT seq FROM sqlite_sequence WHERE name = 'readings'")?;
+        Ok(stmt.query_row([], |row| row.get(0)).optional()?.unwrap_or(0))
+    }
+
     /// Deletes readings whose timestamp is more than the retention before
     /// `now` and returns how many went. Cursors and calibration records stay.
     /// A clock that is behind (no RTC, before NTP) only makes this prune less.

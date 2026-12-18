@@ -12,6 +12,7 @@ use tokio::sync::watch;
 use crate::config::Config;
 use crate::history::History;
 use crate::probes::ProbeHandle;
+use crate::publish;
 use crate::reading::ReadingSink;
 use crate::sampler::{self, Latest};
 
@@ -71,8 +72,10 @@ where
     // SEAM (API): spawn the HTTP server on `config.api.listen` with the history,
     // `_latest` and a clone of `probes` (calibration goes through the handle).
 
-    // SEAM (publishers): spawn one task per `config.publishers` entry, each
-    // catching up from the history on its own; none of them touches this loop.
+    // Each publisher catches up from the history on its own task; none of them
+    // touches the loop below. The status is for the API and the display.
+    let (_publish_status, _publishers) =
+        publish::spawn_all(&config.publishers, history.clone(), config.interval_s);
 
     // SEAM (display): when `config.display.enabled`, spawn it on `_latest`.
 
