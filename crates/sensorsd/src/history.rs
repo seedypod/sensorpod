@@ -43,8 +43,11 @@
 //!   [`PRUNE_CHUNK`] rows with the lock released between them, so a write
 //!   never waits long.
 //!
-//! **Calling it.** One connection behind a mutex; `History` is a cheap clone
-//! of the handle. `insert`, `latest`, `after`, `cursor`, `set_cursor`,
+//! **Calling it.** `History` is a cheap clone of a handle on two connections,
+//! each behind a mutex: one writes and serves the small reads, the other is
+//! read-only and serves `range`, `buckets` and `stats`, so a chart query over
+//! a year never holds up a store (WAL lets a reader run beside the writer).
+//! In memory there is only the one connection. `insert`, `latest`, `after`, `cursor`, `set_cursor`,
 //! `record_calibration`, `last_calibrated` and `calibrations` touch a handful
 //! of rows and are fine to call from async code. `range` and `buckets` over
 //! months, `stats` (it counts rows) and `prune` after a long gap read or write
@@ -61,7 +64,7 @@ use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::Serialize;
 
 use crate::reading::{Quality, Reading, ReadingSink, SensorKind};
@@ -157,6 +160,8 @@ pub fn skipped(cursor: i64, page: &[(i64, Reading)]) -> u64 {
 #[derive(Clone)]
 pub struct History {
     conn: Arc<Mutex<Connection>>,
+    /// For the reads that can be long. The same connection as `conn` in memory.
+    reader: Arc<Mutex<Connection>>,
     retention: Duration,
 }
 
@@ -175,7 +180,14 @@ impl History {
             bail!("the file can't use a write-ahead log (journal mode is {mode})");
         }
         conn.pragma_update(None, "synchronous", "NORMAL")?;
-        Self::with_connection(conn, retention)
+        let mut history = Self::with_connection(conn, retention)?;
+        let reader = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        reader.busy_timeout(BUSY_TIMEOUT)?;
+        history.reader = Arc::new(Mutex::new(reader));
+        Ok(history)
     }
 
     /// A history that lives and dies with the process, for tests and `--fake-bus`.
@@ -185,8 +197,10 @@ impl History {
 
     fn with_connection(mut conn: Connection, retention: Duration) -> Result<Self> {
         migrate(&mut conn)?;
+        let conn = Arc::new(Mutex::new(conn));
         Ok(Self {
-            conn: Arc::new(Mutex::new(conn)),
+            reader: conn.clone(),
+            conn,
             retention,
         })
     }
@@ -195,6 +209,10 @@ impl History {
     /// transaction dropped, so the connection behind a poisoned lock is sound.
     fn conn(&self) -> MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn reader(&self) -> MutexGuard<'_, Connection> {
+        self.reader.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Stores a batch in one transaction: all of it or, on error, none of it.
@@ -251,7 +269,7 @@ impl History {
         to: DateTime<Utc>,
         limit: usize,
     ) -> Result<Vec<Reading>> {
-        let conn = self.conn();
+        let conn = self.reader();
         let mut stmt = conn.prepare_cached(
             "SELECT sensor, value, ts_ms, quality FROM readings
              WHERE sensor = ?1 AND ts_ms >= ?2 AND ts_ms < ?3
@@ -287,7 +305,7 @@ impl History {
         }
         let (span, count) = (to_ms - from_ms, sql_limit(max_buckets).max(1));
         let width = span / count + i64::from(span % count != 0);
-        let conn = self.conn();
+        let conn = self.reader();
         let mut stmt = conn.prepare_cached(
             "SELECT (ts_ms - ?2) / ?4, avg(value), min(value), max(value), count(*),
                     sum(quality = 'suspect')
@@ -429,7 +447,7 @@ impl History {
 
     /// Counts for the health endpoint. Counting rows walks the whole index.
     pub fn stats(&self) -> Result<Stats> {
-        let conn = self.conn();
+        let conn = self.reader();
         let rows: i64 = conn.query_row("SELECT count(*) FROM readings", [], |row| row.get(0))?;
         let (oldest, newest): (Option<i64>, Option<i64>) = conn.query_row(
             &format!(
@@ -993,6 +1011,36 @@ mod tests {
             (mode.as_str(), synchronous, version),
             ("wal", 1, MIGRATIONS.len() as i64)
         );
+    }
+
+    #[test]
+    fn a_store_does_not_wait_for_a_chart_query_in_progress() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = History::open(&dir.path().join("history.db"), YEAR).unwrap();
+        history.insert(&[reading(Ph, 6.0, 0)]).unwrap();
+        {
+            // A long read: the read connection locked, mid-transaction.
+            let reader = history.reader();
+            let tx = reader.unchecked_transaction().unwrap();
+            let seen: i64 = tx
+                .query_row("SELECT count(*) FROM readings", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(seen, 1);
+
+            history.insert(&[reading(Ph, 6.1, 1)]).unwrap();
+            assert_eq!(history.latest().unwrap(), vec![reading(Ph, 6.1, 1)]);
+            assert_eq!(ids(&history.after(1, 10).unwrap()), [2]);
+        }
+        assert_eq!(history.range(Ph, at(0), at(5), 10).unwrap().len(), 2);
+        assert_eq!(history.buckets(Ph, at(0), at(5), 1).unwrap()[0].count, 2);
+        assert_eq!(history.stats().unwrap().rows, 2);
+    }
+
+    #[test]
+    fn the_read_connection_cannot_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = History::open(&dir.path().join("history.db"), YEAR).unwrap();
+        assert!(history.reader().execute("DELETE FROM readings", []).is_err());
     }
 
     #[test]
