@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Builds a release's assets into release-assets/. semantic-release runs this once
+# it knows the version (.releaserc.json), so `sensorsd --version` matches the tag.
+# Usage: scripts/build-release <version>    e.g. scripts/build-release 1.2.3
+set -euo pipefail
+
+version="${1:?usage: scripts/build-release <version>}"
+target=aarch64-unknown-linux-gnu
+binary="sensorsd-$target"
+cd "$(dirname "$0")/.."
+
+# The workspace version is the one line of Cargo.toml that starts with `version`.
+# Stamped in the working tree only; nothing commits it.
+if [ "$(grep -c '^version = "' Cargo.toml)" -ne 1 ]; then
+  echo "build-release: expected one workspace version line in Cargo.toml" >&2
+  exit 1
+fi
+sed -i.bak "s/^version = \".*\"/version = \"$version\"/" Cargo.toml
+rm -f Cargo.toml.bak
+cargo metadata --no-deps --format-version 1 \
+  | jq -e --arg v "$version" '.packages[] | select(.name == "sensorsd") | .version == $v' >/dev/null \
+  || { echo "build-release: sensorsd isn't at $version after stamping Cargo.toml" >&2; exit 1; }
+
+cross build --release --target "$target" -p sensorsd --features hardware
+
+rm -rf release-assets
+mkdir release-assets
+cp "target/$target/release/sensorsd" "release-assets/$binary"
+# scripts/install refuses a binary it can't check.
+(cd release-assets && sha256sum "$binary" > "$binary.sha256")
+cp packaging/sensorsd.service packaging/config.example.toml release-assets/
+# A release's installer installs that release.
+sed "s/^STAMPED_VERSION=\"\"\$/STAMPED_VERSION=\"v$version\"/" scripts/install > release-assets/install
+grep -q "^STAMPED_VERSION=\"v$version\"\$" release-assets/install \
+  || { echo "build-release: couldn't stamp the version into scripts/install" >&2; exit 1; }

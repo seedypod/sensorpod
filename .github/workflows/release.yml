@@ -1,0 +1,53 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # to be able to publish a GitHub release
+      issues: write # to be able to comment on released issues
+      pull-requests: write # to be able to comment on released pull requests
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          # The token reaches semantic-release through its step's env alone, so the
+          # build it runs (scripts/build-release) finds none in .git/config.
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: aarch64-unknown-linux-gnu
+      - uses: taiki-e/install-action@cross
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Refresh tags (force, prune)
+        run: git fetch --tags --force --prune --prune-tags origin
+
+      # No Node project here, so the versions are pinned on the command line.
+      # semantic-release works out the version, then scripts/build-release builds
+      # that version's binary (.releaserc.json), then the release is published.
+      # A push with nothing to release builds nothing.
+      - name: Semantic Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          npx --yes
+          -p semantic-release@25.0.9
+          -p @semantic-release/exec@7.1.0
+          -p conventional-changelog-conventionalcommits@9.3.1
+          semantic-release
