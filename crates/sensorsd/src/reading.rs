@@ -49,6 +49,12 @@ pub struct Reading {
     pub quality: Quality,
 }
 
+/// Where the reading loop puts what it read. History implements it; the loop
+/// logs a failed store and keeps reading.
+pub trait ReadingSink: Send + Sync {
+    fn store(&self, readings: &[Reading]) -> anyhow::Result<()>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

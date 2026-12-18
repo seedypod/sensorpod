@@ -18,6 +18,7 @@ path = "src/main.rs"
 
 [dependencies]
 ezo.workspace = true
+anyhow.workspace = true
 chrono.workspace = true
 clap.workspace = true
 serde.workspace = true
