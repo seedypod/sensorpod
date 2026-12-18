@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# sensorsd update helper (docs/adr/0007-self-update.md). scripts/install puts it root-owned at
+# sensorsd update helper (docs/adr/0008-self-update.md). scripts/install puts it root-owned at
 # /usr/local/sbin/sensorsd-update, and sensorsd-update.path starts it as root when sensorsd,
 # which has no privileges, leaves a request file in /var/lib/sensorsd.
 #

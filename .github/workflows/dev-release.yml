@@ -1,7 +1,7 @@
 name: Dev Release
 
 # The rolling build of `dev`, published as the prerelease `dev-latest` (not `dev`: a tag and a
-# branch of one name collide). It is what a box on the dev channel updates itself to (ADR 0007),
+# branch of one name collide). It is what a box on the dev channel updates itself to (ADR 0008),
 # and it needs no release from `main` to exist.
 
 on:

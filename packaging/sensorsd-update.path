@@ -1,6 +1,6 @@
 [Unit]
 Description=seedypod sensors: watches for sensorsd's update requests
-Documentation=https://github.com/seedypod/sensors/blob/dev/docs/adr/0007-self-update.md
+Documentation=https://github.com/seedypod/sensors/blob/dev/docs/adr/0008-self-update.md
 
 [Path]
 # The two files sensorsd may leave in its own directory. Their names are the whole request.

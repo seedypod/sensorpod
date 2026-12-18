@@ -10,7 +10,7 @@
 # enables I²C, installs and starts sensorsd.service, and installs the SSH login
 # banner. It also installs the update helper (/usr/local/sbin/sensorsd-update) and its
 # units, so that from then on the box updates itself from its own page
-# (docs/adr/0007-self-update.md). Re-running upgrades the binary and restarts the
+# (docs/adr/0008-self-update.md). Re-running upgrades the binary and restarts the
 # service; the config and the history are left alone.
 #   --channel <name>  stable (releases, the default) or dev (the rolling build of the dev
 #                     branch): install that channel's newest build, and have the box follow

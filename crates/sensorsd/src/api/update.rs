@@ -1,4 +1,4 @@
-//! Self-update, as the page's Software card uses it (ADR 0007): what build this is and what
+//! Self-update, as the page's Software card uses it (ADR 0008): what build this is and what
 //! the channel offers, and two requests, to check and to install. Neither takes a body that
 //! means anything: the channel is the config's and the source is the helper's, so the most
 //! anyone on the LAN can cause is the official build for the configured channel being

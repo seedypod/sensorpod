@@ -114,7 +114,7 @@ where
         .0
         .push(tokio::spawn(api_state.clone().watch_calibration()));
     // Checks for a newer build, and installs one if the config says to, by asking the root
-    // helper (ADR 0007). On its own task; a box without the helper does nothing here.
+    // helper (ADR 0008). On its own task; a box without the helper does nothing here.
     background.0.push(tokio::spawn(api_state.updater().run()));
     let mut api = tokio::spawn(api::serve(config.api.listen, api_state, async {
         let _ = api_stopped.await;
