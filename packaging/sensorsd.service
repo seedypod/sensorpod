@@ -1,0 +1,48 @@
+[Unit]
+Description=seedypod sensors: pH and EC monitor
+Documentation=https://github.com/seedypod/sensors
+# No network-online.target: the box reads and keeps history with no network.
+
+[Service]
+Type=simple
+User=sensorsd
+Group=sensorsd
+# i2c for the EZO circuits; spi and gpio for the display.
+SupplementaryGroups=i2c spi gpio
+ExecStart=/usr/local/bin/sensorsd --config /etc/sensorsd/config.toml
+Restart=on-failure
+RestartSec=5
+# /var/lib/sensorsd, the only place it writes.
+StateDirectory=sensorsd
+StateDirectoryMode=0750
+UMask=0027
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+# The API and publishers; AF_UNIX reaches Avahi for .local names, AF_NETLINK is glibc's resolver.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+# Only the buses it drives: /dev/i2c-*, /dev/spidev* (registered as "spi") and GPIO.
+DevicePolicy=closed
+DeviceAllow=char-i2c rw
+DeviceAllow=char-spi rw
+DeviceAllow=char-gpiochip rw
+DeviceAllow=/dev/gpiomem rw
+
+[Install]
+WantedBy=multi-user.target
