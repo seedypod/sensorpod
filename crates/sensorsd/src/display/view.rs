@@ -69,13 +69,13 @@ pub struct NetworkView {
 }
 
 impl NetworkView {
-    /// The local page by mDNS name, e.g. `http://sensors.local:8080`.
+    /// The local page by mDNS name, e.g. `http://sensors.local`.
     pub fn name_url(&self) -> Option<String> {
         let host = self.hostname.as_deref()?;
         Some(format!("http://{host}.local{}", self.port_suffix()))
     }
 
-    /// The local page by address, e.g. `http://192.168.1.50:8080`.
+    /// The local page by address, e.g. `http://192.168.1.50`.
     pub fn address_url(&self) -> Option<String> {
         Some(match self.address? {
             IpAddr::V4(v4) => format!("http://{v4}{}", self.port_suffix()),

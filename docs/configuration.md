@@ -55,8 +55,16 @@ directory, which the `sensorsd` user must be able to write.
 
 | Key | Type | Default | Valid | |
 |---|---|---|---|---|
-| `listen` | string | `"0.0.0.0:8080"` | an IP address and port | Where the local page and [API](api.md) listen. If it can't be bound, the daemon logs it and reads on without them |
+| `listen` | string | `"0.0.0.0:80"` | an IP address and port | Where the local page and [API](api.md) listen. If it can't be bound, the daemon logs it and reads on without them |
 | `allowed_hosts` | list of strings | `[]` | host names, without scheme, port or path | Extra names the page and API answer to. The box always answers to its IP address, `localhost`, its hostname and `<hostname>.local`; a request under any other name gets `421` ([why](api.md#trust)). List the name here if you reach the box by another DNS name or through a reverse proxy |
+
+Port 80 is below 1024, which an ordinary user may not bind. The installed
+service may: its unit gives the `sensorsd` user `CAP_NET_BIND_SERVICE` and
+nothing else. Run by hand without root (`--fake-bus` on a development
+machine, for one), set `listen` to a port above 1023, such as
+`"127.0.0.1:8080"`; otherwise the daemon logs that it can't listen and reads
+on without the page. Any other port works under the service too, and the
+display then shows it in the page's address.
 
 ### `[[probes]]`
 
@@ -139,6 +147,6 @@ finished and stored first.
 | `/usr/local/bin/sensorsd` | The binary |
 | `/etc/sensorsd/config.toml` | The config; `0640 root:sensorsd`, because it holds the publisher's token |
 | `/var/lib/sensorsd/history.db` | The history, with SQLite's `-wal` and `-shm` files beside it. The only place the service writes |
-| `/etc/systemd/system/sensorsd.service` | The unit; runs as user `sensorsd` with groups `i2c`, `spi` and `gpio` |
+| `/etc/systemd/system/sensorsd.service` | The unit; runs as user `sensorsd` with groups `i2c`, `spi` and `gpio`, and one capability, `CAP_NET_BIND_SERVICE`, for port 80 |
 | `/dev/i2c-1` | The Pi's I²C bus, which the installer enables |
 | `/dev/spidev0.0` | SPI0 for the display; not enabled by the installer |

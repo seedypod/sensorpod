@@ -174,7 +174,7 @@ impl Default for DisplayConfig {
 impl Default for ApiConfig {
     fn default() -> Self {
         Self {
-            listen: SocketAddr::from(([0, 0, 0, 0], 8080)),
+            listen: SocketAddr::from(([0, 0, 0, 0], 80)),
             allowed_hosts: Vec::new(),
         }
     }
@@ -526,7 +526,7 @@ mod tests {
             PathBuf::from("/var/lib/sensorsd/history.db")
         );
         assert_eq!(example.history.retention(), Duration::from_secs(365 * 86_400));
-        assert_eq!(example.api.listen, "0.0.0.0:8080".parse().unwrap());
+        assert_eq!(example.api.listen, "0.0.0.0:80".parse().unwrap());
         assert!(example.publishers.is_empty());
         assert!(!example.display.enabled);
     }

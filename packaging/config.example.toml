@@ -18,7 +18,9 @@ retention_days = 365
 
 # The local page and JSON API.
 [api]
-listen = "0.0.0.0:8080"
+# Port 80, so the page is at http://<the box>/ with no port to remember. The service
+# is allowed to bind ports below 1024 (CAP_NET_BIND_SERVICE in sensorsd.service).
+listen = "0.0.0.0:80"
 # The box answers to its IP address, localhost, its hostname and <hostname>.local.
 # If you reach it by another name (your own DNS, a reverse proxy), list that name:
 # allowed_hosts = ["sensors.example.net"]

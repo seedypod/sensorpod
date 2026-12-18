@@ -18,7 +18,10 @@ StateDirectoryMode=0750
 UMask=0027
 
 NoNewPrivileges=yes
-CapabilityBoundingSet=
+# Port 80 for the local page, as the sensorsd user: the one capability it is given and may
+# hold. NoNewPrivileges doesn't take it away; that only stops gaining more through exec.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
@@ -36,7 +39,7 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service
 # Asking the kernel whether the clock is synchronised (adjtimex with nothing to change; libc
 # makes it as clock_adjtime). That is also why there is no ProtectClock=yes, which refuses
-# both. Setting the clock stays out of reach: no CAP_SYS_TIME (the empty bounding set above),
+# both. Setting the clock stays out of reach: no CAP_SYS_TIME (the bounding set above holds only the port capability),
 # clock_settime and settimeofday aren't in this filter, and DevicePolicy=closed hides /dev/rtc.
 SystemCallFilter=adjtimex clock_adjtime
 # The API and publishers; AF_UNIX reaches Avahi for .local names, AF_NETLINK is glibc's resolver.

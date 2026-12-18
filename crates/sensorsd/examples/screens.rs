@@ -98,7 +98,7 @@ fn healthy() -> View {
         network: NetworkView {
             hostname: Some("sensors".to_owned()),
             address: Some("192.168.1.50".parse().unwrap()),
-            port: 8080,
+            port: 80,
         },
         publishers: vec![PublisherView {
             name: "seedypod".to_owned(),
@@ -132,7 +132,7 @@ fn troubled() -> View {
         network: NetworkView {
             hostname: Some("a-rather-long-hostname-for-a-box".to_owned()),
             address: None,
-            port: 8080,
+            port: 80,
         },
         publishers: vec![
             PublisherView {

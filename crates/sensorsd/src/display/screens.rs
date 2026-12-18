@@ -619,7 +619,7 @@ mod tests {
             network: NetworkView {
                 hostname: Some("sensors".to_owned()),
                 address: Some("192.168.1.50".parse().unwrap()),
-                port: 8080,
+                port: 80,
             },
             publishers: vec![PublisherView {
                 name: "seedypod".to_owned(),

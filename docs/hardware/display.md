@@ -109,6 +109,9 @@ identical to the one showing isn't sent.
 - On a clean stop the panel is left saying "sensorsd stopped". After a
   crash or `kill -9` it keeps the last frame, since the ST7789 holds its
   picture; nothing on screen shows that the values have stopped moving.
+- The page's address is shown without a port when `api.listen` is on 80,
+  the default (`http://sensors.local`), and with it otherwise
+  (`http://sensors.local:8080`).
 - The address shown is the one the box would send from, which needs a
   default route (any DHCP network gives one). The name is the hostname with
   `.local`, which relies on avahi, as stock Raspberry Pi OS runs.

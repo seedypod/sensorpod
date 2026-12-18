@@ -37,7 +37,7 @@ curl -fsSL https://github.com/seedypod/sensors/releases/latest/download/install 
 There is no release yet, so this doesn't work until the first one is cut
 from `main`. The installer puts `sensorsd` in `/usr/local/bin`, writes
 `/etc/sensorsd/config.toml` if there isn't one, enables I²C and starts the
-service. The local page is then at `http://<the Pi>:8080/`.
+service. The local page is then at `http://<the Pi>/` (port 80).
 
 ## Develop
 
@@ -51,7 +51,9 @@ cargo run -p sensorsd -- --fake-bus --config <file>
 `--fake-bus` runs against simulated EZO circuits, so no Pi is needed. For
 `<file>`, copy `packaging/config.example.toml` and point `[history] path`
 somewhere else: `--fake-bus` refuses the example's, `/var/lib/sensorsd/history.db`,
-so simulated readings never land in an installed box's history. Publishers in
+so simulated readings never land in an installed box's history. Also set
+`[api] listen` to a port above 1023, such as `"127.0.0.1:8080"`: the example's
+port 80 usually can't be bound without root. Publishers in
 the config are not started unless `--publish` is given too, which posts the
 simulated readings. The `hardware` feature
 (the Pi's I²C bus and the display) builds only on Linux; CI cross-builds it
@@ -59,7 +61,10 @@ for `aarch64`.
 
 - [Configuration](docs/configuration.md): every config key, the command-line
   flags and the paths on the Pi.
-- [Local API](docs/api.md): the JSON API the box serves on the LAN.
+- [Local API](docs/api.md): the JSON API the box serves on the LAN, and the
+  local page's files.
+- [Third-party material](docs/third-party.md): what the binary carries that
+  isn't ours (three.js, the page's fonts), with versions and licences.
 - [Display wiring](docs/hardware/display.md): the optional ST7789 display.
 
 ## How it relates to seedypod

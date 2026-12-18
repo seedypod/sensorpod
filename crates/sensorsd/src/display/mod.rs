@@ -564,7 +564,7 @@ mod tests {
         assert_eq!(ph.calibrated, Some(Duration::from_secs(48 * 3600)));
         assert_eq!(view.probes[1].calibrated, None);
         assert!(view.probes[1].trend.iter().all(Option::is_none));
-        assert_eq!(view.network.port, 8080);
+        assert_eq!(view.network.port, 80);
         assert!(view.publishers.is_empty());
     }
 
