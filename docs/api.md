@@ -1,0 +1,324 @@
+---
+type: "API reference"
+title: "Local API"
+description: "The JSON API sensorsd serves on the LAN: current readings, history, calibration and health, with each route's parameters, response shape, status codes and errors, the calibration order rules and the cross-origin guard."
+status: "draft"
+generated: {"by": "claude/fable-5.2", "at": "2026-12-18T07:25:00+00:00"}
+sources: [{"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/mod.rs", "title": "crates/sensorsd/src/api/mod.rs: router, trust model, cross-origin guard"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/readings.rs", "title": "crates/sensorsd/src/api/readings.rs: current readings and read-now"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/history.rs", "title": "crates/sensorsd/src/api/history.rs: raw and bucketed history"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/calibration.rs", "title": "crates/sensorsd/src/api/calibration.rs: calibration status, points and order rules"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/health.rs", "title": "crates/sensorsd/src/api/health.rs: health"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/error.rs", "title": "crates/sensorsd/src/api/error.rs: error codes and statuses"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/tests.rs", "title": "crates/sensorsd/src/api/tests.rs: the behaviour the tests pin"}, {"resource": "./adr/0005-readings-and-publishing.md", "title": "ADR 0005: Readings, calibration and publishing"}]
+---
+
+# Local API
+
+> **Not yet run on hardware.** Everything here is from the code and from
+> running the daemon on its simulated bus (`--fake-bus`). The example
+> responses were captured that way.
+
+`sensorsd` serves one page at `/` and a JSON API under `/api/`, on
+`api.listen` ([Configuration](configuration.md); `0.0.0.0:8080` by default).
+This is the pull API of [ADR 0005](adr/0005-readings-and-publishing.md) and
+what the page itself uses.
+
+## Trust
+
+There is no authentication. Anyone who can reach the box on the LAN can read
+it and calibrate it. Don't expose the port beyond the LAN.
+
+What is kept out is other web pages:
+
+- Every `POST` must carry `Content-Type: application/json` (parameters such
+  as `; charset=utf-8` are fine), even with an empty body. Without it the
+  reply is `415 unsupported_media_type`. A browser only sends that header
+  cross-origin after a preflight.
+- No CORS headers are ever sent and `OPTIONS` is answered `405`, so the
+  preflight fails.
+- The page is served with a Content-Security-Policy that forbids framing it.
+
+## Conventions
+
+- Timestamps are RFC 3339, UTC. Readings carry the time the probe was read.
+  History and calibration times are kept to the millisecond.
+- Values are in the sensor's unit: `ph` in pH, `ec` in mS/cm, `water_temp`
+  in °C.
+- `{sensor}` is `ph`, `ec` or `water_temp`, and must be a probe this box has
+  configured; otherwise `404 not_found`.
+- API responses carry `Cache-Control: no-store`.
+- A request body may be at most 4096 bytes.
+
+## Routes
+
+| Method | Path | What it does |
+|---|---|---|
+| `GET` | `/` | The local page (HTML) |
+| `GET` | `/api/readings` | Where every probe stands now |
+| `GET` | `/api/readings/{sensor}` | One probe's entry from the above |
+| `POST` | `/api/readings/{sensor}/read` | Read one probe now; nothing is stored |
+| `GET` | `/api/history/{sensor}` | Raw readings in a time span |
+| `GET` | `/api/history/{sensor}/buckets` | The span reduced to mean, min and max per bucket |
+| `GET` | `/api/calibration` | Calibration state of every calibrated probe |
+| `GET` | `/api/calibration/{sensor}` | One probe's calibration state |
+| `POST` | `/api/calibration/{sensor}/{point}` | Store a calibration point, or clear the calibration |
+| `GET` | `/api/health` | Version, uptime, probes, history, publishers |
+
+## Errors
+
+Every failure is JSON with a stable `error` code and a `message` for a
+person:
+
+```json
+{"error": "not_found", "message": "this box has no \"orp\" probe; it has: ph, ec"}
+```
+
+| Status | `error` | When |
+|---|---|---|
+| 400 | `bad_request` | A query parameter, body or calibration reference that can't be used; a body over 4096 bytes |
+| 404 | `not_found` | No such endpoint, a sensor this box doesn't have, a point the sensor doesn't have, calibrating `water_temp` |
+| 405 | `method_not_allowed` | The path exists but not with that method |
+| 409 | `busy` | Another request has held the probes for more than 10 s; try again |
+| 409 | `out_of_order` | A calibration point asked for before the one it depends on |
+| 415 | `unsupported_media_type` | A `POST` without `Content-Type: application/json` |
+| 500 | `history_failed` | The box couldn't read its history database |
+| 500 | `internal` | A calibration step stopped unexpectedly; check the calibration state |
+| 502 | `probe_unavailable` | The circuit didn't answer, or gave an answer the box can't use |
+| 503 | `probe_unavailable` | The circuit was still busy, or the daemon has stopped talking to its probes; waiting can help |
+| 502, or the status of the failed query | `unconfirmed` | A calibration point was sent but the box can't tell whether it was stored; repeat the step |
+
+## Readings
+
+### `GET /api/readings`
+
+```json
+{
+  "now": "2026-12-18T07:19:04.002378Z",
+  "interval_s": 60,
+  "stale_after_s": 180,
+  "readings": [
+    {"sensor": "ph", "unit": "pH", "value": 6.0, "ts": "2026-12-18T07:19:00.892188Z",
+     "quality": "good", "age_s": 3, "status": "good", "error": null},
+    {"sensor": "ec", "unit": "mS/cm", "value": 1.5, "ts": "2026-12-18T07:19:01.800600Z",
+     "quality": "good", "age_s": 2, "status": "good", "error": null}
+  ]
+}
+```
+
+One entry per configured probe, in the config's order. `stale_after_s` is
+three intervals. `value`, `ts`, `quality` and `age_s` are `null` until the
+probe has a reading; before the first round after a start, the newest
+reading in the history stands in.
+
+| `status` | Meaning |
+|---|---|
+| `good` | The last round read it, and the reading's `quality` is `good` |
+| `suspect` | The last round read it, but the reading's `quality` is `suspect`: out of the probe's range, uncompensated with an RTD configured, or taken before the clock was synchronised |
+| `stale` | No error, but the reading is older than `stale_after_s` |
+| `error` | The last round got no reading; `error` says why. The last good reading, if any, is still given with its own `ts` |
+| `waiting` | Nothing read yet |
+
+### `GET /api/readings/{sensor}`
+
+One object of the `readings` array above. `404` for a sensor the box doesn't
+have.
+
+### `POST /api/readings/{sensor}/read`
+
+Reads that one probe now, for watching a value settle during calibration.
+No body. The reading isn't stored or published, and no temperature is sent
+to the circuit first. Takes about a second.
+
+```json
+{"sensor": "ph", "unit": "pH", "value": 6.0, "ts": "2026-12-18T07:19:04.938917Z", "quality": "good"}
+```
+
+Errors: `404`, `409 busy`, `502`/`503 probe_unavailable`.
+
+## History
+
+Both routes take the same span, `from <= ts < to`:
+
+| Query | Default | |
+|---|---|---|
+| `to` | now | RFC 3339 time (write a `+` offset as `%2B`) |
+| `from` | `last` before `to` | RFC 3339 time; not together with `last` |
+| `last` | `24h` | A whole number of minutes, hours or days: `90m`, `24h`, `7d`. Measured on the box's clock |
+
+`from` must be before `to`. Anything unusable is `400 bad_request` with a
+message that says what to send.
+
+### `GET /api/history/{sensor}`
+
+Raw readings, oldest first.
+
+| Query | Default | Range |
+|---|---|---|
+| `limit` | 1000 | 1 to 10000 |
+
+```json
+{
+  "sensor": "ph", "unit": "pH",
+  "from": "2026-12-18T06:19:04.956410Z", "to": "2026-12-18T07:19:04.956410Z",
+  "limit": 2, "truncated": false,
+  "readings": [
+    {"value": 6.0, "ts": "2026-12-18T07:18:55.891Z", "quality": "good"},
+    {"value": 6.0, "ts": "2026-12-18T07:19:00.892Z", "quality": "good"}
+  ]
+}
+```
+
+`truncated: true` means the span holds more than `limit` readings and these
+are the oldest; ask again with `from` set to the last `ts` for the rest
+(that reading comes back again, since `from` is inclusive).
+
+### `GET /api/history/{sensor}/buckets`
+
+The span cut into equal buckets, for charts.
+
+| Query | Default | Range |
+|---|---|---|
+| `buckets` | 240 | 1 to 2000 |
+
+```json
+{
+  "sensor": "ph", "unit": "pH",
+  "from": "2026-12-18T06:19:04.964583Z", "to": "2026-12-18T07:19:04.964583Z",
+  "bucket_s": 1800.0,
+  "buckets": [
+    {"start": "2026-12-18T06:49:04.964Z", "mean": 6.0, "min": 6.0, "max": 6.0, "count": 2, "suspect": 0}
+  ]
+}
+```
+
+Oldest first. A bucket with no readings is left out. `count` includes
+suspect readings; `suspect` says how many of them there were.
+
+## Calibration
+
+The box owns its calibration (AGENTS.md): the points live on the EZO
+circuits, and the box records when each was stored. Only `ph` and `ec` are
+calibrated here. The procedures are in the knowledge bundle:
+[pH](https://github.com/seedypod/sensors/blob/dev/knowledge/calibration/ph.md),
+[EC](https://github.com/seedypod/sensors/blob/dev/knowledge/calibration/ec.md).
+
+### `GET /api/calibration` and `GET /api/calibration/{sensor}`
+
+`/api/calibration` returns `{"now": …, "sensors": [ … ]}` with one object
+per calibrated probe; `/api/calibration/{sensor}` returns that one object:
+
+```json
+{
+  "sensor": "ph",
+  "points": 1,
+  "max_points": 3,
+  "slope": {"acid_pct": 99.7, "base_pct": 100.3, "zero_mv": -0.89, "health": "good"},
+  "last_calibrated": "2026-12-18T07:19:09.547Z",
+  "age_days": 0,
+  "recalibrate_after_days": 365,
+  "error": null,
+  "log": [{"point": "mid", "at": "2026-12-18T07:19:09.547Z"}]
+}
+```
+
+| Field | |
+|---|---|
+| `points` | Points the circuit holds (`Cal,?`); `null` when it didn't answer |
+| `max_points` | What a full calibration reports: 3 for pH; 2 for EC (dry, low and high) |
+| `slope` | pH only (`Slope,?`); `null` for EC and on firmware without the command. `health` is `good` when both sides are at 90 % or more and the zero offset is within ±15 mV, `check` otherwise, `null` with no points |
+| `last_calibrated`, `age_days` | From the box's record; `null` if never calibrated, or cleared since |
+| `recalibrate_after_days` | 365 for pH; `null` for EC, which has no schedule |
+| `error` | Why the circuit's side is missing (it didn't answer, or the probes were busy). The request still succeeds with what the box itself knows |
+| `log` | This sensor's last 20 calibration events, newest first |
+
+### `POST /api/calibration/{sensor}/{point}`
+
+Stores one point with the probe sitting in its reference. The body is
+`{"reference": <number>}` in the sensor's unit, or empty for the usual
+solution. Unknown fields are refused.
+
+| Sensor | Point | Reference (default; accepted) | Order rule |
+|---|---|---|---|
+| `ph` | `mid` | 7.00; 6 to 8 | First. It clears low and high |
+| `ph` | `low` | 4.00; 1 to 6 | Needs at least one point on the circuit |
+| `ph` | `high` | 10.00; 8 to 13 | Needs at least one point on the circuit |
+| `ec` | `dry` | none | First, probe dry and in air |
+| `ec` | `low` | 12.88; above 0, at most 200 mS/cm | Needs a dry point since the last clear |
+| `ec` | `high` | 80; above 0, at most 200 mS/cm | Needs a dry and then a low point since the last clear |
+| either | `clear` | none | Deletes the calibration |
+
+Breaking an order rule is `409 out_of_order`. The pH rule is checked against
+the circuit's own point count. The EC circuit doesn't report a dry or a low
+point, so its rules are checked against the box's calibration log: an EC
+circuit calibrated elsewhere has to be taken through dry, low and high again
+here.
+
+A success is the status object above, plus what was recorded and any
+warnings:
+
+```json
+{
+  "sensor": "ph", "points": 1, "max_points": 3,
+  "slope": {"acid_pct": 99.7, "base_pct": 100.3, "zero_mv": -0.89, "health": "good"},
+  "last_calibrated": "2026-12-18T07:19:09.547Z", "age_days": 0, "recalibrate_after_days": 365,
+  "error": null,
+  "log": [{"point": "mid", "at": "2026-12-18T07:19:09.547Z"}],
+  "recorded": {"point": "mid", "at": "2026-12-18T07:19:09.547Z"},
+  "warnings": []
+}
+```
+
+`warnings` says what's worth knowing on a step that worked: a new mid point
+has just cleared low and high; the circuit stored the point but its first
+reply was lost; the point is stored but the box couldn't record when.
+
+If the circuit goes quiet after the point was sent, the box asks it again.
+When the point count proves the point went in, the step succeeds with a
+warning. When it can't (EC dry and low don't change the count), the reply is
+`unconfirmed` and nothing is recorded: repeat the step, which is harmless if
+the point was in fact stored.
+
+The step runs to completion on the box even if the client disconnects.
+
+Errors: `400` (reference out of range, a reference where none is taken, bad
+JSON), `404` (no such sensor or point), `409 busy`, `409 out_of_order`,
+`502`/`503 probe_unavailable`, `unconfirmed`.
+
+## Health
+
+### `GET /api/health`
+
+Always `200` while the daemon answers.
+
+```json
+{
+  "status": "ok",
+  "version": "0.1.0",
+  "now": "2026-12-18T07:19:12.290074Z",
+  "uptime_s": 17,
+  "clock_synchronized": true,
+  "interval_s": 60,
+  "probes": [
+    {"sensor": "ph", "address": 99, "ok": true, "error": null},
+    {"sensor": "ec", "address": 100, "ok": true, "error": null}
+  ],
+  "history": {"rows": 8, "oldest": "2026-12-18T07:18:55.891Z", "newest": "2026-12-18T07:19:11.975Z",
+              "last_id": 8, "size_bytes": 24576},
+  "publishers": []
+}
+```
+
+| Field | |
+|---|---|
+| `status` | `ok`, or `degraded` when a probe failed its last round or the history can't be read. Publisher state doesn't change it |
+| `clock_synchronized` | `false` until systemd-timesyncd has set the clock since boot (the Pi has no clock of its own); readings taken before that are `suspect`. `true` where timesyncd isn't present |
+| `probes[].ok` | Whether the last round got a reading from it; `error` says why not |
+| `history` | Row count, oldest and newest timestamps, the highest reading id ever given, and the database file's size. `{"error": …}` if it can't be read |
+| `publishers` | One entry per configured publisher, below |
+
+A publisher entry:
+
+| Field | |
+|---|---|
+| `name`, `kind` | As configured |
+| `state` | `ok` (caught up or delivering), `backing_off` (last attempt failed, retrying), `unauthorized` (token refused), `rejected` (the consumer turns down what's sent), `failed` (couldn't be started) |
+| `last_success` | When the consumer last answered for a batch, or `null` |
+| `last_error` | Why the last failed attempt failed; cleared by the next success |
+| `last_refusal` | The most recent refused reading, as `sensor: reason` |
+| `lag` | Readings stored after this publisher's position, including ones it will pass over |
+| `delivered`, `refused`, `dropped`, `lost` | Counts since the daemon started: taken by the consumer, refused for good, dropped as unparsable, pruned before delivery |

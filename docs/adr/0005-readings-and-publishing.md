@@ -61,3 +61,22 @@ lose readings or slow the box down.
   current readings from backfill.
 
 **Authors**: @ng
+
+## Amendment (2026-12-18): no buttons; suspect readings stay on the box
+
+**Calibration input.** [ADR 0006](0006-display-and-calibration-input.md)
+replaces "its local page first, its buttons and display later": calibration
+stays on the local page and its API, and the display only shows. The box
+still owns its calibration; nothing remote drives it.
+
+**Suspect readings aren't published to seedypod.** Core's ADR 0033 has no
+quality field, so core would show a `suspect` reading as current, record it
+and let automation act on it. The seedypod publisher therefore sends only
+`good` readings and moves its position past the rest. A reading is `suspect`
+when its value is outside the probe's range, when an RTD is configured but
+the read went uncompensated, or when the box's clock hasn't been
+synchronised since boot, in which case its timestamp can't be trusted
+either. Suspect readings stay in the local history, on the local page and in
+the [local API](../api.md). While every reading is suspect, seedypod gets
+none and the sensor goes stale there. This is a rule of the seedypod
+publisher, not of publishers in general: each says which readings it wants.

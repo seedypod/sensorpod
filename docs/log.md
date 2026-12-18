@@ -2,6 +2,13 @@
 
 ## 2026-12-18
 
+- **Creation**: [Local API](api.md): every route under `/api/` with its parameters, response shape, status codes and error body, the calibration order rules, the cross-origin guard and the LAN trust statement; examples captured from the daemon on its simulated bus.
+- **Creation**: [Configuration](configuration.md): every key of the TOML config with type, default and valid range, the command-line flags, and the paths on the Pi.
+- **Update**: [Implementation plan](implementation-plan.md): each task's state. The software of Phases 0, 2, 3, 4 and 6 is written and tested on a fake bus; nothing has run on the hardware; Phase 1, the core track and Phase 5 are open. Open question 1 answered by ADR 0006, question 3 built as 365 days at full resolution; a "Found while building" list for bring-up.
+- **Update**: [ADR 0003](adr/0003-hardware.md) amended and the [bill of materials](hardware/bom.md) corrected: the i3 InterLink has two isolated slots and one non-isolated, not three isolated; pH and EC take the isolated pair, so the decision stands.
+- **Update**: [ADR 0005](adr/0005-readings-and-publishing.md) amended: ADR 0006 replaces "its buttons and display later", and the seedypod publisher doesn't send suspect readings.
+- **Update**: [Index](index.md) lists the configuration and API references, the display wiring and ADR 0006.
+- **Creation**: [ADR 0006](adr/0006-display-and-calibration-input.md) (proposed): no buttons, the display only shows, calibration stays on the local page; and [Display wiring](hardware/display.md) for the ST7789 on SPI0, not yet verified on the panel.
 - **Creation**: [Implementation plan](implementation-plan.md): Phase 0 bootstrap, hardware bring-up in parallel with everything, the daemon on a fake bus, local API and calibration, publishers, core's ADR 0033 track, end to end with a two-week soak, the display, then 1.0.
 
 ## 2026-12-17
