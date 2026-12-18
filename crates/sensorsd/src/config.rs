@@ -1,0 +1,591 @@
+//! The daemon's one TOML file. Everything is checked when it's loaded, and
+//! every problem is reported at once in words that say what to change, so a
+//! bad edit fails `sensorsd --check` rather than a reading at three in the
+//! morning. Nothing past this module validates configuration again.
+
+use std::fmt;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use ezo::{EzoKind, READ_WAIT, SHORT_WAIT};
+use serde::Deserialize;
+
+use crate::reading::SensorKind;
+
+/// The most readings core's ingest endpoint takes in one request (core ADR 0033).
+pub const MAX_BATCH: usize = 1000;
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    /// Seconds between readings.
+    #[serde(default = "default_interval_s")]
+    pub interval_s: u64,
+    #[serde(default)]
+    pub history: HistoryConfig,
+    #[serde(default)]
+    pub api: ApiConfig,
+    #[serde(default)]
+    pub probes: Vec<ProbeConfig>,
+    #[serde(default)]
+    pub publishers: Vec<PublisherConfig>,
+    #[serde(default)]
+    pub display: DisplayConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct HistoryConfig {
+    pub path: PathBuf,
+    /// Readings older than this are dropped.
+    pub retention_days: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ApiConfig {
+    pub listen: SocketAddr,
+}
+
+/// One EZO circuit. `address` defaults to Atlas's for the sensor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(from = "RawProbe")]
+pub struct ProbeConfig {
+    pub sensor: SensorKind,
+    pub address: u16,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawProbe {
+    sensor: SensorKind,
+    address: Option<u16>,
+}
+
+/// Where readings are pushed. Tagged on `kind`, so another consumer is
+/// another variant.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PublisherConfig {
+    Seedypod(SeedypodConfig),
+}
+
+/// seedypod core's `POST /api/readings` (core ADR 0033).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeedypodConfig {
+    /// Keys this publisher's cursor in the history; unique among publishers.
+    pub name: String,
+    /// Core's base URL, e.g. `http://seedypod.local:3000`.
+    pub url: String,
+    /// The external source's token from seedypod's Settings.
+    pub token: Token,
+    /// Readings per request when catching up.
+    #[serde(default = "default_batch")]
+    pub batch: usize,
+}
+
+/// A secret from the config. `Debug` never shows it, so a config can be
+/// logged or put in an error whole; [`Token::expose`] is the one way to it.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(transparent)]
+pub struct Token(String);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct DisplayConfig {
+    pub enabled: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("can't read {}: {source}", path.display())]
+    Read {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("not valid TOML for sensorsd: {0}")]
+    Parse(#[from] toml::de::Error),
+    /// Every problem found, one per entry.
+    #[error("{}", .0.join("\n"))]
+    Invalid(Vec<String>),
+}
+
+fn default_interval_s() -> u64 {
+    60
+}
+
+fn default_batch() -> usize {
+    500
+}
+
+impl Default for HistoryConfig {
+    fn default() -> Self {
+        Self {
+            path: "/var/lib/sensorsd/history.db".into(),
+            retention_days: 365,
+        }
+    }
+}
+
+impl Default for ApiConfig {
+    fn default() -> Self {
+        Self {
+            listen: SocketAddr::from(([0, 0, 0, 0], 8080)),
+        }
+    }
+}
+
+impl From<RawProbe> for ProbeConfig {
+    fn from(raw: RawProbe) -> Self {
+        let sensor = raw.sensor;
+        Self {
+            sensor,
+            address: raw
+                .address
+                .unwrap_or_else(|| ProbeConfig::circuit(sensor).default_addr()),
+        }
+    }
+}
+
+impl ProbeConfig {
+    /// The EZO circuit that measures `sensor`.
+    pub fn circuit(sensor: SensorKind) -> EzoKind {
+        match sensor {
+            SensorKind::Ph => EzoKind::Ph,
+            SensorKind::Ec => EzoKind::Ec,
+            SensorKind::WaterTemp => EzoKind::Rtd,
+        }
+    }
+}
+
+impl HistoryConfig {
+    pub fn retention(&self) -> Duration {
+        Duration::from_secs(u64::from(self.retention_days) * 86_400)
+    }
+}
+
+impl PublisherConfig {
+    pub fn name(&self) -> &str {
+        match self {
+            PublisherConfig::Seedypod(p) => &p.name,
+        }
+    }
+}
+
+impl Token {
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Token {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("[redacted]")
+    }
+}
+
+impl std::str::FromStr for Config {
+    type Err = ConfigError;
+
+    fn from_str(text: &str) -> Result<Self, ConfigError> {
+        let config: Config = toml::from_str(text)?;
+        config.validate()?;
+        Ok(config)
+    }
+}
+
+impl Config {
+    pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+            path: path.to_owned(),
+            source,
+        })?;
+        text.parse()
+    }
+
+    pub fn interval(&self) -> Duration {
+        Duration::from_secs(self.interval_s)
+    }
+
+    /// The shortest interval one round of readings is sure to fit in, in
+    /// whole seconds. Each read is a 900 ms wait and each compensation
+    /// update a 300 ms one, and the driver waits once more on a circuit
+    /// that's still processing, so a round can take twice its usual time.
+    pub fn min_interval_s(&self) -> u64 {
+        let compensated = self.probes.iter().any(|p| p.sensor == SensorKind::WaterTemp);
+        let round: Duration = self
+            .probes
+            .iter()
+            .map(|p| match p.sensor {
+                SensorKind::Ph | SensorKind::Ec if compensated => 2 * (READ_WAIT + SHORT_WAIT),
+                _ => 2 * READ_WAIT,
+            })
+            .sum();
+        round.as_secs_f64().ceil() as u64
+    }
+
+    fn validate(&self) -> Result<(), ConfigError> {
+        let mut problems = Vec::new();
+
+        if self.probes.is_empty() {
+            problems.push(
+                "no probes are configured: add a [[probes]] block per circuit, e.g. sensor = \"ph\""
+                    .to_owned(),
+            );
+        }
+        for (i, probe) in self.probes.iter().enumerate() {
+            let sensor = probe.sensor.as_str();
+            // 0–7 and 120–127 are reserved by the I²C specification.
+            if !(0x08..=0x77).contains(&probe.address) {
+                problems.push(format!(
+                    "address {} for the {sensor} probe isn't a usable 7-bit I²C address: use 8 to 119 \
+                     (Atlas's default for {sensor} is {})",
+                    probe.address,
+                    ProbeConfig::circuit(probe.sensor).default_addr()
+                ));
+            }
+            let earlier = &self.probes[..i];
+            if earlier.iter().any(|p| p.sensor == probe.sensor) {
+                problems.push(format!(
+                    "more than one [[probes]] block has sensor = \"{sensor}\": keep one"
+                ));
+            }
+            if let Some(other) = earlier
+                .iter()
+                .find(|p| p.address == probe.address && p.sensor != probe.sensor)
+            {
+                problems.push(format!(
+                    "the {} and {sensor} probes are both at address {}: each circuit needs its own",
+                    other.sensor.as_str(),
+                    probe.address
+                ));
+            }
+        }
+
+        let floor = self.min_interval_s();
+        if !self.probes.is_empty() && self.interval_s < floor {
+            problems.push(format!(
+                "interval_s = {} is too short: one round of {} can take {floor} s \
+                 (about a second per read, twice that when a circuit is slow to answer); use {floor} or more",
+                self.interval_s,
+                match self.probes.len() {
+                    1 => "1 probe".to_owned(),
+                    n => format!("{n} probes"),
+                },
+            ));
+        }
+
+        if self.history.retention_days == 0 {
+            problems.push("history.retention_days = 0 would keep no history: use 1 or more".to_owned());
+        }
+
+        for (i, publisher) in self.publishers.iter().enumerate() {
+            let name = publisher.name();
+            if name.trim().is_empty() {
+                problems.push("a [[publishers]] block has an empty name: give each a unique name".to_owned());
+            } else if self.publishers[..i].iter().any(|p| p.name() == name) {
+                problems.push(format!(
+                    "more than one [[publishers]] block is named \"{name}\": names must be unique, \
+                     each keeps its own place in the history"
+                ));
+            }
+            match publisher {
+                PublisherConfig::Seedypod(p) => {
+                    if !is_http_url(&p.url) {
+                        problems.push(format!(
+                            "publisher \"{name}\": url = \"{}\" must start with http:// or https:// \
+                             and name a host, e.g. http://seedypod.local:3000",
+                            p.url
+                        ));
+                    }
+                    if p.token.expose().trim().is_empty() {
+                        problems.push(format!(
+                            "publisher \"{name}\": token is empty: paste the source's token from seedypod's Settings"
+                        ));
+                    }
+                    if !(1..=MAX_BATCH).contains(&p.batch) {
+                        problems.push(format!(
+                            "publisher \"{name}\": batch = {} must be between 1 and {MAX_BATCH} \
+                             (the most seedypod accepts in one request)",
+                            p.batch
+                        ));
+                    }
+                }
+            }
+        }
+
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(ConfigError::Invalid(problems))
+        }
+    }
+}
+
+fn is_http_url(url: &str) -> bool {
+    let rest = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"));
+    rest.is_some_and(|rest| {
+        let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+        !host.is_empty() && !host.starts_with(':') && !url.contains(char::is_whitespace)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TWO_PROBES: &str = "[[probes]]\nsensor = \"ph\"\n[[probes]]\nsensor = \"ec\"\n";
+
+    fn publisher(fields: &str) -> String {
+        format!("{TWO_PROBES}[[publishers]]\nkind = \"seedypod\"\n{fields}")
+    }
+
+    fn problems(text: &str) -> Vec<String> {
+        match text.parse::<Config>() {
+            Err(ConfigError::Invalid(problems)) => problems,
+            other => panic!("expected validation problems, got {other:?}"),
+        }
+    }
+
+    /// The one problem a config has, so a test also proves nothing else fired.
+    fn problem(text: &str) -> String {
+        let mut problems = problems(text);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        problems.remove(0)
+    }
+
+    #[test]
+    fn the_packaged_example_parses_to_the_defaults() {
+        let example: Config = include_str!("../../../packaging/config.example.toml")
+            .parse()
+            .unwrap();
+        let minimal: Config = TWO_PROBES.parse().unwrap();
+        assert_eq!(example, minimal);
+        assert_eq!(example.interval(), Duration::from_secs(60));
+        assert_eq!(
+            example.history.path,
+            PathBuf::from("/var/lib/sensorsd/history.db")
+        );
+        assert_eq!(example.history.retention(), Duration::from_secs(365 * 86_400));
+        assert_eq!(example.api.listen, "0.0.0.0:8080".parse().unwrap());
+        assert!(example.publishers.is_empty());
+        assert!(!example.display.enabled);
+    }
+
+    #[test]
+    fn the_example_with_its_optional_blocks_uncommented_parses_too() {
+        let text: String = include_str!("../../../packaging/config.example.toml")
+            .lines()
+            .map(|line| {
+                let uncommented = line.strip_prefix("# ").unwrap_or(line);
+                let is_toml = uncommented.starts_with("[[") || uncommented.contains(" = ");
+                format!("{}\n", if is_toml { uncommented } else { line })
+            })
+            .collect();
+        let config: Config = text.parse().unwrap();
+        assert_eq!(
+            config.probes.iter().map(|p| p.sensor).collect::<Vec<_>>(),
+            [SensorKind::Ph, SensorKind::Ec, SensorKind::WaterTemp]
+        );
+        let [PublisherConfig::Seedypod(seedypod)] = config.publishers.as_slice() else {
+            panic!("expected the seedypod publisher, got {:?}", config.publishers);
+        };
+        assert_eq!(seedypod.name, "seedypod");
+        assert_eq!(seedypod.url, "http://seedypod.local:3000");
+        assert_eq!(seedypod.batch, 500);
+    }
+
+    #[test]
+    fn probes_default_to_atlas_addresses() {
+        let config: Config =
+            "[[probes]]\nsensor = \"ph\"\n[[probes]]\nsensor = \"ec\"\n[[probes]]\nsensor = \"water_temp\"\n"
+                .parse()
+                .unwrap();
+        assert_eq!(
+            config.probes.iter().map(|p| p.address).collect::<Vec<_>>(),
+            [99, 100, 102]
+        );
+        let moved: Config = "[[probes]]\nsensor = \"ph\"\naddress = 98\n".parse().unwrap();
+        assert_eq!(
+            moved.probes,
+            [ProbeConfig {
+                sensor: SensorKind::Ph,
+                address: 98
+            }]
+        );
+    }
+
+    #[test]
+    fn unknown_keys_and_kinds_are_refused() {
+        for text in [
+            format!("{TWO_PROBES}intervall_s = 60\n"),
+            format!("interval = 60\n{TWO_PROBES}"),
+            "[[probes]]\nsensor = \"ph\"\naddr = 99\n".to_owned(),
+            "[[probes]]\nsensor = \"orp\"\n".to_owned(),
+            format!("{TWO_PROBES}[history]\nretention = 3\n"),
+            format!("{TWO_PROBES}[display]\nrotation = 90\n"),
+            format!("{TWO_PROBES}[api]\nlisten = \"everywhere\"\n"),
+            format!("{TWO_PROBES}[[publishers]]\nkind = \"mqtt\"\nname = \"ha\"\n"),
+            publisher("name = \"a\"\nurl = \"http://a\"\ntoken = \"t\"\nbatchsize = 5\n"),
+        ] {
+            assert!(
+                matches!(text.parse::<Config>(), Err(ConfigError::Parse(_))),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_config_without_probes_says_how_to_add_one() {
+        assert!(problem("interval_s = 60\n").contains("[[probes]]"));
+    }
+
+    #[test]
+    fn the_interval_has_to_fit_a_round_of_readings() {
+        let two: Config = TWO_PROBES.parse().unwrap();
+        assert_eq!(two.min_interval_s(), 4);
+        assert!(format!("interval_s = 4\n{TWO_PROBES}").parse::<Config>().is_ok());
+        let short = problem(&format!("interval_s = 3\n{TWO_PROBES}"));
+        assert!(
+            short.contains("interval_s = 3") && short.contains("use 4 or more"),
+            "{short}"
+        );
+
+        // With an RTD the pH and EC circuits also take the temperature each round.
+        let with_rtd = format!("{TWO_PROBES}[[probes]]\nsensor = \"water_temp\"\n");
+        assert_eq!(with_rtd.parse::<Config>().unwrap().min_interval_s(), 7);
+        assert!(problem(&format!("interval_s = 6\n{with_rtd}")).contains("use 7 or more"));
+
+        assert!(problem("interval_s = 0\n[[probes]]\nsensor = \"ph\"\n").contains("1 probe "));
+    }
+
+    #[test]
+    fn a_sensor_or_an_address_can_only_be_used_once() {
+        let twice = problem("[[probes]]\nsensor = \"ph\"\n[[probes]]\nsensor = \"ph\"\naddress = 98\n");
+        assert!(twice.contains("sensor = \"ph\""), "{twice}");
+        let shared = problem("[[probes]]\nsensor = \"ph\"\n[[probes]]\nsensor = \"ec\"\naddress = 99\n");
+        assert!(shared.contains("ph and ec") && shared.contains("99"), "{shared}");
+    }
+
+    #[test]
+    fn an_address_has_to_be_a_usable_seven_bit_one() {
+        for address in [0, 7, 120, 128, 300] {
+            let text = format!("[[probes]]\nsensor = \"ph\"\naddress = {address}\n");
+            let said = problem(&text);
+            assert!(
+                said.contains(&format!("address {address}")) && said.contains("8 to 119"),
+                "{said}"
+            );
+        }
+        for address in [8, 119] {
+            let text = format!("[[probes]]\nsensor = \"ph\"\naddress = {address}\n");
+            assert!(text.parse::<Config>().is_ok());
+        }
+        assert!(matches!(
+            "[[probes]]\nsensor = \"ph\"\naddress = -1\n".parse::<Config>(),
+            Err(ConfigError::Parse(_))
+        ));
+    }
+
+    #[test]
+    fn retention_of_zero_days_is_refused() {
+        assert!(problem(&format!("{TWO_PROBES}[history]\nretention_days = 0\n")).contains("retention_days"));
+    }
+
+    #[test]
+    fn publisher_names_are_unique() {
+        let one = "[[publishers]]\nkind = \"seedypod\"\nname = \"tank\"\nurl = \"http://a\"\ntoken = \"t\"\n";
+        let said = problem(&format!("{TWO_PROBES}{one}{one}"));
+        assert!(said.contains("\"tank\"") && said.contains("unique"), "{said}");
+        assert!(
+            problem(&publisher("name = \" \"\nurl = \"http://a\"\ntoken = \"t\"\n")).contains("empty name")
+        );
+    }
+
+    #[test]
+    fn a_publisher_batch_stays_within_what_core_accepts() {
+        let config = |batch: usize| {
+            publisher(&format!(
+                "name = \"a\"\nurl = \"http://a\"\ntoken = \"t\"\nbatch = {batch}\n"
+            ))
+        };
+        assert!(config(1).parse::<Config>().is_ok());
+        assert!(config(1000).parse::<Config>().is_ok());
+        assert!(problem(&config(1001)).contains("between 1 and 1000"));
+        assert!(problem(&config(0)).contains("between 1 and 1000"));
+    }
+
+    #[test]
+    fn a_publisher_url_is_http_or_https_with_a_host() {
+        let config = |url: &str| publisher(&format!("name = \"a\"\nurl = \"{url}\"\ntoken = \"t\"\n"));
+        for url in [
+            "http://seedypod.local:3000",
+            "https://example.org/base/",
+            "http://192.168.1.20",
+        ] {
+            assert!(config(url).parse::<Config>().is_ok(), "{url}");
+        }
+        for url in [
+            "seedypod.local:3000",
+            "ftp://seedypod.local",
+            "http://",
+            "http:///api",
+            "http://:3000",
+            "http://seedypod .local",
+            "",
+        ] {
+            assert!(problem(&config(url)).contains("http:// or https://"), "{url}");
+        }
+    }
+
+    #[test]
+    fn the_token_is_required_and_never_printed() {
+        assert!(matches!(
+            publisher("name = \"a\"\nurl = \"http://a\"\n").parse::<Config>(),
+            Err(ConfigError::Parse(_))
+        ));
+        assert!(
+            problem(&publisher("name = \"a\"\nurl = \"http://a\"\ntoken = \"\"\n"))
+                .contains("token is empty")
+        );
+
+        let config: Config = publisher("name = \"a\"\nurl = \"http://a\"\ntoken = \"s3cret-token\"\n")
+            .parse()
+            .unwrap();
+        let PublisherConfig::Seedypod(seedypod) = &config.publishers[0];
+        assert_eq!(seedypod.token.expose(), "s3cret-token");
+        let debug = format!("{config:?} {config:#?}");
+        assert!(!debug.contains("s3cret-token"), "{debug}");
+        assert!(debug.contains("[redacted]"));
+
+        // A problem elsewhere in the publisher doesn't quote the token either.
+        let said = problems(&publisher(
+            "name = \"a\"\nurl = \"nope\"\ntoken = \"s3cret-token\"\nbatch = 5000\n",
+        ));
+        assert_eq!(said.len(), 2);
+        assert!(!said.join(" ").contains("s3cret-token"));
+    }
+
+    #[test]
+    fn every_problem_is_reported_at_once() {
+        let said = problems(
+            "interval_s = 1\n[[probes]]\nsensor = \"ph\"\naddress = 200\n[[probes]]\nsensor = \"ph\"\n\
+             [history]\nretention_days = 0\n",
+        );
+        assert_eq!(said.len(), 4, "{said:?}");
+        let shown = ConfigError::Invalid(said).to_string();
+        assert_eq!(shown.lines().count(), 4);
+    }
+
+    #[test]
+    fn a_missing_file_names_its_path() {
+        let err = Config::load(Path::new("/nonexistent/sensorsd.toml")).unwrap_err();
+        assert!(matches!(err, ConfigError::Read { .. }));
+        assert!(err.to_string().contains("/nonexistent/sensorsd.toml"));
+    }
+}

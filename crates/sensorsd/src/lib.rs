@@ -1,5 +1,8 @@
 //! The pH and EC monitor daemon. The binary is a thin shell over these
 //! modules so each one tests on its own.
-
+pub mod config;
+pub mod daemon;
 pub mod history;
+pub mod probes;
 pub mod reading;
+pub mod sampler;

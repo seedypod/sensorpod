@@ -1,6 +1,12 @@
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use clap::Parser;
+use ezo::fake::{FakeBus, Timing};
+use ezo::{Delay, I2cBus, StdDelay};
+use sensorsd::config::{Config, ConfigError, ProbeConfig};
+use sensorsd::daemon;
+use tokio::signal::unix::{signal, SignalKind};
 
 #[derive(Parser, Debug)]
 #[command(name = "sensorsd", version, about = "pH and EC monitor daemon")]
@@ -16,13 +22,89 @@ struct Cli {
     fake_bus: bool,
 }
 
-fn main() {
+#[tokio::main]
+async fn main() -> ExitCode {
     let cli = Cli::parse();
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "sensorsd=info".into()),
         )
         .init();
-    tracing::info!(config = %cli.config.display(), check = cli.check, fake_bus = cli.fake_bus, "starting");
-    println!("sensorsd: the daemon isn't wired up yet");
+
+    match start(&cli).await {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("sensorsd: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn start(cli: &Cli) -> anyhow::Result<ExitCode> {
+    let config = Config::load(&cli.config).map_err(|e| match e {
+        ConfigError::Invalid(problems) => {
+            anyhow::anyhow!(
+                "{} needs fixing:\n  - {}",
+                cli.config.display(),
+                problems.join("\n  - ")
+            )
+        }
+        ConfigError::Parse(e) => anyhow::anyhow!("{}: {e}", cli.config.display()),
+        unreadable => anyhow::anyhow!("{unreadable}"),
+    })?;
+
+    if cli.fake_bus {
+        // A circuit per configured probe, as slow as the real ones.
+        let bus = config
+            .probes
+            .iter()
+            .fold(FakeBus::new().with_timing(Timing::WallClock), |bus, probe| {
+                bus.with_circuit(ProbeConfig::circuit(probe.sensor), probe.address)
+            });
+        return go(cli, config, bus, StdDelay).await;
+    }
+
+    #[cfg(feature = "hardware")]
+    {
+        let bus = ezo::hw::RppalI2c::open(ezo::hw::PI_BUS)
+            .map_err(|e| anyhow::anyhow!("opening the Pi's I²C bus (/dev/i2c-1): {e}"))?;
+        go(cli, config, bus, StdDelay).await
+    }
+    #[cfg(not(feature = "hardware"))]
+    anyhow::bail!(
+        "this build can't reach an I²C bus (it was built without the `hardware` feature); \
+         run it with --fake-bus for a simulated one"
+    )
+}
+
+async fn go<B, D>(cli: &Cli, config: Config, bus: B, delay: D) -> anyhow::Result<ExitCode>
+where
+    B: I2cBus + 'static,
+    D: Delay + 'static,
+{
+    if cli.check {
+        println!("{}: ok", cli.config.display());
+        let report = daemon::check(&config, bus, delay).await;
+        for line in &report.lines {
+            println!("{line}");
+        }
+        return Ok(if report.ok {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        });
+    }
+
+    tracing::info!(config = %cli.config.display(), fake_bus = cli.fake_bus, "starting");
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    let shutdown = async move {
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
+        tracing::info!("stopping");
+    };
+    daemon::run(config, bus, delay, shutdown).await?;
+    Ok(ExitCode::SUCCESS)
 }
