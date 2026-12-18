@@ -4,7 +4,7 @@
 //!
 //! **Trust.** There is no authentication: whoever is on the LAN may read the
 //! box and calibrate it, as with seedypod itself, and may have it install the
-//! official build for its configured channel and nothing else (ADR 0008). Two things keep a web page
+//! official build for its configured channel and nothing else (ADR 0011). Two things keep a web page
 //! from somewhere else, open in a browser on the LAN, from doing the same:
 //!
 //! - *Cross-origin forms and fetches.* Every `POST` must carry

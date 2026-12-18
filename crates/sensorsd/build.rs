@@ -1,5 +1,5 @@
 //! Stamps the commit the binary was built from, so two builds of one version can be told
-//! apart (the dev channel of ADR 0008). `SENSORSD_COMMIT` wins when it is a commit hash:
+//! apart (the dev channel of ADR 0011). `SENSORSD_COMMIT` wins when it is a commit hash:
 //! the release scripts set it, because `cross` builds in a container that has no git.
 //! Otherwise git is asked, and a build from a tarball has no commit.
 

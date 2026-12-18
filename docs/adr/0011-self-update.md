@@ -1,13 +1,13 @@
 ---
 type: "Decision record"
-title: "ADR 0008: Self-update from the local page"
+title: "ADR 0011: Self-update from the local page"
 description: "The unprivileged daemon leaves a request file; a root helper started by a systemd path unit downloads the configured channel's CI-built release from GitHub, checks every file against the release's manifest, swaps the binary and unit keeping the previous ones, and rolls back if the new build doesn't answer its health check. Two channels, stable and a rolling dev prerelease."
 status: "draft"
 generated: {"by": "claude/fable-5.2", "at": "2026-12-18T16:00:00+00:00"}
 sources: [{"resource": "https://github.com/seedypod/core/blob/dev/docs/adr/0026-web-update.md", "title": "seedypod/core ADR 0026: One-click update from the web UI"}, {"resource": "https://github.com/seedypod/core/blob/dev/docs/adr/0012-deployment-and-trust.md", "title": "seedypod/core ADR 0012: Deployment and trust model"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/packaging/sensorsd-update", "title": "packaging/sensorsd-update: the root update helper"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/packaging/sensorsd-update.path", "title": "packaging/sensorsd-update.path: the unit that starts the helper on a request"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/update.rs", "title": "crates/sensorsd/src/update.rs: the daemon's side"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/.github/workflows/dev-release.yml", "title": ".github/workflows/dev-release.yml: the rolling dev prerelease"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/scripts/build-release", "title": "scripts/build-release: a release's assets and manifest"}, {"resource": "https://www.freedesktop.org/software/systemd/man/latest/systemd.path.html", "title": "systemd.path: path-based activation"}, {"resource": "./0004-software-stack.md", "title": "ADR 0004: Software stack"}]
 ---
 
-# ADR 0008: Self-update from the local page
+# ADR 0011: Self-update from the local page
 
 **Status:** Proposed
 **Date:** 2026-12-18

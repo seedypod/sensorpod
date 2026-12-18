@@ -1,6 +1,6 @@
 [Unit]
 Description=seedypod sensors: update helper (checks for and installs sensorsd builds)
-Documentation=https://github.com/seedypod/sensors/blob/dev/docs/adr/0008-self-update.md
+Documentation=https://github.com/seedypod/sensors/blob/dev/docs/adr/0011-self-update.md
 # Started by sensorsd-update.path when sensorsd leaves a request, as often as it is asked:
 # a check that fails at once (no network) must not use up a start limit and stop the path unit.
 StartLimitIntervalSec=0

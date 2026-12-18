@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds a release's assets into release-assets/: the binary, the files the installer and the
-# update helper lay down, and the manifest that names each with its SHA-256 (ADR 0008).
+# update helper lay down, and the manifest that names each with its SHA-256 (ADR 0011).
 # Usage: scripts/build-release <version>   a release from main, e.g. scripts/build-release 1.2.3;
 #                                          semantic-release runs this once it knows the version
 #                                          (.releaserc.json), so `sensorsd --version` matches the tag

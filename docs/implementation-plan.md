@@ -4,7 +4,7 @@ title: "Implementation plan"
 description: "Phased build plan for the pH and EC box, with parallelism markers: repo bootstrap, hardware bring-up, the Rust daemon, local API and calibration, publishers, core's ingest endpoint, display, and 1.0."
 status: "draft"
 generated: {"by": "claude/fable-5.2", "at": "2026-12-18T16:00:00+00:00"}
-sources: [{"resource": "./adr/index.md", "title": "Architecture decision records"}, {"resource": "./hardware/bom.md", "title": "Bill of materials"}, {"resource": "https://github.com/seedypod/core/blob/dev/docs/adr/0033-external-readings.md", "title": "seedypod/core ADR 0033: Readings from external sources"}, {"resource": "https://github.com/seedypod/core/blob/dev/docs/implementation-plan.md", "title": "seedypod/core implementation plan (format)"}, {"resource": "./adr/0008-self-update.md", "title": "ADR 0008: Self-update from the local page"}]
+sources: [{"resource": "./adr/index.md", "title": "Architecture decision records"}, {"resource": "./hardware/bom.md", "title": "Bill of materials"}, {"resource": "https://github.com/seedypod/core/blob/dev/docs/adr/0033-external-readings.md", "title": "seedypod/core ADR 0033: Readings from external sources"}, {"resource": "https://github.com/seedypod/core/blob/dev/docs/implementation-plan.md", "title": "seedypod/core implementation plan (format)"}, {"resource": "./adr/0011-self-update.md", "title": "ADR 0011: Self-update from the local page"}]
 ---
 
 # Implementation plan
@@ -31,7 +31,7 @@ the code or script exists but hasn't been exercised where it has to work;
 | 0.2 | OKF bundles (`docs/`, `knowledge/`), validator and CI; ADRs 0001–0005; [bill of materials](hardware/bom.md) | | done 2026-12-17 |
 | 0.3 | Cargo workspace; CI `rust.yml`: fmt, clippy `-D warnings`, test, `cross` build for `aarch64-unknown-linux-gnu`; add its checks to the ruleset | ∥ 0.2 | done 2026-12-18, except the ruleset, which still requires only `validate`: add `fmt + clippy + test` and `build aarch64-unknown-linux-gnu` once they've run on `dev` |
 | 0.4 | `release.yml`: semantic-release on `main`, attach the `aarch64` binary and its SHA-256 | ⛔ 0.3 | written 2026-12-18; not exercised: no release has been cut yet |
-| 0.5 | `dev-release.yml`: every push to `dev` rebuilds the rolling prerelease `dev-latest`, with the same assets and a manifest of their SHA-256s | ⛔ 0.3 | written 2026-12-18 ([ADR 0008](adr/0008-self-update.md)); it is what boxes on the dev channel update to, and needs no release from `main` |
+| 0.5 | `dev-release.yml`: every push to `dev` rebuilds the rolling prerelease `dev-latest`, with the same assets and a manifest of their SHA-256s | ⛔ 0.3 | written 2026-12-18 ([ADR 0011](adr/0011-self-update.md)); it is what boxes on the dev channel update to, and needs no release from `main` |
 
 **Exit:** a PR runs fmt, clippy, tests and the cross build; a `feat:` PR to
 `main` cuts a release with a binary.
@@ -57,7 +57,7 @@ the code or script exists but hasn't been exercised where it has to work;
 | 2.4 | Reading loop: fixed interval (default 60 s), timestamp at read time, quality `good`/`suspect`, temperature compensation when an RTD is fitted | ⛔ 2.2, 2.3 | done 2026-12-18, on the fake; reading never waits on publishing (AGENTS.md) |
 | 2.5 | History in SQLite with retention; queries for current, range and per-publisher cursors | ∥ 2.4 | done 2026-12-18; 365 days by default, full resolution |
 | 2.6 | Install script for stock Pi OS: binary, config, systemd unit, `i2c` group, enable I²C | ⛔ 0.4 | written 2026-12-18 and tried in a container; not yet run on the Pi, and there's no release for it to download |
-| 2.7 | Self-update: a root helper started by a systemd path unit on the daemon's request; `stable` and `dev` channels; SHA-256-checked downloads, swap, health check, rollback; `[update]` config and `/api/update` | ⛔ 0.5, 2.6 | done 2026-12-18 under systemd in Debian trixie and bookworm containers with fake releases: a good update, a refused checksum, a rollback, a changed unit and helper, no network ([ADR 0008](adr/0008-self-update.md), proposed); not yet run on the Pi, which needs one last manual install to get the helper |
+| 2.7 | Self-update: a root helper started by a systemd path unit on the daemon's request; `stable` and `dev` channels; SHA-256-checked downloads, swap, health check, rollback; `[update]` config and `/api/update` | ⛔ 0.5, 2.6 | done 2026-12-18 under systemd in Debian trixie and bookworm containers with fake releases: a good update, a refused checksum, a rollback, a changed unit and helper, no network ([ADR 0011](adr/0011-self-update.md), proposed); not yet run on the Pi, which needs one last manual install to get the helper |
 
 **Exit:** on the fake bus, the daemon reads on schedule and keeps history; on
 the box, `--check` finds both circuits and the service survives a reboot. The first
@@ -133,7 +133,7 @@ page working:
 
 ## 1.0  ⛔ Phases 2–5
 
-Open. Mark ADRs 0002, 0004, 0005, 0006, 0007 and 0008 accepted (and core ADR 0033 after
+Open. Mark ADRs 0002, 0004, 0005, 0006, 0007 and 0011 accepted (and core ADR 0033 after
 5.2), write the build guide, cut `v1.0.0`.
 
 ---

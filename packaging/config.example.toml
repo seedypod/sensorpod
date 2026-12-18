@@ -28,7 +28,7 @@ listen = "0.0.0.0:80"
 # If you reach it by another name (your own DNS, a reverse proxy), list that name:
 # allowed_hosts = ["sensors.example.net"]
 
-# Updates, from the Software card on the page's Settings tab (docs/adr/0008-self-update.md).
+# Updates, from the Software card on the page's Settings tab (docs/adr/0011-self-update.md).
 [update]
 # "stable" follows releases; "dev" follows the rolling build of the dev branch.
 # Keep this line in this form, on its own: the update helper reads it too.

@@ -4,7 +4,7 @@ title: "Configuration"
 description: "Every key of sensorsd's TOML config with its type, default, valid range and effect, plus the command-line flags and the paths the daemon uses on the Pi."
 status: "draft"
 generated: {"by": "claude/fable-5.2", "at": "2026-12-18T16:00:00+00:00"}
-sources: [{"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/config.rs", "title": "crates/sensorsd/src/config.rs: the config's types, defaults and validation"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/main.rs", "title": "crates/sensorsd/src/main.rs: command-line flags and logging"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/packaging/config.example.toml", "title": "packaging/config.example.toml: the config the installer writes"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/packaging/sensorsd.service", "title": "packaging/sensorsd.service: the systemd unit"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/scripts/install", "title": "scripts/install: paths, user and groups"}, {"resource": "./hardware/display.md", "title": "Display wiring"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/packaging/sensorsd-update", "title": "packaging/sensorsd-update: the update helper and its paths"}, {"resource": "./adr/0008-self-update.md", "title": "ADR 0008: Self-update from the local page"}]
+sources: [{"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/config.rs", "title": "crates/sensorsd/src/config.rs: the config's types, defaults and validation"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/main.rs", "title": "crates/sensorsd/src/main.rs: command-line flags and logging"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/packaging/config.example.toml", "title": "packaging/config.example.toml: the config the installer writes"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/packaging/sensorsd.service", "title": "packaging/sensorsd.service: the systemd unit"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/scripts/install", "title": "scripts/install: paths, user and groups"}, {"resource": "./hardware/display.md", "title": "Display wiring"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/packaging/sensorsd-update", "title": "packaging/sensorsd-update: the update helper and its paths"}, {"resource": "./adr/0011-self-update.md", "title": "ADR 0011: Self-update from the local page"}]
 ---
 
 # Configuration
@@ -69,7 +69,7 @@ display then shows it in the page's address.
 
 ### `[update]`
 
-Self-update from the page's Software card ([ADR 0008](adr/0008-self-update.md),
+Self-update from the page's Software card ([ADR 0011](adr/0011-self-update.md),
 [Local API](api.md#update)). It needs the update helper, which
 `scripts/install` puts in place.
 
@@ -207,7 +207,7 @@ finished and stored first.
 | `/run/sensorsd/listen` | The address the API is bound to, such as `0.0.0.0:80`, written by the service for the [SSH login banner](login-banner.md#finding-sensorsd), which can't read the config. `0644`; kept while the service is stopped |
 | `/etc/profile.d/sensorsd-login.sh`, `/usr/local/share/sensorsd/` | The [SSH login banner](login-banner.md) |
 | `/etc/systemd/system/sensorsd.service` | The unit; runs as user `sensorsd` with groups `i2c`, `spi` and `gpio`, and one capability, `CAP_NET_BIND_SERVICE`, for port 80 |
-| `/usr/local/sbin/sensorsd-update` | The update helper: root's, started by systemd, never by the daemon ([ADR 0008](adr/0008-self-update.md)) |
+| `/usr/local/sbin/sensorsd-update` | The update helper: root's, started by systemd, never by the daemon ([ADR 0011](adr/0011-self-update.md)) |
 | `/etc/systemd/system/sensorsd-update.path`, `sensorsd-update.service` | The path unit that watches for the daemon's requests, and the oneshot that runs the helper as root |
 | `/var/lib/sensorsd/update-request-check`, `update-request-start` | The daemon's requests to the helper: empty of meaning beyond their names, gone as soon as the helper takes them |
 | `/var/lib/sensorsd-update/` | The helper's own directory, root's and readable by all: `status.json`, `check.json`, `check-failed.json`, `update.log`, and `previous/`, the binary and unit from before the last update |

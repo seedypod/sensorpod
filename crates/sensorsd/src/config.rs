@@ -172,7 +172,7 @@ pub struct DisplayConfig {
     pub backlight_pin: u8,
 }
 
-/// Which releases the box follows and whether it installs them unasked (ADR 0008). The
+/// Which releases the box follows and whether it installs them unasked (ADR 0011). The
 /// update helper reads `channel` from the file itself, so nothing the daemon is told can
 /// change it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

@@ -52,7 +52,7 @@ this repository's releases, checked, swapped in, and taken out again if it
 doesn't come up healthy. `[update]` in the config picks the channel
 (`stable` or `dev`) and whether updates install by themselves
 ([Configuration](docs/configuration.md#update)); how it works and who is
-trusted with what is in [ADR 0008](docs/adr/0008-self-update.md).
+trusted with what is in [ADR 0011](docs/adr/0011-self-update.md).
 
 ## Develop
 

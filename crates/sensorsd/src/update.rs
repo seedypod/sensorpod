@@ -1,4 +1,4 @@
-//! The daemon's side of self-update (ADR 0008). It has no privileges and gains none: to ask
+//! The daemon's side of self-update (ADR 0011). It has no privileges and gains none: to ask
 //! for a check or an update it leaves an empty-handed request, a file whose name is the whole
 //! message, in its own state directory. A root helper (`packaging/sensorsd-update`), started
 //! by a systemd path unit, does the work and writes what happened where this module reads it.
