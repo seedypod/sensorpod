@@ -129,7 +129,8 @@ pub struct Bucket {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Calibration {
     pub sensor: SensorKind,
-    /// `mid`, `low`, `high`, `dry` or `clear`.
+    /// `mid`, `low`, `high`, `dry`, `clear`, or `reset` (written before a
+    /// `dry` or `clear` is sent, so a lost record can't leave old points standing).
     pub point: String,
     pub at: DateTime<Utc>,
 }
@@ -416,7 +417,7 @@ impl History {
     }
 
     /// Records one calibration event. `point` is the EZO point's name (`mid`,
-    /// `low`, `high`, `dry`) or `clear`.
+    /// `low`, `high`, `dry`), `clear` or `reset`.
     pub fn record_calibration(&self, sensor: SensorKind, point: &str, at: DateTime<Utc>) -> Result<()> {
         self.conn().execute(
             "INSERT INTO calibrations (sensor, point, ts_ms) VALUES (?1, ?2, ?3)",
@@ -427,7 +428,7 @@ impl History {
 
     /// When each sensor was last calibrated: the time of its most recently
     /// recorded point. A sensor is absent when it has never been calibrated
-    /// or when its most recent event is a `clear`, so "absent" always reads
+    /// or when its most recent event is a `clear` or a `reset`, so "absent" always reads
     /// as "needs calibrating". Recency is the order the events were recorded
     /// in, not their timestamps, so a clear wins even if the clock stepped
     /// back before it.
@@ -435,7 +436,7 @@ impl History {
         let conn = self.conn();
         let mut stmt = conn.prepare_cached(
             "SELECT sensor, point, ts_ms FROM calibrations
-             WHERE id IN (SELECT max(id) FROM calibrations GROUP BY sensor) AND point <> 'clear'",
+             WHERE id IN (SELECT max(id) FROM calibrations GROUP BY sensor) AND point NOT IN ('clear', 'reset')",
         )?;
         let rows = stmt.query_map([], calibration_columns)?;
         rows.map(|row| {
@@ -925,6 +926,16 @@ mod tests {
             }
         );
         assert_eq!(log[1].point, "clear");
+    }
+
+    #[test]
+    fn a_reset_that_was_never_followed_up_reads_as_not_calibrated() {
+        let history = memory();
+        history.record_calibration(Ec, "dry", at(0)).unwrap();
+        history.record_calibration(Ec, "reset", at(5)).unwrap();
+        assert_eq!(history.last_calibrated().unwrap(), HashMap::new());
+        history.record_calibration(Ec, "dry", at(6)).unwrap();
+        assert_eq!(history.last_calibrated().unwrap()[&Ec], at(6));
     }
 
     #[test]
