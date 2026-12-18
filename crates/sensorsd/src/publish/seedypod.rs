@@ -493,6 +493,7 @@ mod tests {
             value: 6.0 + f64::from(minute) / 100.0,
             ts: start() + Duration::from_secs(u64::from(minute) * 60),
             quality: Quality::Good,
+            flag: None,
         }
     }
 
@@ -585,18 +586,21 @@ mod tests {
                 value: 6.12,
                 ts: start(),
                 quality: Quality::Good,
+                flag: None,
             },
             Reading {
                 sensor: Ec,
                 value: 1.42,
                 ts: start() + Duration::from_millis(1250),
                 quality: Quality::Good,
+                flag: None,
             },
             Reading {
                 sensor: SensorKind::WaterTemp,
                 value: 21.5,
                 ts: start(),
                 quality: Quality::Good,
+                flag: None,
             },
         ];
         let calibrated = HashMap::from([
@@ -872,6 +876,7 @@ mod tests {
         assert!(publisher.wants(&reading(Ph, 0)));
         assert!(!publisher.wants(&Reading {
             quality: Quality::Suspect,
+            flag: None,
             ..reading(Ph, 0)
         }));
     }
@@ -897,6 +902,7 @@ mod tests {
             7,
             Reading {
                 quality: Quality::Suspect,
+                flag: None,
                 ..reading(Ph, 99)
             },
         );

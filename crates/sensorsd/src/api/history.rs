@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use super::error::ApiError;
 use super::{blocking, ApiState};
-use crate::history::Bucket;
-use crate::reading::{Quality, SensorKind};
+use crate::history::{Bucket, IntervalChange};
+use crate::reading::{Flag, Quality, SensorKind};
 
 const DEFAULT_LIMIT: usize = 1000;
 const MAX_LIMIT: usize = 10_000;
@@ -37,6 +37,8 @@ pub(super) struct Point {
     value: f64,
     ts: DateTime<Utc>,
     quality: Quality,
+    /// Why, when `suspect` and the box knows.
+    flag: Option<Flag>,
 }
 
 #[derive(Serialize)]
@@ -51,6 +53,9 @@ pub(super) struct Raw {
     truncated: bool,
     /// Just past the last reading returned; `null` unless `truncated`.
     next_from: Option<DateTime<Utc>>,
+    /// How often the box was reading over the span: what it was set to at
+    /// `from`, if it knows, then each change. A chart tells a gap by it.
+    intervals: Vec<IntervalChange>,
     readings: Vec<Point>,
 }
 
@@ -62,6 +67,8 @@ pub(super) struct Buckets {
     to: DateTime<Utc>,
     /// The width of each bucket, in seconds.
     bucket_s: f64,
+    /// As in the raw history.
+    intervals: Vec<IntervalChange>,
     /// Oldest first; a bucket with no readings is left out.
     buckets: Vec<Bucket>,
 }
@@ -160,7 +167,13 @@ pub(super) async fn raw(
     let limit = count("limit", params.limit.as_deref(), DEFAULT_LIMIT, MAX_LIMIT)?;
     let history = state.history.clone();
     // One more than asked, to know whether there is more.
-    let mut readings = blocking(move || history.range(sensor, from, to, limit + 1)).await?;
+    let (mut readings, intervals) = blocking(move || {
+        Ok((
+            history.range(sensor, from, to, limit + 1)?,
+            history.intervals(from, to)?,
+        ))
+    })
+    .await?;
     let truncated = readings.len() > limit;
     readings.truncate(limit);
     // A sensor has one reading per round, so one millisecond on is past it.
@@ -176,12 +189,14 @@ pub(super) async fn raw(
         limit,
         truncated,
         next_from,
+        intervals,
         readings: readings
             .into_iter()
             .map(|r| Point {
                 value: r.value,
                 ts: r.ts,
                 quality: r.quality,
+                flag: r.flag,
             })
             .collect(),
     }))
@@ -197,7 +212,13 @@ pub(super) async fn buckets(
     let (from, to) = params.span(state.now())?;
     let wanted = count("buckets", params.buckets.as_deref(), DEFAULT_BUCKETS, MAX_BUCKETS)?;
     let history = state.history.clone();
-    let buckets = blocking(move || history.buckets(sensor, from, to, wanted)).await?;
+    let (buckets, intervals) = blocking(move || {
+        Ok((
+            history.buckets(sensor, from, to, wanted)?,
+            history.intervals(from, to)?,
+        ))
+    })
+    .await?;
     // The width `History::buckets` cuts the span into; `from` and `to` are whole milliseconds.
     let span_ms = (to - from).num_milliseconds();
     let width_ms = span_ms / wanted as i64 + i64::from(span_ms % wanted as i64 != 0);
@@ -207,6 +228,7 @@ pub(super) async fn buckets(
         from,
         to,
         bucket_s: width_ms as f64 / 1000.0,
+        intervals,
         buckets,
     }))
 }

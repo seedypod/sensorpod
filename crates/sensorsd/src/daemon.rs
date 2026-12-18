@@ -107,6 +107,12 @@ where
             let status = publish_status.clone();
             Arc::new(move || serde_json::json!(status.snapshot()))
         });
+    if let Err(e) = history.record_interval(chrono::Utc::now(), config.interval_s) {
+        tracing::warn!("noting the reading interval in the history: {e:#}");
+    }
+    background
+        .0
+        .push(tokio::spawn(api_state.clone().watch_calibration()));
     let mut api = tokio::spawn(api::serve(config.api.listen, api_state, async {
         let _ = api_stopped.await;
     }));

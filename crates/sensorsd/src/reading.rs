@@ -39,6 +39,40 @@ pub enum Quality {
     Suspect,
 }
 
+/// Why a reading is [`Quality::Suspect`]: the first of these that holds, in
+/// this order. A `good` reading has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Flag {
+    /// Taken while a person had the probe out for a live read or a
+    /// calibration, or just after (`probes::HANDLED_FOR`).
+    Calibration,
+    /// The value is outside what the probe can measure.
+    OutOfRange,
+    /// An RTD is configured and this read went without its temperature.
+    Uncompensated,
+    /// The clock hadn't been set from the network, so `ts` can't be trusted.
+    ClockUnset,
+}
+
+impl Flag {
+    pub const ALL: [Flag; 4] = [
+        Flag::Calibration,
+        Flag::OutOfRange,
+        Flag::Uncompensated,
+        Flag::ClockUnset,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Flag::Calibration => "calibration",
+            Flag::OutOfRange => "out_of_range",
+            Flag::Uncompensated => "uncompensated",
+            Flag::ClockUnset => "clock_unset",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Reading {
     pub sensor: SensorKind,
@@ -47,6 +81,9 @@ pub struct Reading {
     /// When the probe was read, not when the reading was stored or sent.
     pub ts: DateTime<Utc>,
     pub quality: Quality,
+    /// Why, when `suspect`. Left out of the wire format when there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flag: Option<Flag>,
 }
 
 /// Where the reading loop puts what it read. History implements it; the loop
@@ -89,12 +126,33 @@ mod tests {
     }
 
     #[test]
+    fn a_suspect_reading_says_why_and_a_good_one_says_nothing() {
+        let mut reading = Reading {
+            sensor: SensorKind::Ph,
+            value: 4.0,
+            ts: Utc.with_ymd_and_hms(2026, 12, 17, 8, 30, 0).unwrap(),
+            quality: Quality::Suspect,
+            flag: Some(Flag::Calibration),
+        };
+        assert_eq!(
+            serde_json::to_value(&reading).unwrap()["flag"],
+            json!("calibration")
+        );
+        reading.flag = None;
+        assert!(serde_json::to_value(&reading).unwrap().get("flag").is_none());
+        for flag in Flag::ALL {
+            assert_eq!(serde_json::to_value(flag).unwrap(), json!(flag.as_str()));
+        }
+    }
+
+    #[test]
     fn a_reading_round_trips_with_its_own_timestamp() {
         let reading = Reading {
             sensor: SensorKind::Ec,
             value: 1.413,
             ts: Utc.with_ymd_and_hms(2026, 12, 17, 8, 30, 0).unwrap(),
             quality: Quality::Good,
+            flag: None,
         };
         let wire = serde_json::to_value(&reading).unwrap();
         assert_eq!(

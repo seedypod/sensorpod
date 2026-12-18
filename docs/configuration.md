@@ -33,6 +33,7 @@ sudo systemctl start sensorsd
 
 | Key | Type | Default | Valid | |
 |---|---|---|---|---|
+| `name` | string | none | not empty, at most 40 characters | What you call this box. Shown on the page beside "Water sensors"; the hostname stands in when there is none |
 | `interval_s` | integer | `60` | at least one round's worst case: 4 for pH and EC, 7 with an RTD as well | Seconds between rounds of readings |
 
 The floor is 1.8 s per probe (a read is a 900 ms wait, and the driver waits
@@ -77,6 +78,23 @@ One block per EZO circuit. At least one is required.
 
 With a `water_temp` probe configured, each round reads the temperature first
 and sends it to the pH and EC circuits before reading them.
+
+### `[targets]`
+
+The range each probe's reading should sit in, in the sensor's unit. A target
+sets the band on the page's chart and whether the page says the reading is
+above or below target; it never changes what is read, stored or published
+([ADR 0007](adr/0007-what-the-page-is-told.md)). Give both `low` and `high`
+for a probe, or neither.
+
+| Key | Type | Default | Valid | |
+|---|---|---|---|---|
+| `targets.ph.low`, `targets.ph.high` | number | `5.5`, `6.5` | low below high, within 0 to 14 | pH |
+| `targets.ec.low`, `targets.ec.high` | number | `1.0`, `2.0` | low below high, within 0 to 200 | Conductivity, mS/cm |
+| `targets.water_temp.low`, `targets.water_temp.high` | number | `18`, `24` | low below high, within 0 to 50 | Water temperature, °C |
+
+The defaults suit lettuce and herbs in a hydroponic reservoir. Fruiting
+plants are fed at a higher conductivity.
 
 ### `[[publishers]]`
 

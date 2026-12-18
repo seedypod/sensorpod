@@ -25,6 +25,10 @@ pub const DEFAULT_HISTORY_PATH: &str = "/var/lib/sensorsd/history.db";
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// What the owner calls this box, for the page's heading. The hostname
+    /// stands in when there is none.
+    #[serde(default)]
+    pub name: Option<String>,
     /// Seconds between readings.
     #[serde(default = "default_interval_s")]
     pub interval_s: u64,
@@ -35,9 +39,30 @@ pub struct Config {
     #[serde(default)]
     pub probes: Vec<ProbeConfig>,
     #[serde(default)]
+    pub targets: Targets,
+    #[serde(default)]
     pub publishers: Vec<PublisherConfig>,
     #[serde(default)]
     pub display: DisplayConfig,
+}
+
+/// The range each probe's reading should sit in. A target changes what the
+/// page says about a reading and the band on its chart, never what is
+/// recorded or published.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Targets {
+    pub ph: Target,
+    pub ec: Target,
+    pub water_temp: Target,
+}
+
+/// In the sensor's unit: pH, mS/cm, °C.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Target {
+    pub low: f64,
+    pub high: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -138,6 +163,82 @@ pub enum ConfigError {
     /// Every problem found, one per entry.
     #[error("{}", .0.join("\n"))]
     Invalid(Vec<String>),
+}
+
+/// The longest name the page has room for.
+pub const MAX_NAME_CHARS: usize = 40;
+
+impl Default for Targets {
+    /// A leafy hydroponic reservoir: nutrients are taken up best between
+    /// pH 5.5 and 6.5, and lettuce and herbs are fed at about 1 to 2 mS/cm.
+    fn default() -> Self {
+        Self {
+            ph: Target { low: 5.5, high: 6.5 },
+            ec: Target { low: 1.0, high: 2.0 },
+            water_temp: Target {
+                low: 18.0,
+                high: 24.0,
+            },
+        }
+    }
+}
+
+impl Targets {
+    pub fn of(&self, sensor: SensorKind) -> Target {
+        match sensor {
+            SensorKind::Ph => self.ph,
+            SensorKind::Ec => self.ec,
+            SensorKind::WaterTemp => self.water_temp,
+        }
+    }
+
+    pub fn set(&mut self, sensor: SensorKind, target: Target) {
+        match sensor {
+            SensorKind::Ph => self.ph = target,
+            SensorKind::Ec => self.ec = target,
+            SensorKind::WaterTemp => self.water_temp = target,
+        }
+    }
+}
+
+impl Target {
+    /// What a target may span: a pH on the scale, a conductivity the K 1.0
+    /// probe measures, water that is liquid.
+    pub fn limits(sensor: SensorKind) -> (f64, f64) {
+        match sensor {
+            SensorKind::Ph => (0.0, 14.0),
+            SensorKind::Ec => (0.0, 200.0),
+            SensorKind::WaterTemp => (0.0, 50.0),
+        }
+    }
+
+    /// Why this can't be `sensor`'s target, as the end of "… target": `None` when it can.
+    pub fn problem(&self, sensor: SensorKind) -> Option<String> {
+        let (floor, ceiling) = Self::limits(sensor);
+        let unit = sensor.unit();
+        if !(self.low.is_finite() && self.high.is_finite()) {
+            Some("low and high must both be numbers".to_owned())
+        } else if self.low >= self.high {
+            Some(format!("low ({}) must be below high ({})", self.low, self.high))
+        } else if self.low < floor || self.high > ceiling {
+            Some(format!("must lie within {floor} to {ceiling} {unit}"))
+        } else {
+            None
+        }
+    }
+}
+
+/// Why `name` can't be the box's name; `None` when it can.
+pub fn name_problem(name: &str) -> Option<String> {
+    if name.trim().is_empty() {
+        Some("is empty: give the box a name, or leave the key out to use its hostname".to_owned())
+    } else if name.chars().count() > MAX_NAME_CHARS {
+        Some(format!("is longer than {MAX_NAME_CHARS} characters"))
+    } else if name.chars().any(char::is_control) {
+        Some("has a control character in it".to_owned())
+    } else {
+        None
+    }
 }
 
 fn default_interval_s() -> u64 {
@@ -349,6 +450,15 @@ impl Config {
             }
         }
 
+        if let Some(why) = self.name.as_deref().and_then(name_problem) {
+            problems.push(format!("name {why}"));
+        }
+        for sensor in [SensorKind::Ph, SensorKind::Ec, SensorKind::WaterTemp] {
+            if let Some(why) = self.targets.of(sensor).problem(sensor) {
+                problems.push(format!("targets.{}: {why}", sensor.as_str()));
+            }
+        }
+
         let floor = self.min_interval_s();
         if !self.probes.is_empty() && self.interval_s < floor {
             problems.push(format!(
@@ -537,7 +647,7 @@ mod tests {
             .lines()
             .map(|line| {
                 let uncommented = line.strip_prefix("# ").unwrap_or(line);
-                let is_toml = uncommented.starts_with("[[") || uncommented.contains(" = ");
+                let is_toml = uncommented.starts_with('[') || uncommented.contains(" = ");
                 format!("{}\n", if is_toml { uncommented } else { line })
             })
             .collect();
@@ -552,6 +662,8 @@ mod tests {
         assert_eq!(seedypod.name, "seedypod");
         assert_eq!(seedypod.url, "http://seedypod.local:3000");
         assert_eq!(seedypod.batch, 500);
+        assert_eq!(config.name.as_deref(), Some("Lettuce tank"));
+        assert_eq!(config.targets, Targets::default());
     }
 
     #[test]
@@ -713,6 +825,44 @@ mod tests {
                 "{said}"
             );
         }
+    }
+
+    #[test]
+    fn targets_default_to_a_leafy_reservoir_and_must_make_sense() {
+        let config: Config = TWO_PROBES.parse().unwrap();
+        assert_eq!(config.targets.of(SensorKind::Ph), Target { low: 5.5, high: 6.5 });
+        assert_eq!(config.targets.of(SensorKind::Ec), Target { low: 1.0, high: 2.0 });
+        let set: Config = format!("{TWO_PROBES}[targets.ph]\nlow = 5.8\nhigh = 6.2\n")
+            .parse()
+            .unwrap();
+        assert_eq!(set.targets.ph, Target { low: 5.8, high: 6.2 });
+        assert_eq!(set.targets.ec, Targets::default().ec);
+
+        let said = problem(&format!("{TWO_PROBES}[targets.ph]\nlow = 7\nhigh = 6\n"));
+        assert!(
+            said.contains("targets.ph") && said.contains("below high"),
+            "{said}"
+        );
+        let said = problem(&format!("{TWO_PROBES}[targets.ec]\nlow = 1\nhigh = 300\n"));
+        assert!(
+            said.contains("targets.ec") && said.contains("0 to 200 mS/cm"),
+            "{said}"
+        );
+        // Half a target is a typo, not a default.
+        assert!(matches!(
+            format!("{TWO_PROBES}[targets.ph]\nlow = 5\n").parse::<Config>(),
+            Err(ConfigError::Parse(_))
+        ));
+    }
+
+    #[test]
+    fn the_box_may_be_given_a_short_name() {
+        let named: Config = format!("name = \"Lettuce tank\"\n{TWO_PROBES}").parse().unwrap();
+        assert_eq!(named.name.as_deref(), Some("Lettuce tank"));
+        assert_eq!(TWO_PROBES.parse::<Config>().unwrap().name, None);
+        assert!(problem(&format!("name = \" \"\n{TWO_PROBES}")).contains("name is empty"));
+        let long = "x".repeat(41);
+        assert!(problem(&format!("name = \"{long}\"\n{TWO_PROBES}")).contains("longer than 40"));
     }
 
     #[test]

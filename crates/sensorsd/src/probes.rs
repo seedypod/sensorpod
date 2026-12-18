@@ -49,7 +49,7 @@ use serde::Serialize;
 use tokio::sync::oneshot;
 
 use crate::config::ProbeConfig;
-use crate::reading::{Quality, Reading, SensorKind};
+use crate::reading::{Flag, Quality, Reading, SensorKind};
 
 /// The K 1.0 conductivity probe's upper limit, in mS/cm.
 const EC_MAX: f64 = 200.0;
@@ -447,7 +447,7 @@ impl<B: I2cBus, D: Delay, C: Clock, T: TimeSync> Worker<B, D, C, T> {
             let in_water = !self.handled(SensorKind::WaterTemp);
             let read = self
                 .make_sure_of(probes[i])
-                .and_then(|()| self.read(probes[i], in_water && clock_synced));
+                .and_then(|()| self.read(probes[i], doubt(!in_water, true, clock_synced)));
             temperature = read
                 .as_ref()
                 .ok()
@@ -477,7 +477,7 @@ impl<B: I2cBus, D: Delay, C: Clock, T: TimeSync> Worker<B, D, C, T> {
             };
             self.circuit(probe.sensor).compensated = Some(compensated);
             let in_water = !self.handled(probe.sensor);
-            results[i] = Some(self.read(probe, compensated && in_water && clock_synced));
+            results[i] = Some(self.read(probe, doubt(!in_water, compensated, clock_synced)));
         }
         results.into_iter().flatten().collect()
     }
@@ -490,11 +490,11 @@ impl<B: I2cBus, D: Delay, C: Clock, T: TimeSync> Worker<B, D, C, T> {
             && sensor != SensorKind::WaterTemp
             && self.circuit(sensor).compensated != Some(true);
         self.circuit(sensor).handled = Some(self.clock.now());
-        self.read(probe, !uncompensated && clock_synced)
+        self.read(probe, doubt(false, !uncompensated, clock_synced))
     }
 
-    /// One `R`. `sound` is everything but the value that makes a reading good.
-    fn read(&mut self, probe: ProbeConfig, sound: bool) -> Result<Reading, ProbeError> {
+    /// One `R`. `doubt` is what, other than the value, keeps a reading from being good.
+    fn read(&mut self, probe: ProbeConfig, doubt: Option<Flag>) -> Result<Reading, ProbeError> {
         let sensor = probe.sensor;
         let value = match self.ezo(probe).read() {
             Ok(value) => value,
@@ -503,11 +503,13 @@ impl<B: I2cBus, D: Delay, C: Clock, T: TimeSync> Worker<B, D, C, T> {
                 return Err(ProbeError::Ezo { sensor, source });
             }
         };
+        let (quality, flag) = quality(sensor, value, doubt);
         Ok(Reading {
             sensor,
             value,
             ts: self.clock.now(),
-            quality: quality(sensor, value, sound),
+            quality,
+            flag,
         })
     }
 
@@ -561,17 +563,35 @@ impl<B: I2cBus, D: Delay, C: Clock, T: TimeSync> Worker<B, D, C, T> {
     }
 }
 
-/// The rules in the module doc.
-fn quality(sensor: SensorKind, value: f64, sound: bool) -> Quality {
+/// What a round knows against a reading before it has the value, in the
+/// order [`Flag`] gives.
+fn doubt(handled: bool, compensated: bool, clock_synced: bool) -> Option<Flag> {
+    if handled {
+        Some(Flag::Calibration)
+    } else if !compensated {
+        Some(Flag::Uncompensated)
+    } else if !clock_synced {
+        Some(Flag::ClockUnset)
+    } else {
+        None
+    }
+}
+
+/// The rules in the module doc, and which of them made a reading suspect.
+fn quality(sensor: SensorKind, value: f64, doubt: Option<Flag>) -> (Quality, Option<Flag>) {
     let in_range = match sensor {
         SensorKind::Ph => (0.0..=14.0).contains(&value),
         SensorKind::Ec => (0.0..=EC_MAX).contains(&value),
         SensorKind::WaterTemp => RTD_RANGE.contains(&value),
     };
-    if in_range && sound {
-        Quality::Good
-    } else {
-        Quality::Suspect
+    let flag = match doubt {
+        Some(Flag::Calibration) => doubt,
+        _ if !in_range => Some(Flag::OutOfRange),
+        other => other,
+    };
+    match flag {
+        None => (Quality::Good, None),
+        Some(_) => (Quality::Suspect, flag),
     }
 }
 
@@ -673,6 +693,26 @@ mod tests {
         (addr, cmd.to_owned())
     }
 
+    #[test]
+    fn a_suspect_reading_names_the_first_thing_against_it() {
+        assert_eq!(quality(Ph, 6.0, None), (Quality::Good, None));
+        assert_eq!(
+            quality(Ph, 15.0, None),
+            (Quality::Suspect, Some(Flag::OutOfRange))
+        );
+        assert_eq!(
+            quality(Ph, 15.0, doubt(false, false, false)),
+            (Quality::Suspect, Some(Flag::OutOfRange))
+        );
+        assert_eq!(
+            quality(Ph, 15.0, doubt(true, false, false)),
+            (Quality::Suspect, Some(Flag::Calibration))
+        );
+        assert_eq!(doubt(false, false, false), Some(Flag::Uncompensated));
+        assert_eq!(doubt(false, true, false), Some(Flag::ClockUnset));
+        assert_eq!(doubt(false, true, true), None);
+    }
+
     fn qualities(results: &[Result<Reading, ProbeError>]) -> Vec<Option<Quality>> {
         results
             .iter()
@@ -696,14 +736,16 @@ mod tests {
                     value: 6.2,
                     // 300 ms asking pH what it is, then its 900 ms read.
                     ts: start() + Duration::from_millis(1200),
-                    quality: Quality::Good
+                    quality: Quality::Good,
+                    flag: None,
                 }),
                 Ok(Reading {
                     sensor: Ec,
                     value: 1.413,
                     // Three 300 ms commands on first contact with EC, then its read.
                     ts: start() + Duration::from_millis(3000),
-                    quality: Quality::Good
+                    quality: Quality::Good,
+                    flag: None,
                 }),
             ]
         );
@@ -1057,7 +1099,11 @@ mod tests {
         );
 
         probes.calibrate(Ec, CalPoint::EcDry).await.unwrap();
-        assert_eq!(qualities(&probes.read_all().await), [Some(Quality::Suspect); 2]);
+        let round = probes.read_all().await;
+        assert_eq!(qualities(&round), [Some(Quality::Suspect); 2]);
+        // And each says why, ahead of anything else that might be wrong with it.
+        let flags: Vec<_> = round.iter().map(|r| r.as_ref().unwrap().flag).collect();
+        assert_eq!(flags, [Some(Flag::Calibration); 2]);
 
         // The bus clock, moved to just short of the window and then past it.
         let margin = Duration::from_secs(10);
@@ -1204,7 +1250,8 @@ mod tests {
                 value: 12.88,
                 ts: start() + Duration::from_millis(900),
                 // No round has sent it the water temperature yet.
-                quality: Quality::Suspect
+                quality: Quality::Suspect,
+                flag: Some(Flag::Uncompensated),
             }
         );
         // No temperature goes out: calibration wants the circuit left alone.
