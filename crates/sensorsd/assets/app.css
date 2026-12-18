@@ -359,6 +359,17 @@ select, .field input {
 
 /* ---- API view ------------------------------------------------------------------ */
 
+.api-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; align-items: start; }
+.api-picks { display: flex; flex-direction: column; gap: 4px; }
+.api-picks a {
+  display: flex; flex-direction: column; gap: 2px; padding: 9px 12px; border-radius: 9px; border: 1px solid transparent;
+  text-decoration: none; color: var(--lp-fg-2); font-size: 12px; min-width: 0;
+}
+.api-picks a .mono { overflow-wrap: anywhere; }
+.api-picks a:hover { color: var(--lp-fg-1); }
+.api-picks a[aria-current] { background: var(--lp-ink-2); color: var(--lp-fg-1); }
+/* Label grey falls under 4.5:1 on the selected item's fill. */
+.api-picks a[aria-current] .hint { color: var(--lp-fg-2); }
 .api { padding: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .api-bar, .api-meta, .api-opts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .tag { font-size: 10px; font-weight: 500; color: var(--lp-green); border: 1px solid var(--lp-line-2); border-radius: 4px; padding: 2px 6px; }
@@ -369,15 +380,18 @@ select, .field input {
 .api-opts label { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--lp-fg-2); }
 .api-meta p { flex: 1; min-width: 200px; font-size: 11px; color: var(--lp-fg-3); }
 .api-meta .bad { color: var(--lp-red); }
+/* Long lines scroll inside the box; the page never scrolls sideways. */
 .json {
-  margin: 0; padding: 14px 16px; border-radius: 10px; background: var(--lp-ink-code); border: 1px solid var(--lp-line-1);
+  margin: 0; padding: 14px 16px 14px 0; border-radius: 10px; background: var(--lp-ink-code); border: 1px solid var(--lp-line-1);
   font-size: 12px; line-height: 1.55; overflow: auto; max-height: 68vh; min-height: 8em; white-space: pre; tab-size: 2;
+  counter-reset: line; color: var(--lp-fg-1);
+}
+.json .ln { display: block; counter-increment: line; }
+.json .ln::before {
+  content: counter(line); display: inline-block; width: 3.5em; margin-right: 1.25em; padding-right: .5em; text-align: right;
+  color: var(--lp-fg-3); user-select: none; position: sticky; left: 0; background: var(--lp-ink-code);
 }
 .json .k { color: var(--lp-fg-2); }
-.json .s { color: var(--lp-green); }
-.json .n { color: var(--lp-amber); }
-.json .b { color: var(--chart-ec); }
-.json .p { color: var(--lp-fg-3); }
 
 /* ---- dialogs ------------------------------------------------------------------- */
 
@@ -427,6 +441,11 @@ dialog p.gap { margin: 10px 0; }
   .btn { min-height: 40px; }
   .chart { height: 200px; }
   .panel { padding: 6px 16px; }
+  /* The endpoints become chips that wrap. */
+  .api-layout { grid-template-columns: minmax(0, 1fr); }
+  .api-picks { flex-direction: row; flex-wrap: wrap; gap: 6px; }
+  .api-picks a { border-color: var(--lp-line-1); padding: 8px 10px; min-height: 36px; justify-content: center; }
+  .api-picks a .hint { display: none; }
   /* One step per screen. */
   .cal-layout.open { grid-template-columns: minmax(0, 1fr); }
   .wizard {

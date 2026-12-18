@@ -140,10 +140,6 @@ export const TABS = ["readings", "calibration", "settings", "api"];
 export const state = { tab: "readings", range: "24h", cards: {}, readings: null, fetchedAt: 0, interval: 60, unitOf: {}, online: null,
   asking: false, askedAt: 0, nextAsk: 0, misses: 0, answeredAt: null, trends: 0, health: null, calibration: null, webgl: false };
 
-// How often the readings are asked for, in seconds: as often as the box
-// reads, within 2 to 10.
-export const period = () => Math.max(2, Math.min(10, state.interval));
-
 export const rowline = (label, value, hint, soft) => el("div", { class: "rowline" },
   el("div", { class: "rowtext" }, label, hint ? el("p", { class: "hint", text: hint }) : null),
   el("div", { class: "rowval" + (soft ? " soft" : "") }, value));

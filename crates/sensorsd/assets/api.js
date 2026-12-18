@@ -1,39 +1,39 @@
-// The API, as it answers: pick an endpoint, see its live response, copy it.
+// The API view: a read-only browser for the box's own endpoints. Pick one, see
+// its live response, copy it. It adds nothing to the API itself.
 
-import { $, el, meta, ago, bytes, giveUpAfter, TIMEOUT_S, state, period } from "./util.js";
+import { $, el, meta, bytes, giveUpAfter, TIMEOUT_S, state } from "./util.js";
 
+// Seconds between refreshes while the view is showing.
+const EVERY_S = 10;
 const LASTS = ["15m", "1h", "24h", "7d"];
+// The endpoints that read. `{sensor}` and the span are filled from the two pickers.
 const ENDPOINTS = [
-  { key: "readings", label: "Readings", path: () => "/api/readings", every: () => period() },
-  { key: "health", label: "Health", path: () => "/api/health", every: () => 5 },
-  { key: "calibration", label: "Calibration", path: () => "/api/calibration", every: () => 30,
-    note: "Answering this, the box asks each circuit for its calibration, so it's refreshed less often." },
-  { key: "history", label: "History", path: (s, last) => "/api/history/" + s + "?last=" + last + "&limit=100", every: () => period(), probe: true,
-    note: "Raw readings, oldest first, 100 at most here. The API also takes from, to and a limit up to 10000." },
-  { key: "buckets", label: "Buckets", path: (s, last) => "/api/history/" + s + "/buckets?last=" + last + "&buckets=24", every: () => period(), probe: true,
-    note: "The span cut into 24 equal buckets here, as the charts use it. The API takes 1 to 2000." },
+  { key: "readings", path: () => "/api/readings", says: "Where every probe stands now" },
+  { key: "reading", path: (s) => "/api/readings/" + s, says: "One probe's entry from the above", probe: true },
+  { key: "history", path: (s, last) => "/api/history/" + s + "?last=" + last + "&limit=100", says: "Raw readings in a time span", probe: true, span: true,
+    note: "Oldest first, 100 at most here. The API also takes from, to and a limit up to 10000." },
+  { key: "buckets", path: (s, last) => "/api/history/" + s + "/buckets?last=" + last + "&buckets=24", says: "The span as averages with their lows and highs", probe: true, span: true,
+    note: "Cut into 24 equal buckets here, as the charts use them. The API takes 1 to 2000." },
+  { key: "calibration", path: () => "/api/calibration", says: "What each circuit holds, and the box's record",
+    note: "Answering this, the box asks each circuit for its calibration." },
+  { key: "health", path: () => "/api/health", says: "Version, uptime, probes, history, publishers" },
 ];
-const view = { key: "readings", paused: false, asked: 0, at: 0, asking: false, text: "", shown: null };
+const view = { key: "readings", paused: false, asked: 0, at: 0, asking: false, text: "", shown: null, result: null };
+const picked = () => ENDPOINTS.find((e) => e.key === view.key);
 
 function apiPath() {
-  const e = ENDPOINTS.find((e) => e.key === view.key);
-  return e.path($("api-sensor").value || "ph", $("api-last").value || "1h");
+  return picked().path($("api-sensor").value || "ph", $("api-last").value || "1h");
 }
 
-// JSON as the box sent it, set out and coloured by kind.
-function pretty(text) {
+// JSON as the box sent it, set out one line per element. The stylesheet numbers the
+// lines; keys take the secondary colour and nothing else is coloured.
+function lines(text) {
   let laid;
-  try { laid = JSON.stringify(JSON.parse(text), null, 2); } catch (e) { return [text]; }
-  const out = [], token = /("(?:[^"\\]|\\.)*")(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
-  let from = 0, m;
-  while ((m = token.exec(laid))) {
-    if (m.index > from) out.push(el("span", { class: "p", text: laid.slice(from, m.index) }));
-    if (m[1]) { out.push(el("span", { class: m[2] ? "k" : "s", text: m[1] })); if (m[2]) out.push(el("span", { class: "p", text: m[2] })); }
-    else out.push(el("span", { class: m[3] ? "b" : "n", text: m[0] }));
-    from = token.lastIndex;
-  }
-  if (from < laid.length) out.push(el("span", { class: "p", text: laid.slice(from) }));
-  return out;
+  try { laid = JSON.stringify(JSON.parse(text), null, 2); } catch (e) { laid = text; }
+  return laid.split("\n").map((line) => {
+    const key = /^(\s*)("(?:[^"\\]|\\.)*")(: )(.*)$/.exec(line);
+    return el("span", { class: "ln" }, key ? [key[1], el("span", { class: "k", text: key[2] }), key[3] + key[4]] : line, "\n");
+  });
 }
 
 async function loadApi() {
@@ -51,32 +51,42 @@ async function loadApi() {
   view.asking = false;
   // The endpoint was changed while this was on its way.
   if (asked !== view.asked || path !== apiPath()) return loadApi();
-  view.result = { ...result, ms: Math.round(performance.now() - began), bytes: result.text.length, at: performance.now() };
+  view.result = { ...result, bytes: new Blob([result.text]).size, at: performance.now() };
   if (result.status != null && (result.text !== view.text || view.shown !== path)) {
     // Kept where it was scrolled to, unless it is another endpoint's answer.
     const body = $("api-json"), top = view.shown === path ? body.scrollTop : 0;
     view.text = result.text;
     view.shown = path;
-    body.replaceChildren(...pretty(result.text));
+    body.replaceChildren(...lines(result.text));
     body.scrollTop = top;
   }
   showApiStatus();
 }
 
+// Response code, size, how long since the last refresh and how long to the next.
 function showApiStatus() {
-  const r = view.result, e = ENDPOINTS.find((e) => e.key === view.key), status = $("api-status");
+  const r = view.result, status = $("api-status");
   if (!r) return;
+  const since = Math.round((performance.now() - r.at) / 1000), next = Math.max(0, EVERY_S - Math.round((performance.now() - view.at) / 1000));
+  const when = view.paused ? "paused" : "next in " + next + " s";
   status.className = "mono" + (r.ok ? "" : " bad");
-  const how = view.paused ? "paused" : "every " + e.every() + " s";
-  status.textContent = r.status == null ? "no answer · trying again · " + how
-    : [r.status, r.ms + " ms", bytes(r.bytes), "asked " + ago((performance.now() - r.at) / 1000), how].join(" · ");
+  status.textContent = r.status == null ? "no answer · " + (view.paused ? "paused" : "trying again in " + next + " s")
+    : [r.status, bytes(r.bytes), "refreshed " + (since < 1 ? "just now" : since + " s ago"), when].join(" · ");
 }
 
 export function showApi() {
-  const e = ENDPOINTS.find((e) => e.key === view.key), path = apiPath();
-  for (const b of $("api-picks").children) b.setAttribute("aria-pressed", String(b.dataset.key === view.key));
+  // The endpoint is in the address, so a link opens the same one.
+  const asked = location.hash.slice(1).split("/")[1];
+  if (ENDPOINTS.some((e) => e.key === asked)) view.key = asked;
+  const e = picked(), path = apiPath();
+  for (const b of $("api-picks").children) {
+    if (b.dataset.key === view.key) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current");
+  }
+  $("api-sensor-pick").hidden = !e.probe;
+  $("api-last-pick").hidden = !e.span;
   $("api-opts").hidden = !e.probe;
   $("api-url").textContent = location.origin + path;
+  $("api-curl").textContent = "curl " + (/[?&]/.test(path) ? "'" + location.origin + path + "'" : location.origin + path);
   $("api-open").href = path;
   $("api-note").textContent = e.note || "";
   $("api-note").hidden = !e.note;
@@ -84,33 +94,43 @@ export function showApi() {
   loadApi();
 }
 
-// The clipboard API needs https or localhost, and the box is plain http on a LAN.
+// The clipboard API needs https or localhost, and the box is plain http on a LAN:
+// there, the text is selected in a textarea off screen and copied the old way.
 async function copy(text, button) {
   let done = false;
   try { await navigator.clipboard.writeText(text); done = true; } catch (e) {
-    const area = el("textarea", { readonly: true, class: "mono" });
+    const area = el("textarea", { readonly: true, class: "sr", "aria-hidden": "true", tabindex: "-1" });
     area.value = text;
     document.body.append(area);
     area.select();
     try { done = document.execCommand("copy"); } catch (e2) { /* told below */ }
     area.remove();
+    button.focus();
   }
-  const words = button.textContent;
+  const words = button.dataset.words || (button.dataset.words = button.textContent);
   button.textContent = done ? "Copied" : "Couldn't copy";
-  setTimeout(() => { button.textContent = words; }, 1500);
+  $("api-said").textContent = done ? words.replace("Copy", "Copied the") : "Couldn't copy. Select the text and copy it by hand.";
+  clearTimeout(button.timer);
+  button.timer = setTimeout(() => { button.textContent = words; $("api-said").textContent = ""; }, 2000);
 }
 
 export function buildApi() {
   for (const e of ENDPOINTS) {
-    $("api-picks").append(el("button", { type: "button", "data-key": e.key, text: e.label, "aria-pressed": "false",
-      onclick: () => { view.key = e.key; showApi(); } }));
+    $("api-picks").append(el("a", { href: "#api/" + e.key, "data-key": e.key },
+      el("span", { class: "mono", text: e.path("{sensor}", "…").replace(/\?.*$/, "") }), el("span", { class: "hint", text: e.says })));
   }
   for (const last of LASTS) $("api-last").append(el("option", { value: last, text: "last " + last }));
   $("api-last").value = "1h";
   $("api-sensor").addEventListener("change", showApi);
   $("api-last").addEventListener("change", showApi);
   $("api-copy").addEventListener("click", (event) => copy($("api-url").textContent, event.currentTarget));
-  $("api-copy-json").addEventListener("click", (event) => copy($("api-json").textContent, event.currentTarget));
+  $("api-copy-curl").addEventListener("click", (event) => copy($("api-curl").textContent, event.currentTarget));
+  $("api-copy-json").addEventListener("click", (event) => {
+    let text = view.text;
+    try { text = JSON.stringify(JSON.parse(view.text), null, 2); } catch (e) { /* as it came */ }
+    copy(text, event.currentTarget);
+  });
+  // Pause stops the refresh and keeps the text still, for selecting.
   $("api-pause").addEventListener("click", (event) => {
     view.paused = !view.paused;
     event.currentTarget.setAttribute("aria-pressed", String(view.paused));
@@ -130,7 +150,6 @@ export function fillApiSensors() {
 
 // Once a second while the API view shows: ask again when it's due.
 export function tickApi() {
-  const every = ENDPOINTS.find((e) => e.key === view.key).every();
-  if (!view.paused && performance.now() - view.at >= every * 1000 - 100) loadApi();
+  if (!view.paused && performance.now() - view.at >= EVERY_S * 1000 - 100) loadApi();
   showApiStatus();
 }

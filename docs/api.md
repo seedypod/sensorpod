@@ -17,7 +17,10 @@ sources: [{"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sens
 `api.listen` ([Configuration](configuration.md); `0.0.0.0:80` by default, so
 the page is at `http://<the box>/`). This is the pull API of
 [ADR 0005](adr/0005-readings-and-publishing.md) and what the page itself
-uses. The page's API tab shows the `GET` endpoints' answers as they come.
+uses. The page's API view lists the `GET` endpoints and shows each one's
+answer as it comes, refreshed every ten seconds, with the URL, a `curl` line
+and the JSON ready to copy; `#api/health` in the page's address opens it on
+that endpoint. It sends no `POST`.
 
 ## Trust
 
