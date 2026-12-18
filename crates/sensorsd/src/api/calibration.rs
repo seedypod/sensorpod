@@ -12,7 +12,7 @@
 //! | `ph` | `low` | 4.00 (1–6) | needs a mid point on the circuit |
 //! | `ph` | `high` | 10.00 (8–13) | needs a mid point on the circuit |
 //! | `ec` | `dry` | none | first, probe dry and in air |
-//! | `ec` | `low` | 12.88 (0–200] | needs a dry point since the last clear |
+//! | `ec` | `low` | 12.88 (0–200] | needs a dry point since the last reset |
 //! | `ec` | `high` | 80 (0–200] | needs a low point since the last dry |
 //! | either | `clear` | none | deletes the calibration |
 //!
@@ -24,6 +24,16 @@
 //! point, so its rules are checked against the box's own calibration log.
 //! What is merely worth knowing (a new mid point has just wiped low and
 //! high) comes back as `warnings` on a successful reply.
+//!
+//! **The log must not outlive what it describes.** An EC `dry` or `clear`
+//! starts the circuit's calibration over, and can reach the circuit without
+//! the box managing to record it (the reply is lost, the disk is full). So a
+//! [`RESET`] entry goes into the log *before* either is sent: from then on
+//! the earlier dry and low points authorise nothing, whatever happens next.
+//! If that entry can't be written the step is refused and the circuit isn't
+//! touched. While it is the newest entry the box doesn't claim to know when
+//! the probe was calibrated. The entry is the box's own bookkeeping and is
+//! left out of the `log` in replies.
 //!
 //! **When the circuit goes quiet mid-step.** A point can be stored and the
 //! status query after it fail. The handler asks again; if the circuit's point
@@ -49,6 +59,8 @@ use crate::reading::SensorKind;
 
 /// The log is a handful of entries a year; this is all of it for a long time.
 const LOG_SCAN: usize = 1000;
+/// The log entry written before an EC `dry` or `clear` goes to the circuit.
+const RESET: &str = "reset";
 /// Entries of the log returned per sensor.
 const LOG_SHOWN: usize = 20;
 
@@ -136,11 +148,15 @@ impl ApiState {
         sensor: SensorKind,
         circuit: Result<CalStatus, ApiError>,
     ) -> Result<Status, ApiError> {
+        let log = self.calibration_log(sensor)?;
+        // A reset with nothing recorded after it: the box can't say.
+        let unsettled = log.first().is_some_and(|c| c.point == RESET);
         let last_calibrated = self
             .history
             .last_calibrated()
             .map_err(ApiError::history)?
-            .remove(&sensor);
+            .remove(&sensor)
+            .filter(|_| !unsettled);
         let (circuit, error) = match circuit {
             Ok(status) => (Some(status), None),
             Err(e) => (None, Some(e.message)),
@@ -154,9 +170,9 @@ impl ApiState {
             age_days: last_calibrated.map(|at| (self.now() - at).num_days().max(0)),
             recalibrate_after_days: (sensor == SensorKind::Ph).then_some(PH_RECALIBRATE_DAYS),
             error,
-            log: self
-                .calibration_log(sensor)?
+            log: log
                 .into_iter()
+                .filter(|c| c.point != RESET)
                 .take(LOG_SHOWN)
                 .map(|c| Event {
                     point: c.point,
@@ -171,6 +187,12 @@ impl ApiState {
             .cal_status(sensor)
             .await
             .map_err(|e| ApiError::probe(&e))
+    }
+
+    /// Now, to the millisecond, as the history keeps it.
+    fn now_ms(&self) -> DateTime<Utc> {
+        let now = self.now();
+        DateTime::from_timestamp_millis(now.timestamp_millis()).unwrap_or(now)
     }
 
     fn calibrated_sensor(&self, name: &str) -> Result<SensorKind, ApiError> {
@@ -271,32 +293,31 @@ fn point(sensor: SensorKind, name: &str, reference: Option<f64>) -> Result<CalPo
 
 /// The order rules in the module doc. `log` is this sensor's, newest first.
 fn in_order(point: CalPoint, on_circuit: u8, log: &[Calibration]) -> Result<(), ApiError> {
-    let since = |marker: &str| -> Option<Vec<&str>> {
-        let at = log.iter().position(|c| c.point == marker)?;
-        Some(log[..at].iter().map(|c| c.point.as_str()).collect())
+    // What was recorded after the newest dry point, if one still stands.
+    let since_dry = || -> Option<Vec<&str>> {
+        let at = log.iter().position(|c| c.point == "dry")?;
+        let after: Vec<_> = log[..at].iter().map(|c| c.point.as_str()).collect();
+        (!after.contains(&"clear") && !after.contains(&RESET)).then_some(after)
+    };
+    let no_dry = |then: &str| {
+        ApiError::out_of_order(format!(
+            "the dry point comes first, and the box has no record of one since the conductivity \
+             calibration was last started over or cleared: calibrate with the probe dry and in air, {then}. \
+             If you have just done that, the box couldn't record it (see /api/health); do it again."
+        ))
     };
     match point {
         CalPoint::PhLow(_) | CalPoint::PhHigh(_) if on_circuit == 0 => Err(ApiError::out_of_order(
             "the mid point comes first: calibrate in the pH 7.00 buffer, then low and high",
         )),
-        CalPoint::EcLow(_) => {
-            let dry_stands = since("dry").is_some_and(|after| !after.contains(&"clear"));
-            if dry_stands {
-                Ok(())
-            } else {
-                Err(ApiError::out_of_order(
-                    "the dry point comes first: calibrate with the probe dry and in air, then the low solution",
-                ))
-            }
-        }
-        CalPoint::EcHigh(_) => match since("dry") {
-            Some(after) if !after.contains(&"clear") && after.contains(&"low") => Ok(()),
-            Some(after) if !after.contains(&"clear") => Err(ApiError::out_of_order(
-                "the low point comes before the high one: calibrate in the low solution first",
+        CalPoint::EcLow(_) if since_dry().is_none() => Err(no_dry("then the low solution")),
+        CalPoint::EcHigh(_) => match since_dry() {
+            Some(after) if after.contains(&"low") => Ok(()),
+            Some(_) => Err(ApiError::out_of_order(
+                "the low point comes before the high one, and the box has no record of one since the dry \
+                 point: calibrate in the low solution first",
             )),
-            _ => Err(ApiError::out_of_order(
-                "the dry point comes first: calibrate with the probe dry and in air, then low, then high",
-            )),
+            None => Err(no_dry("then low, then high")),
         },
         _ => Ok(()),
     }
@@ -353,6 +374,23 @@ async fn store(
     let before = state.circuit_status(sensor).await?;
     in_order(point, before.points, &state.calibration_log(sensor)?)?;
 
+    if sensor == SensorKind::Ec && matches!(point, CalPoint::EcDry | CalPoint::Clear) {
+        let started = state.now_ms();
+        state
+            .history
+            .record_calibration(sensor, RESET, started)
+            .map_err(|e| {
+                ApiError::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "history_failed",
+                    format!(
+                    "the box can't record calibrations just now ({e:#}), so nothing was sent to the circuit \
+                     and its calibration is as it was. See /api/health for the state of the history."
+                ),
+                )
+            })?;
+    }
+
     let mut warnings = Vec::new();
     let after = match state.probes.calibrate(sensor, point).await {
         Ok(after) => after,
@@ -396,9 +434,14 @@ async fn store(
     if matches!(point, CalPoint::PhMid(_)) && before.points > 1 {
         warnings.push("A new mid point clears the low and high points: calibrate them again now.".to_owned());
     }
-    // To the millisecond, as the history keeps it.
-    let at = state.now();
-    let at = DateTime::from_timestamp_millis(at.timestamp_millis()).unwrap_or(at);
+    let at = state.now_ms();
+    if !state.clock_synchronized() {
+        warnings.push(
+            "The box's clock hasn't been set from the network since it started, so the time recorded for \
+             this point may be wrong."
+                .to_owned(),
+        );
+    }
     if let Err(e) = state.history.record_calibration(sensor, &name, at) {
         tracing::error!(
             sensor = sensor.as_str(),

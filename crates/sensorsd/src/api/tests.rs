@@ -32,16 +32,24 @@ fn the_box() -> Box {
 }
 
 fn box_with(sensors: &[SensorKind]) -> Box {
-    let bus = fake_bus(sensors);
     let history = History::open_in_memory(Duration::from_secs(365 * 86_400)).unwrap();
+    box_on(sensors, history, "")
+}
+
+/// A box on `history`, with `config` after its probes. It is called `Tank`
+/// and its clock counts as set.
+fn box_on(sensors: &[SensorKind], history: History, config: &str) -> Box {
+    let bus = fake_bus(sensors);
     let (latest, receiver) = watch::channel(Latest::default());
     let blocks: String = sensors
         .iter()
         .map(|s| format!("[[probes]]\nsensor = \"{}\"\n", s.as_str()))
         .collect();
-    let config: Config = blocks.parse().unwrap();
+    let config: Config = format!("{blocks}{config}").parse().unwrap();
     let mut state = ApiState::new(&config, history.clone(), receiver, handle(&bus, sensors));
     state.clock = Arc::new(now);
+    state.synced = Arc::new(|| true);
+    state.hosts = Hosts::new(Some("Tank".to_owned()), &config.api.allowed_hosts);
     Box {
         bus,
         history,
@@ -49,6 +57,9 @@ fn box_with(sensors: &[SensorKind]) -> Box {
         state,
     }
 }
+
+/// How a browser on the LAN names the box when it has nothing better.
+const ADDRESS: &str = "192.168.1.20:8080";
 
 fn reading(sensor: SensorKind, value: f64, age: TimeDelta) -> Reading {
     Reading {
@@ -64,7 +75,12 @@ impl Box {
         router(self.state.clone())
     }
 
-    async fn send(&self, request: Request<Body>) -> (StatusCode, Value) {
+    /// Under the box's address, unless the request names a host itself.
+    async fn send(&self, mut request: Request<Body>) -> (StatusCode, Value) {
+        let headers = request.headers_mut();
+        headers
+            .entry(header::HOST)
+            .or_insert(HeaderValue::from_static(ADDRESS));
         let response = self.app().oneshot(request).await.unwrap();
         let status = response.status();
         let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
@@ -252,6 +268,7 @@ async fn raw_history_is_a_time_range_oldest_first_with_a_limit() {
     assert_eq!(body["from"], "2026-12-16T09:00:00Z");
     assert_eq!(body["to"], "2026-12-17T09:00:00Z");
     assert_eq!(body["truncated"], false);
+    assert_eq!(body["next_from"], Value::Null);
     assert_eq!(body["limit"], 1000);
     let values: Vec<_> = body["readings"]
         .as_array()
@@ -423,6 +440,7 @@ async fn a_post_without_a_json_content_type_is_refused_before_anything_happens()
 async fn nothing_invites_another_origin_in() {
     let b = the_box();
     let preflight = Request::options("/api/calibration/ph/mid")
+        .header(header::HOST, ADDRESS)
         .header(header::ORIGIN, "http://elsewhere.example")
         .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
         .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "content-type")
@@ -435,6 +453,7 @@ async fn nothing_invites_another_origin_in() {
         .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
 
     let request = Request::get("/api/readings")
+        .header(header::HOST, ADDRESS)
         .header(header::ORIGIN, "http://elsewhere.example")
         .body(Body::empty())
         .unwrap();
@@ -507,10 +526,23 @@ async fn ec_calibrates_dry_low_high_in_ms_per_cm() {
     assert_eq!(high["last_calibrated"], "2026-12-17T09:00:00Z");
 
     assert_eq!(b.cal_commands(), ["Cal,dry", "Cal,low,12880", "Cal,high,80000"]);
+    // The dry point is preceded by the box's own note that EC started over.
     assert_eq!(
         b.recorded(),
-        [(Ec, "dry".into()), (Ec, "low".into()), (Ec, "high".into())]
+        [
+            (Ec, "reset".into()),
+            (Ec, "dry".into()),
+            (Ec, "low".into()),
+            (Ec, "high".into())
+        ]
     );
+    let log: Vec<_> = high["log"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| &e["point"])
+        .collect();
+    assert_eq!(log, ["high", "low", "dry"]);
 }
 
 #[tokio::test]
@@ -543,7 +575,9 @@ async fn a_new_mid_point_warns_that_low_and_high_are_gone() {
 #[tokio::test]
 async fn ec_solution_points_wait_for_dry_and_high_waits_for_low() {
     let b = the_box();
-    assert!(b.refused("ec/low").await.contains("dry point comes first"));
+    let no_dry = b.refused("ec/low").await;
+    assert!(no_dry.contains("dry point comes first"), "{no_dry}");
+    assert!(no_dry.contains("the box has no record of one"), "{no_dry}");
     assert!(b.refused("ec/high").await.contains("dry point comes first"));
     b.done("/api/calibration/ec/dry").await;
     assert!(b.refused("ec/high").await.contains("low point comes before"));
@@ -674,11 +708,14 @@ async fn a_point_the_box_cannot_confirm_is_not_recorded_and_says_to_repeat() {
     assert_eq!(code, "unconfirmed");
     assert!(message.contains("can't tell whether it was stored"), "{message}");
     assert!(message.contains("repeat this step"), "{message}");
-    assert_eq!(b.recorded(), [(Ec, "dry".into())]);
+    assert_eq!(b.recorded(), [(Ec, "reset".into()), (Ec, "dry".into())]);
 
     // Repeating it is all it takes.
     b.done("/api/calibration/ec/low").await;
-    assert_eq!(b.recorded(), [(Ec, "dry".into()), (Ec, "low".into())]);
+    assert_eq!(
+        b.recorded(),
+        [(Ec, "reset".into()), (Ec, "dry".into()), (Ec, "low".into())]
+    );
 }
 
 #[tokio::test]
@@ -785,7 +822,12 @@ async fn health_carries_the_publishers_when_they_are_connected() {
         .clone()
         .with_publishers(Arc::new(|| json!([{"name": "seedypod", "behind": 0}])));
     let response = router(state)
-        .oneshot(Request::get("/api/health").body(Body::empty()).unwrap())
+        .oneshot(
+            Request::get("/api/health")
+                .header(header::HOST, ADDRESS)
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
@@ -800,7 +842,12 @@ async fn the_page_is_served_whole_and_may_not_be_framed() {
     let b = the_box();
     let response = b
         .app()
-        .oneshot(Request::get("/").body(Body::empty()).unwrap())
+        .oneshot(
+            Request::get("/")
+                .header(header::HOST, ADDRESS)
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
@@ -842,7 +889,7 @@ async fn serving_stops_on_shutdown_and_a_taken_port_is_not_fatal() {
         if let Ok(mut stream) = tokio::net::TcpStream::connect(addr).await {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             stream
-                .write_all(b"GET /api/health HTTP/1.1\r\nHost: box\r\nConnection: close\r\n\r\n")
+                .write_all(b"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
                 .await
                 .unwrap();
             let mut reply = String::new();
@@ -855,4 +902,312 @@ async fn serving_stops_on_shutdown_and_a_taken_port_is_not_fatal() {
     assert!(answered.unwrap().starts_with("HTTP/1.1 200 OK"));
     stop.send(()).unwrap();
     server.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_request_under_a_name_the_box_does_not_go_by_is_refused() {
+    let b = box_on(
+        &[Ph, Ec],
+        History::open_in_memory(Duration::from_secs(86_400)).unwrap(),
+        "[api]\nallowed_hosts = [\"Sensors.Example.net\"]\n",
+    );
+    b.done("/api/calibration/ph/mid").await;
+    let under = |host: Option<&'static str>, request: axum::http::request::Builder| {
+        let request = match host {
+            Some(host) => request.header(header::HOST, host),
+            None => request,
+        };
+        b.app().oneshot(request.body(Body::empty()).unwrap())
+    };
+    let post = |path| Request::post(path).header(header::CONTENT_TYPE, "application/json");
+
+    // A page whose own domain was re-pointed at the box still names that domain.
+    for host in [
+        Some("evil.example"),
+        Some("evil.example:8080"),
+        Some("tank.local.evil.example"),
+        Some("192.168.1.20.evil.example"),
+        Some("localhost.evil.example"),
+        Some("tank@evil.example"),
+        Some("192.168.1.20@evil.example"),
+        Some("evil.example@192.168.1.20"),
+        Some("3232235796"),
+        Some("[evil.example]"),
+        Some("tank local"),
+        Some(""),
+        None,
+    ] {
+        for request in [
+            Request::get("/"),
+            Request::get("/api/readings"),
+            Request::get("/api/nowhere"),
+            post("/api/calibration/ph/clear"),
+            post("/api/readings/ph/read"),
+        ] {
+            let response = under(host, request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::MISDIRECTED_REQUEST, "{host:?}");
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body: Value = serde_json::from_slice(&bytes).unwrap();
+            let (code, message) = error(&body);
+            assert_eq!(code, "unknown_host");
+            assert!(
+                message.contains("localhost, tank.local, tank, sensors.example.net")
+                    && message.contains("allowed_hosts under [api]"),
+                "{message}"
+            );
+        }
+    }
+    // Nothing reached the circuit: the mid point stands.
+    assert_eq!(b.cal_commands(), ["Cal,mid,7.00"]);
+    assert_eq!(b.bus.calibration_points(PH), 1);
+
+    for host in [
+        "192.168.1.20",
+        "192.168.1.20:8080",
+        "127.0.0.1:8080",
+        "[::1]",
+        "[fe80::1c2d:3e4f:5a6b:7c8d]:8080",
+        "localhost",
+        "LOCALHOST:8080",
+        "tank",
+        "Tank:8080",
+        "tank.local",
+        "TANK.local.:8080",
+        "sensors.example.net",
+        "sensors.example.net.:443",
+    ] {
+        let response = under(Some(host), Request::get("/api/readings")).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{host}");
+        let response = under(Some(host), post("/api/readings/ph/read")).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{host}");
+    }
+
+    // HTTP/2 names the host in the request target instead; both must be the box's.
+    let target = |uri: &str, host| under(host, Request::get(uri));
+    let ok = target("http://tank.local:8080/api/readings", None).await.unwrap();
+    assert_eq!(ok.status(), StatusCode::OK);
+    for (uri, host) in [
+        ("http://evil.example/api/readings", None),
+        ("http://evil.example/api/readings", Some("tank.local")),
+        ("http://tank.local/api/readings", Some("evil.example")),
+    ] {
+        let refused = target(uri, host).await.unwrap();
+        assert_eq!(
+            refused.status(),
+            StatusCode::MISDIRECTED_REQUEST,
+            "{uri} {host:?}"
+        );
+    }
+}
+
+#[test]
+fn a_box_without_a_hostname_still_answers_to_addresses_and_localhost() {
+    let hosts = Hosts::new(None, &[]);
+    assert!(hosts.allows("10.0.0.7:8080") && hosts.allows("localhost"));
+    assert!(!hosts.allows("tank.local") && !hosts.allows(".local"));
+    // A hostname that already ends in .local isn't given a second one.
+    let hosts = Hosts::new(Some("tank.local\n".to_owned()), &[]);
+    assert_eq!(*hosts.0, ["localhost", "tank.local"]);
+}
+
+#[tokio::test]
+async fn raw_history_is_walked_a_page_at_a_time_with_next_from() {
+    let b = the_box();
+    let stored: Vec<_> = (1..=3)
+        .map(|i| reading(Ph, f64::from(i), TimeDelta::seconds(i64::from(40 - i * 10))))
+        .collect();
+    b.history.insert(&stored).unwrap();
+
+    let mut path = "/api/history/ph?limit=1".to_owned();
+    let mut walked = Vec::new();
+    loop {
+        let (status, body) = b.get(&path).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let page = body["readings"].as_array().unwrap();
+        assert_eq!(page.len(), 1);
+        walked.push(page[0]["value"].as_f64().unwrap());
+        if body["truncated"] == false {
+            assert_eq!(body["next_from"], Value::Null);
+            break;
+        }
+        assert!(walked.len() < 3, "the walk doesn't advance: {body}");
+        let next = body["next_from"].as_str().unwrap();
+        path = format!("/api/history/ph?limit=1&from={next}");
+    }
+    assert_eq!(walked, [1.0, 2.0, 3.0]);
+
+    let (_, first) = b.get("/api/history/ph?limit=1").await;
+    assert_eq!(first["readings"][0]["ts"], "2026-12-17T08:59:30Z");
+    assert_eq!(first["next_from"], "2026-12-17T08:59:30.001Z");
+}
+
+#[tokio::test]
+async fn a_span_finer_than_a_millisecond_selects_and_reports_whole_milliseconds() {
+    let b = the_box();
+    let at = |ms| Reading {
+        ts: now() - TimeDelta::hours(1) + TimeDelta::milliseconds(ms),
+        ..reading(Ph, ms as f64, TimeDelta::zero())
+    };
+    b.history.insert(&[at(0), at(1), at(2)]).unwrap();
+
+    // from <= ts < to: the reading at .000 is before `from`, the one at .001 before `to`.
+    let span = "from=2026-12-17T08:00:00.000900Z&to=2026-12-17T08:00:00.001100Z";
+    let (_, raw) = b.get(&format!("/api/history/ph?{span}")).await;
+    let values: Vec<_> = raw["readings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| &r["value"])
+        .collect();
+    assert_eq!(values, [1.0]);
+    assert_eq!(raw["from"], "2026-12-17T08:00:00.001Z");
+    assert_eq!(raw["to"], "2026-12-17T08:00:00.002Z");
+
+    // One bucket holds what the raw span does, and says how wide it really is.
+    let span = "from=2026-12-17T08:00:00.000900Z&to=2026-12-17T08:00:00.002100Z";
+    let (_, body) = b.get(&format!("/api/history/ph/buckets?{span}&buckets=1")).await;
+    assert_eq!(body["bucket_s"], 0.002);
+    assert_eq!(
+        body["buckets"],
+        json!([{"start": "2026-12-17T08:00:00.001Z", "mean": 1.5, "min": 1.0, "max": 2.0, "count": 2, "suspect": 0}])
+    );
+
+    let (status, body) = b
+        .get("/api/history/ph?from=2026-12-17T08:00:00.000100Z&to=2026-12-17T08:00:00.000900Z")
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+/// A history on disk whose calibration log refuses the entries `unless` lets through.
+fn history_refusing_calibrations(dir: &tempfile::TempDir, unless: &str) -> History {
+    let path = dir.path().join("history.db");
+    let history = History::open(&path, Duration::from_secs(86_400)).unwrap();
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(&format!(
+            "CREATE TRIGGER full BEFORE INSERT ON calibrations WHEN NOT ({unless})
+             BEGIN SELECT RAISE(FAIL, 'database or disk is full'); END;"
+        ))
+        .unwrap();
+    history
+}
+
+#[tokio::test]
+async fn an_ec_reset_the_box_could_not_record_still_takes_the_old_points_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    // Everything is recorded until the calibration is cleared: then only the reset note is.
+    let history = history_refusing_calibrations(
+        &dir,
+        "NEW.point <> 'clear' AND (NEW.point <> 'dry' OR NOT EXISTS (SELECT 1 FROM calibrations WHERE point = 'high'))",
+    );
+    let b = box_on(&[Ph, Ec], history, "");
+    for point in ["dry", "low", "high"] {
+        b.done(&format!("/api/calibration/ec/{point}")).await;
+    }
+
+    let cleared = b.done("/api/calibration/ec/clear").await;
+    assert_eq!(cleared["points"], 0);
+    let warnings = cleared["warnings"].as_array().unwrap();
+    assert!(
+        warnings[0].as_str().unwrap().contains("couldn't record when"),
+        "{cleared}"
+    );
+    assert_eq!(cleared["last_calibrated"], Value::Null);
+    // The old dry and low points no longer authorise anything.
+    let said = b.refused("ec/high").await;
+    assert!(
+        said.contains("dry point comes first") && said.contains("/api/health"),
+        "{said}"
+    );
+    assert!(b.refused("ec/low").await.contains("dry point comes first"));
+
+    // The same for a new dry point whose own record is lost: low is asked for again after it.
+    let dry = b.done("/api/calibration/ec/dry").await;
+    assert!(dry["warnings"][0]
+        .as_str()
+        .unwrap()
+        .contains("couldn't record when"));
+    assert_eq!(dry["last_calibrated"], Value::Null);
+    assert!(b.refused("ec/low").await.contains("the box couldn't record it"));
+    assert_eq!(
+        b.cal_commands(),
+        [
+            "Cal,dry",
+            "Cal,low,12880",
+            "Cal,high,80000",
+            "Cal,clear",
+            "Cal,dry"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_ec_reset_whose_reply_is_lost_takes_the_old_points_with_it() {
+    let b = the_box();
+    for point in ["dry", "low"] {
+        b.done(&format!("/api/calibration/ec/{point}")).await;
+    }
+    // The clear reaches the circuit; the box never hears so, twice over.
+    lose_the_reply_after(&b.bus, EC, &["?CAL,0"]);
+    b.bus.fail_next(EC, Fault::Bus);
+    let (status, body) = b.post("/api/calibration/ec/clear", "").await;
+    assert_eq!(error(&body).0, "unconfirmed", "{status} {body}");
+
+    assert!(b.refused("ec/high").await.contains("dry point comes first"));
+    let (_, state) = b.get("/api/calibration/ec").await;
+    assert_eq!(state["last_calibrated"], Value::Null);
+    let log: Vec<_> = state["log"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| &e["point"])
+        .collect();
+    assert_eq!(log, ["low", "dry"]);
+}
+
+#[tokio::test]
+async fn an_ec_reset_is_refused_untouched_when_the_box_cannot_record_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let b = box_on(&[Ph, Ec], history_refusing_calibrations(&dir, "0"), "");
+    for point in ["dry", "clear"] {
+        let (status, body) = b.post(&format!("/api/calibration/ec/{point}"), "").await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+        let (code, message) = error(&body);
+        assert_eq!(code, "history_failed");
+        assert!(
+            message.contains("can't record calibrations")
+                && message.contains("nothing was sent to the circuit")
+                && message.contains("/api/health"),
+            "{message}"
+        );
+    }
+    assert!(b.cal_commands().is_empty());
+
+    // pH's order is read off the circuit, so it calibrates with a warning as before.
+    let mid = b.done("/api/calibration/ph/mid").await;
+    assert!(mid["warnings"][0]
+        .as_str()
+        .unwrap()
+        .contains("couldn't record when"));
+}
+
+#[tokio::test]
+async fn a_point_stored_before_the_clock_is_set_says_its_time_may_be_wrong() {
+    let mut b = the_box();
+    b.state.synced = Arc::new(|| false);
+    let mid = b.done("/api/calibration/ph/mid").await;
+    let warnings = mid["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{mid}");
+    assert!(
+        warnings[0].as_str().unwrap().contains("clock hasn't been set")
+            && warnings[0].as_str().unwrap().contains("may be wrong"),
+        "{mid}"
+    );
+    // It is still stored and recorded.
+    assert_eq!(b.recorded(), [(Ph, "mid".into())]);
+
+    b.state.synced = Arc::new(|| true);
+    assert_eq!(b.done("/api/calibration/ph/low").await["warnings"], json!([]));
 }

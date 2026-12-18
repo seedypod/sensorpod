@@ -46,6 +46,9 @@ pub struct HistoryConfig {
 #[serde(deny_unknown_fields, default)]
 pub struct ApiConfig {
     pub listen: SocketAddr,
+    /// Names the box answers to besides its IP address, `localhost` and its
+    /// own hostname: another DNS name, or the name a proxy forwards.
+    pub allowed_hosts: Vec<String>,
 }
 
 /// One EZO circuit. `address` defaults to Atlas's for the sensor.
@@ -157,6 +160,7 @@ impl Default for ApiConfig {
     fn default() -> Self {
         Self {
             listen: SocketAddr::from(([0, 0, 0, 0], 8080)),
+            allowed_hosts: Vec::new(),
         }
     }
 }
@@ -303,6 +307,21 @@ impl Config {
 
         if self.history.retention_days == 0 {
             problems.push("history.retention_days = 0 would keep no history: use 1 or more".to_owned());
+        }
+
+        for host in &self.api.allowed_hosts {
+            let name = host.strip_suffix('.').unwrap_or(host);
+            let labels_ok = name.split('.').all(|l| {
+                !l.is_empty()
+                    && l.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            });
+            if !labels_ok {
+                problems.push(format!(
+                    "api.allowed_hosts has \"{host}\", which isn't a host name: give the name alone, \
+                     without http://, a port or a path, e.g. \"sensors.example.net\""
+                ));
+            }
         }
 
         for (i, publisher) in self.publishers.iter().enumerate() {
@@ -547,6 +566,23 @@ mod tests {
             "[[probes]]\nsensor = \"ph\"\naddress = -1\n".parse::<Config>(),
             Err(ConfigError::Parse(_))
         ));
+    }
+
+    #[test]
+    fn allowed_hosts_are_bare_host_names() {
+        let config: Config =
+            format!("{TWO_PROBES}[api]\nallowed_hosts = [\"Sensors.example.net\", \"tank\"]\n")
+                .parse()
+                .unwrap();
+        assert_eq!(config.api.allowed_hosts, ["Sensors.example.net", "tank"]);
+        assert!(TWO_PROBES.parse::<Config>().unwrap().api.allowed_hosts.is_empty());
+        for bad in ["http://tank", "tank:8080", "tank/", "", "a..b", "*"] {
+            let said = problem(&format!("{TWO_PROBES}[api]\nallowed_hosts = [\"{bad}\"]\n"));
+            assert!(
+                said.contains("api.allowed_hosts") && said.contains("isn't a host name"),
+                "{said}"
+            );
+        }
     }
 
     #[test]

@@ -15,6 +15,9 @@ retention_days = 365
 # The local page and JSON API.
 [api]
 listen = "0.0.0.0:8080"
+# The box answers to its IP address, localhost, its hostname and <hostname>.local.
+# If you reach it by another name (your own DNS, a reverse proxy), list that name:
+# allowed_hosts = ["sensors.example.net"]
 
 # One block per EZO circuit on the shield. `address` is the circuit's I²C address
 # in decimal, and defaults to Atlas's: ph 99 (0x63), ec 100 (0x64), water_temp 102 (0x66).
