@@ -29,6 +29,9 @@ cp "target/$target/release/sensorsd" "release-assets/$binary"
 # scripts/install refuses a binary it can't check.
 (cd release-assets && sha256sum "$binary" > "$binary.sha256")
 cp packaging/sensorsd.service packaging/config.example.toml release-assets/
+# The SSH login banner, which scripts/install lays down from the release.
+cp scripts/login-logo/login-logo scripts/login-logo/login-stats scripts/login-logo/logo.frames \
+  scripts/login-logo/sensorsd-login.sh release-assets/
 # A release's installer installs that release.
 sed "s/^STAMPED_VERSION=\"\"\$/STAMPED_VERSION=\"v$version\"/" scripts/install > release-assets/install
 grep -q "^STAMPED_VERSION=\"v$version\"\$" release-assets/install \

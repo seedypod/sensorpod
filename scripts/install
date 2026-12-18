@@ -7,11 +7,12 @@
 # Downloads the sensorsd binary from a GitHub release of seedypod/sensors and checks
 # its SHA-256, installs it to /usr/local/bin, creates the `sensorsd` service user in
 # the i2c, spi and gpio groups, writes /etc/sensorsd/config.toml if there isn't one,
-# enables I²C, and installs and starts sensorsd.service. Re-running upgrades the
-# binary and restarts the service; the config and the history are left alone.
+# enables I²C, installs and starts sensorsd.service, and installs the SSH login
+# banner. Re-running upgrades the binary and restarts the service; the config and
+# the history are left alone.
 #   --version vX.Y.Z  that release instead of the latest (or SENSORSD_VERSION=vX.Y.Z)
 #   --local <path>    install a binary already on this Pi, such as a dev build
-#   --uninstall       remove the service and the binary; the config and history stay
+#   --uninstall       remove the service, the binary and the login banner; the config and history stay
 set -euo pipefail
 
 REPO="https://github.com/seedypod/sensors"
@@ -22,6 +23,10 @@ CONF="$CONF_DIR/config.toml"
 DATA_DIR="/var/lib/sensorsd"
 UNIT="/etc/systemd/system/sensorsd.service"
 MODULES_CONF="/etc/modules-load.d/sensorsd.conf"
+SHARE="/usr/local/share/sensorsd"
+PROFILE="/etc/profile.d/sensorsd-login.sh"
+# Where sensorsd says which port it listens on (RuntimeDirectory= in the unit).
+RUN_DIR="/run/sensorsd"
 SVC_USER="sensorsd"
 # scripts/build-release fills this in on a release's copy, so that copy installs its own release.
 STAMPED_VERSION=""
@@ -33,7 +38,7 @@ die() { printf '✗ %s\n' "$*" >&2; exit 1; }
 
 # Piped from curl there's no file to read the header from.
 usage() {
-  if [ -f "$0" ]; then sed -n '2,14s/^# \{0,1\}//p' "$0"; else echo "See $REPO/blob/main/scripts/install"; fi
+  if [ -f "$0" ]; then sed -n '2,15s/^# \{0,1\}//p' "$0"; else echo "See $REPO/blob/main/scripts/install"; fi
 }
 
 # Without systemd (a container, a chroot) the files still go in place.
@@ -151,11 +156,41 @@ check() {
   fi
 }
 
+# ---- login banner ------------------------------------------------------------
+# The logo and the box's live facts an SSH login opens with (scripts/login-logo), as on
+# seedypod's tower. It lives in /etc/profile.d: pam_motd runs update-motd.d with no
+# terminal, so nothing there can animate, see the window size or take a keypress.
+# Root-owned, since every login runs it, root's included. Only ever a nicety, so main
+# warns and carries on if this fails. All four files are in hand before any is put in place.
+install_login() {
+  local file from="$TMP/login"
+  mkdir -p "$from" || return 1
+  for file in login-logo login-stats logo.frames sensorsd-login.sh; do
+    if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/login-logo/$file" ]; then
+      cp -f "$SCRIPT_DIR/login-logo/$file" "$from/$file" || return 1
+    else
+      curl -fsSL --retry 3 -o "$from/$file" "$RELEASE_URL/$file" 2>/dev/null || return 1
+    fi
+  done
+  install -d -m 0755 -o root -g root "$SHARE" "$(dirname "$PROFILE")" \
+    && install -m 0755 -o root -g root "$from/login-logo" "$from/login-stats" "$SHARE/" \
+    && install -m 0644 -o root -g root "$from/logo.frames" "$SHARE/" \
+    && install -m 0644 -o root -g root "$from/sensorsd-login.sh" "$PROFILE" \
+    || return 1
+  # What the banner says the box runs while sensorsd isn't answering to say so itself.
+  if "$BIN" --version 2>/dev/null | sed 's/^sensorsd //' > "$from/version" && [ -s "$from/version" ]; then
+    install -m 0644 -o root -g root "$from/version" "$SHARE/version"
+  else
+    rm -f "$SHARE/version"
+  fi
+}
+
 uninstall() {
   if have_systemd; then
     systemctl disable --now sensorsd.service >/dev/null 2>&1 || true
   fi
-  rm -f "$UNIT" "$BIN" "$MODULES_CONF"
+  rm -f "$UNIT" "$BIN" "$MODULES_CONF" "$PROFILE"
+  rm -rf "$SHARE" "$RUN_DIR"
   if have_systemd; then systemctl daemon-reload || true; fi
   ok "sensorsd removed"
   echo "  The config, the history and the $SVC_USER user are still here. To remove them too:"
@@ -216,11 +251,13 @@ main() {
   else
     warn "systemd isn't running here, so sensorsd.service is installed but not enabled or started"
   fi
+  install_login || warn "couldn't install the SSH login banner; logins work as before"
   if [ "$REBOOT" -eq 1 ]; then
     warn "I²C is on from the next boot. Reboot before expecting readings: sudo reboot"
   fi
   ok "sensorsd installed: $("$BIN" --version 2>/dev/null || echo "$BIN")"
 }
 
-# Called on the last line, so a download cut short runs nothing.
-main "$@"
+# Called on the last line, so a download cut short runs nothing. SENSORSD_LIB_ONLY
+# is for the tests, which source this for its functions.
+[ -n "${SENSORSD_LIB_ONLY:-}" ] || main "$@"
