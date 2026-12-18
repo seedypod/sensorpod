@@ -4,6 +4,7 @@
 
 - **Creation**: [SSH login banner](login-banner.md): the logo and live facts an interactive SSH login opens with, ported from seedypod/core; when it shows, each line and its states, the files and `/run/sensorsd/listen`, what a login waits, and regenerating the logo from an SVG.
 - **Update**: [Local API](api.md): `GET /api/login-summary`, the banner's facts in one flat object that never goes to the probes, and why it exists (`GET /api/calibration` took 0.93 s on the box). [Configuration](configuration.md): the banner's paths and `/run/sensorsd/listen`.
+- **Update**: [Local API](api.md): what the page's API view does. [Implementation plan](implementation-plan.md): 7.6 done.
 - **Creation**: [ADR 0008](adr/0008-watching-a-probe.md) (proposed): one watcher on the box reads a probe back to back for the calibration wizard and answers every request from memory; calibration events keep the solution's value and the reading they were saved on.
 - **Update**: [Local API](api.md): `POST /api/readings/{sensor}/live`; `reference`, `reading`, `record` and `earlier` in calibration replies. [Implementation plan](implementation-plan.md): 7.5 done.
 - **Update**: [Local API](api.md), the page's files: one chart layout drawn by a three.js or an SVG renderer, when each is used, and how often the Readings view asks the box. [Implementation plan](implementation-plan.md): 7.3 and 7.4 done.

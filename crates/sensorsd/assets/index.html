@@ -110,28 +110,35 @@
           <h1 id="api-title">API</h1>
           <p class="sub">What the box answers, live. Anything on your network can ask the same.</p>
         </div>
-        <div class="seg mono" id="api-picks" role="group" aria-label="Endpoint"></div>
       </header>
-      <div class="card api">
-        <div class="api-bar">
-          <span class="tag mono">GET</span>
-          <code class="api-url mono" id="api-url" tabindex="0"></code>
-          <button type="button" class="btn quiet" id="api-copy">Copy URL</button>
-          <a class="btn quiet" id="api-open" target="_blank" rel="noopener">Open</a>
+      <div class="api-layout">
+        <nav class="api-picks" id="api-picks" aria-label="Endpoints"></nav>
+        <div class="card api">
+          <div class="api-bar">
+            <span class="tag mono">GET</span>
+            <code class="api-url mono" id="api-url" tabindex="0"></code>
+            <button type="button" class="btn quiet" id="api-copy">Copy URL</button>
+            <a class="btn quiet" id="api-open" target="_blank" rel="noopener">Open</a>
+          </div>
+          <div class="api-opts" id="api-opts" hidden>
+            <label id="api-sensor-pick">Probe <select id="api-sensor"></select></label>
+            <label id="api-last-pick">Span <select id="api-last"></select></label>
+          </div>
+          <div class="api-meta">
+            <p class="mono" id="api-status" role="status">–</p>
+            <button type="button" class="btn quiet" id="api-copy-json">Copy JSON</button>
+            <button type="button" class="btn quiet" id="api-pause" aria-pressed="false">Pause</button>
+          </div>
+          <pre class="json mono" id="api-json" tabindex="0" aria-label="Response body"></pre>
+          <p class="hint" id="api-note"></p>
+          <div class="api-bar">
+            <code class="api-url mono" id="api-curl" tabindex="0" aria-label="curl command"></code>
+            <button type="button" class="btn quiet" id="api-copy-curl">Copy curl</button>
+          </div>
+          <p class="sr" id="api-said" aria-live="polite"></p>
         </div>
-        <div class="api-opts" id="api-opts" hidden>
-          <label>Probe <select id="api-sensor"></select></label>
-          <label>Span <select id="api-last"></select></label>
-        </div>
-        <div class="api-meta">
-          <p class="mono" id="api-status" role="status">–</p>
-          <button type="button" class="btn quiet" id="api-copy-json">Copy JSON</button>
-          <button type="button" class="btn quiet" id="api-pause" aria-pressed="false">Pause</button>
-        </div>
-        <pre class="json mono" id="api-json" tabindex="0" aria-label="Response body"></pre>
-        <p class="hint" id="api-note"></p>
       </div>
-      <p class="hint">Only the endpoints that read are shown. The ones that calibrate a probe or take a reading on demand are <code class="mono">POST</code>s, and aren't sent from this view.</p>
+      <p class="hint">Only the endpoints that read are listed. The ones that calibrate a probe, watch one or take a reading on demand are <code class="mono">POST</code>s, and aren't sent from this view.</p>
     </section>
   </main>
 
