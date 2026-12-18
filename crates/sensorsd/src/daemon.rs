@@ -10,6 +10,7 @@ use ezo::{Delay, I2cBus};
 use tokio::sync::watch;
 
 use crate::config::Config;
+use crate::display;
 use crate::history::History;
 use crate::probes::ProbeHandle;
 use crate::reading::ReadingSink;
@@ -66,7 +67,7 @@ where
     let sink: Arc<dyn ReadingSink> = Arc::new(history.clone());
     tokio::spawn(prune(history.clone()));
 
-    let (latest_tx, _latest) = watch::channel(Latest::default());
+    let (latest_tx, latest) = watch::channel(Latest::default());
 
     // SEAM (API): spawn the HTTP server on `config.api.listen` with the history,
     // `_latest` and a clone of `probes` (calibration goes through the handle).
@@ -74,7 +75,12 @@ where
     // SEAM (publishers): spawn one task per `config.publishers` entry, each
     // catching up from the history on its own; none of them touches this loop.
 
-    // SEAM (display): when `config.display.enabled`, spawn it on `_latest`.
+    let display = display::spawn(
+        &config,
+        latest.clone(),
+        history.clone(),
+        display::unreported(&config.publishers),
+    );
 
     tracing::info!(
         probes = config.probes.len(),
@@ -82,6 +88,10 @@ where
         "reading"
     );
     sampler::run(probes, sink, config.interval(), latest_tx, shutdown).await;
+    if let Some(display) = display {
+        // Long enough for it to leave "stopped" on the panel.
+        let _ = tokio::time::timeout(Duration::from_secs(2), display).await;
+    }
     tracing::info!("stopped");
     Ok(())
 }

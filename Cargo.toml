@@ -25,6 +25,10 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 axum = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rppal = "0.22"
+embedded-graphics = "0.8"
+u8g2-fonts = "0.9"
+mipidsi = "0.10"
+png = "0.18"
 tempfile = "3"
 
 [profile.release]

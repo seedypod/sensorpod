@@ -92,10 +92,19 @@ pub struct SeedypodConfig {
 #[serde(transparent)]
 pub struct Token(String);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+/// The ST7789 on SPI0 (CE0). The pins are BCM GPIO numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct DisplayConfig {
     pub enabled: bool,
+    /// 0, or 180 for a display mounted the other way up.
+    pub rotation: u16,
+    pub backlight: bool,
+    /// Seconds each page shows before the next.
+    pub page_s: u64,
+    pub dc_pin: u8,
+    pub reset_pin: u8,
+    pub backlight_pin: u8,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -126,6 +135,20 @@ impl Default for HistoryConfig {
         Self {
             path: "/var/lib/sensorsd/history.db".into(),
             retention_days: 365,
+        }
+    }
+}
+
+impl Default for DisplayConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            rotation: 0,
+            backlight: true,
+            page_s: 8,
+            dc_pin: 25,
+            reset_pin: 24,
+            backlight_pin: 18,
         }
     }
 }
@@ -317,6 +340,40 @@ impl Config {
             }
         }
 
+        let display = &self.display;
+        if !matches!(display.rotation, 0 | 180) {
+            problems.push(format!(
+                "display.rotation = {} isn't supported: the screens are landscape, so use 0, \
+                 or 180 if the display is mounted the other way up",
+                display.rotation
+            ));
+        }
+        if !(1..=3600).contains(&display.page_s) {
+            problems.push(format!(
+                "display.page_s = {} must be between 1 and 3600 seconds",
+                display.page_s
+            ));
+        }
+        let pins = [
+            ("dc_pin", display.dc_pin),
+            ("reset_pin", display.reset_pin),
+            ("backlight_pin", display.backlight_pin),
+        ];
+        for (i, &(name, pin)) in pins.iter().enumerate() {
+            // The I²C bus the probes are on, and SPI0 with both its chip selects.
+            if pin > 27 || matches!(pin, 2 | 3 | 7..=11) {
+                problems.push(format!(
+                    "display.{name} = {pin} can't be used: pick a free GPIO from 0 to 27 \
+                     (2 and 3 are the probes' I²C bus, 7 to 11 are the display's SPI)"
+                ));
+            }
+            if let Some((other, _)) = pins[..i].iter().find(|(_, p)| *p == pin) {
+                problems.push(format!(
+                    "display.{other} and display.{name} are both GPIO {pin}: each needs its own"
+                ));
+            }
+        }
+
         if problems.is_empty() {
             Ok(())
         } else {
@@ -428,7 +485,7 @@ mod tests {
             "[[probes]]\nsensor = \"ph\"\naddr = 99\n".to_owned(),
             "[[probes]]\nsensor = \"orp\"\n".to_owned(),
             format!("{TWO_PROBES}[history]\nretention = 3\n"),
-            format!("{TWO_PROBES}[display]\nrotation = 90\n"),
+            format!("{TWO_PROBES}[display]\nrotate = 180\n"),
             format!("{TWO_PROBES}[api]\nlisten = \"everywhere\"\n"),
             format!("{TWO_PROBES}[[publishers]]\nkind = \"mqtt\"\nname = \"ha\"\n"),
             publisher("name = \"a\"\nurl = \"http://a\"\ntoken = \"t\"\nbatchsize = 5\n"),
@@ -495,6 +552,59 @@ mod tests {
     #[test]
     fn retention_of_zero_days_is_refused() {
         assert!(problem(&format!("{TWO_PROBES}[history]\nretention_days = 0\n")).contains("retention_days"));
+    }
+
+    #[test]
+    fn the_display_defaults_to_off_on_adafruits_pins() {
+        let config: Config = TWO_PROBES.parse().unwrap();
+        assert_eq!(
+            config.display,
+            DisplayConfig {
+                enabled: false,
+                rotation: 0,
+                backlight: true,
+                page_s: 8,
+                dc_pin: 25,
+                reset_pin: 24,
+                backlight_pin: 18,
+            }
+        );
+        let set: Config = format!(
+            "{TWO_PROBES}[display]\nenabled = true\nrotation = 180\nbacklight = false\npage_s = 5\n\
+             dc_pin = 22\nreset_pin = 27\nbacklight_pin = 17\n"
+        )
+        .parse()
+        .unwrap();
+        assert!(set.display.enabled && !set.display.backlight);
+        assert_eq!((set.display.rotation, set.display.page_s), (180, 5));
+        assert_eq!(
+            (
+                set.display.dc_pin,
+                set.display.reset_pin,
+                set.display.backlight_pin
+            ),
+            (22, 27, 17)
+        );
+    }
+
+    #[test]
+    fn display_settings_that_cannot_work_are_refused() {
+        let display = |fields: &str| format!("{TWO_PROBES}[display]\n{fields}\n");
+        let sideways = problem(&display("rotation = 90"));
+        assert!(
+            sideways.contains("rotation = 90") && sideways.contains("0, or 180"),
+            "{sideways}"
+        );
+        assert!(problem(&display("page_s = 0")).contains("between 1 and 3600"));
+        for pin in [2, 3, 8, 10, 11, 28] {
+            let said = problem(&display(&format!("dc_pin = {pin}")));
+            assert!(said.contains(&format!("display.dc_pin = {pin}")), "{said}");
+        }
+        let shared = problem(&display("reset_pin = 25"));
+        assert!(
+            shared.contains("display.dc_pin and display.reset_pin are both GPIO 25"),
+            "{shared}"
+        );
     }
 
     #[test]
