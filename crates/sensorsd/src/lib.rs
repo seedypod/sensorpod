@@ -4,5 +4,6 @@ pub mod config;
 pub mod daemon;
 pub mod history;
 pub mod probes;
+pub mod publish;
 pub mod reading;
 pub mod sampler;
