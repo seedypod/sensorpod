@@ -2,8 +2,8 @@
 """Pre-renders the SSH login logo into logo.frames, so the Pi only has to printf
 it. Output is deterministic: same artwork and rasteriser, same bytes.
 
-    scripts/login-logo/generate.py              # from the page's logo, crates/sensorsd/assets/logo.svg
-    scripts/login-logo/generate.py <logo.svg>   # from any SVG, or an 8-bit RGBA PNG
+    scripts/login-logo/generate.py              # from the page's logo, crates/sensorsd/assets/logo.png
+    scripts/login-logo/generate.py <logo.svg>   # from an 8-bit RGBA PNG, or any SVG
     scripts/login-logo/generate.py --print      # to stdout, logo.frames untouched
 
 An SVG is drawn by rsvg-convert (apt install librsvg2-bin, brew install librsvg).
@@ -25,7 +25,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 # The page's logo slot: one file is the logo everywhere.
-ART = HERE.parents[1] / "crates" / "sensorsd" / "assets" / "logo.svg"
+ART = HERE.parents[1] / "crates" / "sensorsd" / "assets" / "logo.png"
 OUT = HERE / "logo.frames"
 
 # Two pixels per cell, so a pixel is square. The login screen lists the box's

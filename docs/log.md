@@ -2,6 +2,7 @@
 
 ## 2026-12-18
 
+- **Update**: [SSH login banner](login-banner.md) and [Local API](api.md): the logo slot is now `logo.png`, the sensors icon, in place of the placeholder SVG; the page's name is the logo's wordmark, and regenerating the banner no longer needs `rsvg-convert`.
 - **Creation**: [ADR 0011](adr/0011-self-update.md) (proposed): the box updates itself from its page. The unprivileged daemon leaves a request file, a root helper started by a systemd path unit installs the configured channel's official build (`stable`, or the rolling `dev-latest` prerelease), checks every file against the release's manifest, and rolls back if the new build doesn't answer its health check; who on the LAN can cause what.
 - **Update**: [Local API](api.md): `GET /api/update`, `POST /api/update/check` and `POST /api/update/start`, their states, results and errors; the trust statement now covers installing the official build. [Configuration](configuration.md): the `[update]` section, `--version` showing the commit, and the helper's paths. [Implementation plan](implementation-plan.md): tasks 0.5, 2.7 and 3.5. [Index](index.md) and the ADR index list ADR 0011.
 - **Creation**: [SSH login banner](login-banner.md): the logo and live facts an interactive SSH login opens with, ported from seedypod/core; when it shows, each line and its states, the files and `/run/sensorsd/listen`, what a login waits, and regenerating the logo from an SVG.

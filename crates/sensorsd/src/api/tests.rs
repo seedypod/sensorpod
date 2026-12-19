@@ -1145,12 +1145,13 @@ async fn the_page_s_files_come_from_the_box_with_their_types() {
             "css" => "text/css; charset=utf-8",
             "js" => "text/javascript; charset=utf-8",
             "woff2" => "font/woff2",
-            "svg" => "image/svg+xml",
+            "png" => "image/png",
             other => panic!("{path}: no type known for .{other}"),
         };
         assert_eq!(mime, by_ending, "{path}");
-        // Our own files point nowhere else; a vendored one is as its authors wrote it.
-        if !path.starts_with("vendor/") {
+        // Our own files point nowhere else; a vendored one is as its authors wrote it,
+        // and a picture has no text to point with.
+        if !path.starts_with("vendor/") && !mime.starts_with("image/") {
             let own = String::from_utf8(bytes).unwrap();
             let checked = own.replace("http://www.w3.org/2000/svg", "");
             for external in ["http://", "https://", "url(//", "url(\"//", "@import"] {

@@ -132,10 +132,11 @@ svg { flex: none; }
   background: var(--lp-ink-1); border-right: 1px solid var(--lp-line-1);
 }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px; text-decoration: none; color: var(--lp-fg-1); }
-/* The logo slot: one file, /assets/logo.svg, also the tab icon. */
-.logo { width: 26px; height: 26px; border-radius: 7px; flex: none; display: block; }
+/* The logo slot: one file, /assets/logo.png, also the tab icon. */
+.logo { width: 32px; height: 32px; flex: none; display: block; }
 .brand-text { display: flex; flex-direction: column; min-width: 0; }
-.brand-name { font-weight: 600; letter-spacing: -.01em; font-size: 16px; line-height: 1.2; }
+.brand-name { display: block; line-height: 0; }
+.wordmark { display: block; height: 15px; width: auto; margin: 2px 0 4px; }
 .brand-host { font-size: 10px; color: var(--lp-fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .glance {
   display: flex; flex-direction: column; gap: 10px; padding: 12px; font-size: 11px;
