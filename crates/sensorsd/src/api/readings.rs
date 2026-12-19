@@ -82,13 +82,14 @@ pub(super) struct Live {
 
 impl ApiState {
     fn stale_after_s(&self) -> u64 {
-        self.interval.as_secs() * 3
+        self.settings.interval().get() * 3
     }
 
     pub(super) fn current(&self) -> Vec<Current> {
         let latest = self.latest.borrow().clone();
         let mut stored = None;
         let now = self.now();
+        let targets = self.settings.targets();
         let cal_points = self.cal_points.lock().unwrap_or_else(|e| e.into_inner()).clone();
         self.configured
             .iter()
@@ -114,7 +115,7 @@ impl ApiState {
                         Quality::Suspect => Status::Suspect,
                     },
                 };
-                let target = self.targets.of(sensor);
+                let target = targets.of(sensor);
                 let position = reading.as_ref().map(|r| {
                     if r.value < target.low {
                         Position::Below
@@ -146,8 +147,8 @@ impl ApiState {
 pub(super) async fn current(State(state): State<ApiState>) -> Json<CurrentAll> {
     Json(CurrentAll {
         now: state.now(),
-        name: state.name.as_deref().map(str::to_owned),
-        interval_s: state.interval.as_secs(),
+        name: state.settings.name(),
+        interval_s: state.settings.interval().get(),
         stale_after_s: state.stale_after_s(),
         clock_synchronized: state.clock_synchronized(),
         readings: state.current(),

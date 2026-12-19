@@ -43,8 +43,30 @@ pub async fn run(
     latest: watch::Sender<Latest>,
     shutdown: impl Future<Output = ()>,
 ) {
-    let mut ticks = tokio::time::interval(period);
-    ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let (_fixed, periods) = watch::channel(period);
+    run_following(probes, sink, periods, latest, shutdown).await
+}
+
+/// As [`run`], at whatever period `periods` holds. When it changes (the
+/// interval was changed from the page), the schedule starts over from that
+/// moment: the next round is one new period away, however long the old one
+/// had left, so a shorter interval is felt at once and a longer one never
+/// brings a round forward.
+pub async fn run_following(
+    probes: ProbeHandle,
+    sink: Arc<dyn ReadingSink>,
+    mut periods: watch::Receiver<Duration>,
+    latest: watch::Sender<Latest>,
+    shutdown: impl Future<Output = ()>,
+) {
+    let schedule = |period: Duration, first: tokio::time::Instant| {
+        let mut ticks = tokio::time::interval_at(first, period);
+        ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        ticks
+    };
+    let mut ticks = schedule(*periods.borrow_and_update(), tokio::time::Instant::now());
+    // Whoever could change the period may have gone; the loop reads on at the last one.
+    let mut following = true;
     tokio::pin!(shutdown);
     let mut state = Latest::default();
 
@@ -52,6 +74,17 @@ pub async fn run(
         tokio::select! {
             biased;
             _ = &mut shutdown => break,
+            changed = periods.changed(), if following => {
+                match changed {
+                    Ok(()) => {
+                        let period = *periods.borrow_and_update();
+                        tracing::info!(interval_s = period.as_secs(), "reading interval changed");
+                        ticks = schedule(period, tokio::time::Instant::now() + period);
+                    }
+                    Err(_) => following = false,
+                }
+                continue;
+            }
             _ = ticks.tick() => {}
         }
 
@@ -401,6 +434,57 @@ mod tests {
         tokio::time::advance(Duration::from_millis(1)).await;
         l.next_round().await;
         assert_eq!(l.reads().await, 6);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_new_interval_takes_over_from_the_moment_it_is_set() {
+        let bus = fake_bus(&BOX);
+        let probes = handle(&bus, &BOX);
+        let sink = Arc::new(Recorder::default());
+        let (tx, latest) = watch::channel(Latest::default());
+        let (period, periods) = watch::channel(MINUTE);
+        let (stop, stopped) = oneshot::channel::<()>();
+        let task = tokio::spawn(run_following(probes.clone(), sink.clone(), periods, tx, async {
+            let _ = stopped.await;
+        }));
+        let mut l = Loop {
+            bus,
+            probes,
+            sink,
+            latest,
+            stop: Some(stop),
+            task,
+        };
+        l.next_round().await;
+        assert_eq!(l.reads().await, 2);
+
+        // Twenty seconds in, the interval becomes thirty seconds: the next round is thirty from now.
+        tokio::time::advance(Duration::from_secs(20)).await;
+        period.send(Duration::from_secs(30)).unwrap();
+        assert_eq!(l.reads().await, 2, "changing it reads nothing by itself");
+        tokio::time::advance(Duration::from_secs(29)).await;
+        assert_eq!(l.reads().await, 2);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        l.next_round().await;
+        assert_eq!(l.reads().await, 4);
+        tokio::time::advance(Duration::from_secs(30)).await;
+        l.next_round().await;
+        assert_eq!(l.reads().await, 6);
+
+        // Longer again: nothing for the whole of the new interval.
+        period.send(MINUTE * 5).unwrap();
+        assert_eq!(l.reads().await, 6);
+        tokio::time::advance(MINUTE * 5 - Duration::from_secs(1)).await;
+        assert_eq!(l.reads().await, 6);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        l.next_round().await;
+        assert_eq!(l.reads().await, 8);
+
+        // With nobody left to change it, the loop reads on.
+        drop(period);
+        tokio::time::advance(MINUTE * 5).await;
+        l.next_round().await;
+        assert_eq!(l.reads().await, 10);
     }
 
     #[tokio::test(start_paused = true)]

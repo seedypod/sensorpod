@@ -101,7 +101,7 @@ export async function api(path, options, seconds) {
     if (e && (e.name === "TimeoutError" || e.name === "AbortError")) throw unreachable;
   }
   if (!response.ok || body == null) {
-    throw { status: response.status, code: body && body.error,
+    throw { status: response.status, code: body && body.error, body,
       message: (body && body.message) || "The box gave an answer this page can't read (" + response.status + ")." };
   }
   return body;

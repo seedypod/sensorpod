@@ -101,7 +101,10 @@
           <p class="sub" id="settings-sub">This box</p>
         </div>
       </header>
-      <div class="stack" id="settings"><p class="hint">Asking the box…</p></div>
+      <div class="stack" id="settings">
+        <div class="stack" id="settings-form"><p class="hint">Asking the box…</p></div>
+        <div class="stack" id="settings-status"></div>
+      </div>
     </section>
 
     <section id="tab-api" class="tab" aria-labelledby="api-title" hidden>
@@ -161,6 +164,30 @@
     </a>
   </nav>
 </div>
+
+<!-- Shown while Settings holds edits that haven't been saved. -->
+<section class="savebar" id="savebar" aria-labelledby="save-title" hidden>
+  <div class="savebar-in">
+    <div class="savebar-text">
+      <h2 id="save-title"></h2>
+      <ul id="save-list"></ul>
+      <p id="save-said" role="status"></p>
+    </div>
+    <div class="row">
+      <button type="button" class="btn quiet" id="save-discard">Discard</button>
+      <button type="button" class="btn" id="save-go">Save to the box</button>
+    </div>
+  </div>
+</section>
+
+<dialog id="leave" aria-labelledby="leave-title">
+  <h2 id="leave-title">Leave without saving?</h2>
+  <p id="leave-text">The changes you made to the settings haven't been saved to the box.</p>
+  <div class="actions">
+    <button type="button" class="btn quiet" id="leave-go">Discard them</button>
+    <button type="button" class="btn" id="leave-stay">Keep editing</button>
+  </div>
+</dialog>
 
 <dialog id="confirm" aria-labelledby="confirm-title">
   <h2 id="confirm-title"></h2>

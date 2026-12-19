@@ -25,9 +25,10 @@ that endpoint. It sends no `POST`.
 ## Trust
 
 There is no authentication. Anyone who can reach the box on the LAN can read
-it, calibrate it, and have it install the official build for its configured
-update channel ([Update](#update)); nothing else can be installed that way.
-Don't expose the port beyond the LAN.
+it, calibrate it, change the three settings its page offers (its name,
+reading interval and target ranges), and have it install the official build
+for its configured update channel ([Update](#update)); nothing else can be
+installed that way. Don't expose the port beyond the LAN.
 
 Two guards keep a web page from somewhere else, open in a browser on the
 LAN, from using the box behind its owner's back. Neither stops a person or a
@@ -35,10 +36,15 @@ program on the LAN, which can send any headers it likes.
 
 **Cross-origin forms and fetches.**
 
-- Every `POST` must carry `Content-Type: application/json` (parameters such
-  as `; charset=utf-8` are fine), even with an empty body. Without it the
-  reply is `415 unsupported_media_type`. A browser only sends that header
+- Every write (`POST`, `PUT`; anything but `GET` and `HEAD`) must carry
+  `Content-Type: application/json` (parameters such as `; charset=utf-8` are
+  fine), even with an empty body. Without it the reply is
+  `415 unsupported_media_type`. A browser only sends that header
   cross-origin after a preflight.
+- A write that says it comes from another site is refused with
+  `403 cross_origin`: an `Origin` header that doesn't name the same host as
+  `Host`, or a `Sec-Fetch-Site` other than `same-origin` or `none`. A
+  request with neither header (`curl`, a script) is unaffected.
 - No CORS headers are ever sent and `OPTIONS` is answered `405`, so the
   preflight fails.
 - The page is served with a Content-Security-Policy that forbids framing it
@@ -91,6 +97,8 @@ daemon starts.
 | `GET` | `/api/calibration/{sensor}` | One probe's calibration state |
 | `POST` | `/api/calibration/{sensor}/{point}` | Store a calibration point, or clear the calibration |
 | `GET` | `/api/events` | When the light was on and the pump ran, pulled from the configured event sources |
+| `GET` | `/api/settings` | The name, reading interval and targets in effect, and what only the config file decides |
+| `PUT` | `/api/settings` | Change the name, reading interval or targets |
 | `GET` | `/api/health` | Version, uptime, probes, history, publishers, event sources |
 | `GET` | `/api/update` | The build running, the channel's newest, and how the last update went |
 | `POST` | `/api/update/check` | Ask the update helper to look for a newer build |
@@ -113,7 +121,11 @@ person:
 | 405 | `method_not_allowed` | The path exists but not with that method |
 | 409 | `busy` | Another request has held the probes for more than 10 s; try again. Or, on the update routes, an update is already queued or running |
 | 409 | `out_of_order` | A calibration point asked for before the one it depends on |
-| 415 | `unsupported_media_type` | A `POST` without `Content-Type: application/json` |
+| 403 | `cross_origin` | A write sent by another site's page ([Trust](#trust)) |
+| 409 | `stale` | A settings save made against an older `version`; nothing was written |
+| 415 | `unsupported_media_type` | A write without `Content-Type: application/json` |
+| 422 | `invalid_settings` | A settings save with values that can't be used; `fields` says which |
+| 500 | `settings_failed` | A settings save the box couldn't keep; nothing was changed |
 | 421 | `unknown_host` | The request's `Host` isn't a name the box goes by ([Trust](#trust)) |
 | 500 | `history_failed` | The box couldn't read its history database, or couldn't write to its calibration log before an EC `dry` or `clear` (nothing was sent to the circuit) |
 | 500 | `internal` | A calibration step stopped unexpectedly; check the calibration state |
@@ -423,7 +435,7 @@ their answers and serves them in the shape those sources use
 | `to` | now | RFC 3339 time |
 | `from` | `last` before `to` | RFC 3339 time; not together with `last` |
 | `last` | `24h` | As for [history](#history): `90m`, `24h`, `7d` |
-| `kinds` | every kind | Comma-separated: `light,pump`. A kind nobody has is not an error |
+| `kinds` | every kind | Comma-separated: `light,pump`. Empty is every kind. A kind nobody has is not an error |
 
 The span may be at most 400 days.
 
@@ -448,6 +460,9 @@ source gave none. Events are sorted by `start`, then `kind`. `kinds` lists
 the kinds the sources reported. `truncated` is `true` when a source dropped
 its oldest events to stay within its limit, or the box did (5000 a source).
 
+A stretch with no event means the source has nothing recorded for it, not
+that the light was off: sources only report what they were watching.
+
 With no sources configured, or none answering, the reply is still `200`,
 with no events: a chart without shading is still the chart. Why a source
 isn't answering is in [health](#health). An answer is reused for 60 seconds
@@ -456,6 +471,91 @@ so this endpoint can't be used to flood one. The sources' addresses and
 tokens are never in any reply.
 
 Errors: `400` (a span that can't be used, or longer than 400 days).
+
+## Settings
+
+The page may change three things: the box's name, how often it reads, and
+each probe's target range. Everything else is in the config file alone
+([ADR 0010](adr/0010-settings-from-the-page.md)). A change is kept in a file
+of the daemon's own and applies at once; see
+[Configuration](configuration.md#settings-changed-from-the-page).
+
+### `GET /api/settings`
+
+```json
+{
+  "version": "ceff8a0f84210447",
+  "name": "Lettuce tank",
+  "interval_s": 300,
+  "targets": {"ph": {"low": 5.5, "high": 6.5}, "ec": {"low": 1.0, "high": 2.0}, "water_temp": {"low": 18.0, "high": 24.0}},
+  "from_page": ["name", "interval_s"],
+  "file": {"name": null, "interval_s": 60, "targets": {"ph": {"low": 5.5, "high": 6.5}, "ec": {"low": 1.0, "high": 2.0}, "water_temp": {"low": 18.0, "high": 24.0}}},
+  "limits": {
+    "name_max_chars": 40, "interval_choices": [30, 60, 300, 900], "interval_min_s": 4,
+    "targets": {"ec": {"low": 0.0, "high": 200.0}, "ph": {"low": 0.0, "high": 14.0}, "water_temp": {"low": 0.0, "high": 50.0}}
+  },
+  "restart_pending": false,
+  "file_only": {
+    "path": "/etc/sensorsd/config.toml", "listen": "0.0.0.0:80",
+    "probes": [{"sensor": "ph", "address": 99}, {"sensor": "ec", "address": 100}],
+    "history": {"retention_days": 365},
+    "publishers": [{"name": "seedypod", "kind": "seedypod", "url": "http://seedypod.local:3000"}],
+    "events": [{"name": "seedypod", "url": "http://seedypod.local:3000", "kinds": null}]
+  }
+}
+```
+
+| Field | |
+|---|---|
+| `version` | Send it back with a save. It changes whenever the settings do, and when the config file is edited on disk |
+| `name`, `interval_s`, `targets` | As in effect now |
+| `from_page` | Which of them were changed from the page: `name`, `interval_s`, `targets.ph`, … The rest are the config file's |
+| `file` | What the config file says, which a setting goes back to when cleared |
+| `limits` | What a change is checked against. `interval_min_s` is the shortest interval a round of this box's probes fits in |
+| `restart_pending` | The config file was edited after the daemon read it; its changes wait for a restart |
+| `file_only` | Set in the config file and nowhere else. A publisher's or an event source's token is never here, or in any other reply |
+
+### `PUT /api/settings`
+
+The body is the `version` and the settings to change. A field left out is
+left alone; `null` puts one back to the config file's value. A target is
+sent whole, `low` and `high`. Any other field is `400 bad_request`.
+
+```json
+{"version": "ceff8a0f84210447", "interval_s": 300, "targets": {"ph": {"low": 5.8, "high": 6.2}}, "name": null}
+```
+
+| Setting | Valid |
+|---|---|
+| `name` | Not empty, at most 40 characters, no control characters |
+| `interval_s` | 30, 60, 300 or 900, and at least `interval_min_s` |
+| `targets.{sensor}` | `low` below `high`, both within the sensor's limits |
+
+The box checks the whole change, keeps it, puts it into effect and answers
+`200` with the settings as [`GET`](#get-apisettings) gives them. Otherwise
+nothing changes:
+
+- `409 stale`: the `version` is no longer current (another tab saved, or
+  the config file was edited). The reply carries the settings as they now
+  are under `settings`.
+- `422 invalid_settings`: `fields` maps each field that can't be used to a
+  sentence for the person: `name`, `interval_s`, `targets.ph.low`,
+  `targets.ph.high`, …
+
+```json
+{"error": "invalid_settings", "message": "Nothing was saved: some values can't be used.",
+ "fields": {"targets.ph.high": "The highest must be above the lowest."}}
+```
+
+A new interval takes over at once: the next round of readings is one new
+interval after the change, a reading counts as stale after three of the new
+intervals, and history replies list the change under `intervals`. Stored
+readings keep the spacing they were taken at. Targets change `target` and
+`position` in [readings](#get-apireadings), never what is stored or
+published.
+
+Errors: `400`, `403 cross_origin`, `409 stale`, `415`, `422
+invalid_settings`, `500 settings_failed`.
 
 ## Health
 

@@ -105,11 +105,11 @@ pub(super) async fn health(State(state): State<ApiState>) -> Json<Health> {
     Json(Health {
         status: if well { "ok" } else { "degraded" },
         version: env!("CARGO_PKG_VERSION"),
-        name: state.name.as_deref().map(str::to_owned),
+        name: state.settings.name(),
         now: state.now(),
         uptime_s: state.started.elapsed().as_secs(),
         clock_synchronized: state.clock_synchronized(),
-        interval_s: state.interval.as_secs(),
+        interval_s: state.settings.interval().get(),
         probes,
         history,
         publishers,

@@ -127,7 +127,7 @@ page working:
 | 7.4 | Charts: one layout, SVG and three.js renderers, bands, gaps, suspect points | ⛔ 7.2 | done 2026-12-18; lines are triangle strips, so no three.js addon is vendored; labels are HTML over the plot in both renderers; a doubted reading doesn't set the scale |
 | 7.5 | Calibration: a live reading once a second, the steady rule, the wizard, the record | ⛔ 7.1 | done 2026-12-18 on the fake bus; [ADR 0008](adr/0008-watching-a-probe.md); the thresholds are the doc's proposals and the wizard hasn't calibrated a real probe |
 | 7.6 | API view: endpoint list, status line, copy fallbacks | ∥ 7.5 | done 2026-12-18 |
-| 7.7 | Settings that can be changed from the page | ⛔ 7.3 | open |
+| 7.7 | Settings that can be changed from the page | ⛔ 7.3 | done 2026-12-18: name, interval and targets, kept in an overrides file and applied live; publishers and event sources stay file only; [ADR 0010](adr/0010-settings-from-the-page.md) |
 | 7.8 | Events from seedypod (light, pump) behind the charts | ⛔ 7.4 | done 2026-12-18 against a stand-in that speaks the contract; [ADR 0009](adr/0009-events-from-other-systems.md); not yet run against core |
 | 7.9 | A pass over both themes: contrast, keyboard, reduced motion | ⛔ all | open |
 

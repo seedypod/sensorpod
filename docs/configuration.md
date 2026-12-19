@@ -174,6 +174,30 @@ The ST7789 on SPI0. Wiring, and what's unverified, is in
 
 The display keys are validated whether or not `enabled` is true.
 
+## Settings changed from the page
+
+The page's Settings view can change three of the keys above: `name`,
+`interval_s` and the `[targets]` ranges
+([ADR 0010](adr/0010-settings-from-the-page.md)). It never writes the config
+file. A change is kept in `settings.toml` beside the history
+(`/var/lib/sensorsd/settings.toml`), which holds only what was changed, and
+applies at once.
+
+At start the config file is read first and `settings.toml` is laid over it:
+a value in `settings.toml` takes the place of the config file's. So an edit
+to `interval_s` in the config file has no effect while the page has set
+another interval; the page shows which settings were set from it, with a
+"Use the file's" link that removes the override. Deleting `settings.toml`
+(and restarting) returns the box to its config file. A value in it that no
+longer passes the checks above is ignored with a warning in the log; it
+can't stop the daemon from starting.
+
+From the page the interval is one of 30, 60, 300 or 900 seconds. Any valid
+value can still be set in the config file.
+
+Everything else, publishers and event sources included, is set in the
+config file only.
+
 ## Command line
 
 ```
@@ -203,6 +227,7 @@ finished and stored first.
 |---|---|
 | `/usr/local/bin/sensorsd` | The binary |
 | `/etc/sensorsd/config.toml` | The config; `0640 root:sensorsd`, because it holds the publisher's token |
+| `/var/lib/sensorsd/settings.toml` | What was changed from the page's Settings view: name, interval, targets. Absent until something is. No secrets |
 | `/var/lib/sensorsd/history.db` | The history, with SQLite's `-wal` and `-shm` files beside it. Its directory is the only place the service writes |
 | `/run/sensorsd/listen` | The address the API is bound to, such as `0.0.0.0:80`, written by the service for the [SSH login banner](login-banner.md#finding-sensorsd), which can't read the config. `0644`; kept while the service is stopped |
 | `/etc/profile.d/sensorsd-login.sh`, `/usr/local/share/sensorsd/` | The [SSH login banner](login-banner.md) |

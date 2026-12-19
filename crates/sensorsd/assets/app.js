@@ -5,7 +5,7 @@
 import { Chart, loadThree } from "./chart.js";
 import { $, el, icon, api, meta, fmt, ago, span, day, clock, why, TABS, LIMITS, state, on } from "./util.js";
 import { loadCalibration } from "./calibrate.js";
-import { showSettings } from "./settings.js";
+import { showSettings, buildSettings, leaveSettings } from "./settings.js";
 import { loadUpdate, updating, watching } from "./update.js";
 import { buildApi, showApi, fillApiSensors, tickApi } from "./api.js";
 
@@ -440,7 +440,13 @@ async function charts() {
 
 function showTab() {
   const asked = location.hash.slice(1).split("/")[0];
-  const tab = state.tab = TABS.includes(asked) ? asked : "readings";
+  const tab = TABS.includes(asked) ? asked : "readings";
+  // Leaving Settings with edits unsaved asks first; the address goes back until it is answered.
+  if (state.tab === "settings" && tab !== "settings" && !leaveSettings(location.hash)) {
+    history.replaceState(null, "", "#settings");
+    return;
+  }
+  state.tab = tab;
   for (const name of TABS) $("tab-" + name).hidden = name !== tab;
   for (const link of document.querySelectorAll("[data-tab]")) {
     if (link.dataset.tab === tab) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
@@ -458,6 +464,8 @@ function showTab() {
 async function go() {
   on("calibration", showReadings);
   on("recalibrated", loadReadings);
+  on("settings", loadReadings);
+  buildSettings();
   buildRanges();
   buildApi();
   $("host").textContent = location.host;

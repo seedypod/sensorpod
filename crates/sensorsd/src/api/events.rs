@@ -46,11 +46,15 @@ pub(super) async fn events(
             "the span is longer than {MAX_SPAN_DAYS} days; ask for less"
         )));
     }
-    let kinds: Option<Vec<String>> = params.kinds.map(|list| {
-        list.split(',')
-            .map(|kind| kind.trim().to_owned())
-            .filter(|kind| !kind.is_empty())
-            .collect()
-    });
+    // An empty `kinds=` is every kind, as leaving it out is.
+    let kinds: Option<Vec<String>> = params
+        .kinds
+        .map(|list| {
+            list.split(',')
+                .map(|kind| kind.trim().to_owned())
+                .filter(|kind| !kind.is_empty())
+                .collect::<Vec<_>>()
+        })
+        .filter(|kinds| !kinds.is_empty());
     Ok(Json(state.events.between(from, to, kinds.as_deref()).await))
 }

@@ -324,6 +324,51 @@ select, .field input {
 .about dt { font-size: 12px; color: var(--lp-fg-3); margin-bottom: 3px; }
 .about dd { font: 500 13px var(--font-mono); }
 
+/* ---- settings: the form and its save bar ------------------------------------------ */
+
+.setting { padding: 12px 0; border-top: 1px solid var(--lp-line-row); display: flex; flex-direction: column; gap: 6px; }
+.setting label, .setting-label { font-size: 13px; font-weight: 500; }
+.field-state { color: var(--lp-amber); font-weight: 400; }
+.setting input[type="text"] {
+  width: min(100%, 22rem); min-height: 44px; padding: 8px 12px; border: 1px solid var(--lp-line-2); border-radius: 8px;
+  background: var(--lp-ink-field); font: 400 14px var(--font-mono);
+}
+.setting.edited input[type="text"] { border-color: var(--lp-amber); box-shadow: 0 0 0 1px var(--lp-amber); }
+.setting.wrong input[type="text"] { border-color: var(--lp-red); box-shadow: 0 0 0 1px var(--lp-red); }
+.field-error { color: var(--lp-red); font-size: 12px; font-weight: 500; }
+.field-error:empty { display: none; }
+.choices { align-self: flex-start; padding: 3px; }
+.choices label { position: relative; display: inline-flex; font-weight: 400; }
+.choices input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.choices span { padding: 9px 14px; border-radius: 6px; color: var(--lp-fg-2); min-height: 38px; display: inline-flex; align-items: center; }
+.choices input:checked + span { background: var(--lp-ink-2); color: var(--lp-fg-1); }
+.choices input:focus-visible + span { outline: 2px solid var(--lp-fg-1); outline-offset: 2px; }
+.setting.edited .choices { border-color: var(--lp-amber); }
+.target { border: 0; border-top: 1px solid var(--lp-line-row); margin: 0; padding: 12px 0; min-width: 0; }
+.target legend { float: left; width: 100%; font-size: 13px; font-weight: 500; padding: 0; margin-bottom: 4px; }
+.target .pair { clear: both; display: flex; gap: 16px; flex-wrap: wrap; }
+.target .setting { border: 0; padding: 4px 0; }
+.target .setting input[type="text"] { width: 8rem; }
+.target .setting label { font-weight: 400; color: var(--lp-fg-2); font-size: 12px; }
+.origin { padding-bottom: 10px; }
+button.link { border: 0; background: none; padding: 0; color: var(--lp-link); text-decoration: underline; font-size: inherit; }
+.savebar {
+  position: fixed; left: 244px; right: 0; bottom: 0; z-index: 6; padding: 12px 40px calc(12px + env(safe-area-inset-bottom));
+  background: var(--status-warn-bg); border-top: 1px solid var(--status-warn-border);
+}
+.savebar-in { max-width: 760px; margin: 0 auto; display: flex; align-items: flex-end; gap: 12px 24px; flex-wrap: wrap; }
+.savebar-text { flex: 1; min-width: 220px; }
+.savebar h2 { font-size: 13px; font-weight: 600; }
+.savebar h2:empty { display: none; }
+.savebar ul { margin: 4px 0 0; padding: 0; list-style: none; font-size: 12px; color: var(--lp-fg-1); }
+.savebar p { font-size: 12px; margin-top: 4px; }
+.savebar p:empty { display: none; }
+.savebar .btn { min-height: 44px; }
+body.saving-bar main { padding-bottom: 180px; }
+.publishers td, .publishers th { white-space: normal; vertical-align: top; }
+.publishers .status { white-space: nowrap; }
+#leave-text { margin-top: 8px; color: var(--lp-fg-2); }
+
 /* ---- calibration: the record, and the wizard beside it ---------------------------- */
 
 .cal-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
@@ -452,6 +497,13 @@ dialog p.gap { margin: 10px 0; }
   .btn { min-height: 40px; }
   .chart { height: 200px; }
   .panel { padding: 6px 16px; }
+  .savebar { left: 0; bottom: calc(57px + env(safe-area-inset-bottom)); padding: 12px 16px; }
+  body.saving-bar main { padding-bottom: 260px; }
+  /* Each publisher is a stacked row. */
+  .publishers thead { display: none; }
+  .publishers tr { display: block; padding: 10px 0; border-bottom: 1px solid var(--lp-line-row); }
+  .publishers td, .publishers th { display: block; border: 0; padding: 2px 0; }
+  .publishers td[data-label]::before { content: attr(data-label) ": "; color: var(--lp-fg-3); font: 400 11px var(--font-sans); }
   /* The endpoints become chips that wrap. */
   .api-layout { grid-template-columns: minmax(0, 1fr); }
   .api-picks { flex-direction: row; flex-wrap: wrap; gap: 6px; }
@@ -468,6 +520,6 @@ dialog p.gap { margin: 10px 0; }
 }
 /* Still: no ring on a new reading, and the countdown bar moves in steps. */
 @media (prefers-reduced-motion: reduce) {
-  * { animation: none !important; transition: none !important; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
   .chart .ping { display: none; }
 }

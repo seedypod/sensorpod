@@ -65,11 +65,16 @@ pub fn spawn(
     latest: watch::Receiver<Latest>,
     history: History,
     publishers: PublisherSource,
+    interval: crate::settings::Interval,
 ) -> Option<JoinHandle<()>> {
     if !config.display.enabled {
         return None;
     }
-    start(config, latest, Sources::new(config, history, publishers))
+    start(
+        config,
+        latest,
+        Sources::new(config, history, publishers).following(interval),
+    )
 }
 
 #[cfg(feature = "hardware")]
@@ -92,17 +97,24 @@ fn start(_: &Config, _: watch::Receiver<Latest>, _: Sources) -> Option<JoinHandl
 /// What a frame is made from, besides the loop's latest round.
 pub struct Sources {
     sensors: Vec<SensorKind>,
-    interval: Duration,
+    /// As it is now: it can be changed from the page while the display runs.
+    interval: crate::settings::Interval,
     history: History,
     port: u16,
     publishers: PublisherSource,
 }
 
 impl Sources {
+    /// Follow the reading interval as the daemon's settings have it.
+    pub fn following(mut self, interval: crate::settings::Interval) -> Self {
+        self.interval = interval;
+        self
+    }
+
     pub fn new(config: &Config, history: History, publishers: PublisherSource) -> Self {
         Self {
             sensors: config.probes.iter().map(|p| p.sensor).collect(),
-            interval: config.interval(),
+            interval: config.interval_s.into(),
             history,
             port: config.api.listen.port(),
             publishers,
@@ -128,7 +140,7 @@ impl Sources {
                     }
                 };
                 let calibrated = calibrated.get(&sensor).copied();
-                ProbeView::build(sensor, latest, now, self.interval, trend, calibrated)
+                ProbeView::build(sensor, latest, now, self.interval.duration(), trend, calibrated)
             })
             .collect();
         View {
@@ -510,7 +522,7 @@ mod tests {
         let config: Config = TWO_PROBES.parse().unwrap();
         let (_tx, rx) = watch::channel(Latest::default());
         let history = History::open_in_memory(NEVER).unwrap();
-        assert!(spawn(&config, rx, history, unreported(&config.publishers)).is_none());
+        assert!(spawn(&config, rx, history, unreported(&config.publishers), 60.into()).is_none());
     }
 
     #[cfg(not(feature = "hardware"))]
@@ -521,7 +533,7 @@ mod tests {
             .unwrap();
         let (_tx, rx) = watch::channel(Latest::default());
         let history = History::open_in_memory(NEVER).unwrap();
-        assert!(spawn(&config, rx, history, unreported(&config.publishers)).is_none());
+        assert!(spawn(&config, rx, history, unreported(&config.publishers), 60.into()).is_none());
     }
 
     #[test]

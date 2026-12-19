@@ -51,6 +51,9 @@ pub struct Config {
     pub display: DisplayConfig,
     #[serde(default)]
     pub update: UpdateConfig,
+    /// The file this was loaded from; `None` for a config parsed from text.
+    #[serde(skip)]
+    pub origin: Option<crate::settings::Origin>,
 }
 
 /// A system that knows what happened around the tank and serves it as
@@ -71,7 +74,7 @@ pub struct EventSourceConfig {
 /// The range each probe's reading should sit in. A target changes what the
 /// page says about a reading and the band on its chart, never what is
 /// recorded or published.
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Targets {
     pub ph: Target,
@@ -451,7 +454,12 @@ impl Config {
             path: path.to_owned(),
             source,
         })?;
-        text.parse()
+        let mut config: Config = text.parse()?;
+        config.origin = Some(crate::settings::Origin {
+            path: path.to_owned(),
+            digest: crate::settings::digest(text.as_bytes()),
+        });
+        Ok(config)
     }
 
     pub fn interval(&self) -> Duration {
