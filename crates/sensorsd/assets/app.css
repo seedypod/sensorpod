@@ -195,6 +195,9 @@ noscript .notice { display: block; max-width: 1100px; margin: 0 auto 16px; }
 .v-warn .verdict-icon { background: var(--status-warn-bg); border-color: var(--status-warn-border); color: var(--lp-amber); }
 .v-bad .verdict-icon { background: var(--status-danger-bg); border-color: var(--status-danger-border); color: var(--lp-red); }
 .verdict .sub a { white-space: nowrap; }
+/* A figure in the verdict's sentence, set apart so the numbers can be found at a glance. */
+.figure { padding: 1px 6px; border: 1px solid var(--lp-line-1); border-radius: 6px; background: var(--lp-ink-glance); color: var(--lp-fg-1); white-space: nowrap; font-size: .92em; }
+.figure.off { border-color: var(--status-warn-border); background: var(--status-warn-bg); }
 .next { display: flex; align-items: center; gap: 12px; font-size: 11px; color: var(--lp-fg-3); margin-top: -8px; }
 .next-bar { flex: none; width: 72px; height: 3px; border-radius: 2px; background: var(--lp-line-2); overflow: hidden; position: relative; }
 .next-bar::after {

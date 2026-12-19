@@ -57,13 +57,18 @@ const CHIP = {
 
 const range2 = (t) => String(t.low) + " to " + String(t.high);
 const valued = (r) => fmt(r.sensor, r.value) + (r.sensor === "ph" ? "" : " " + r.unit);
+// A figure inside the verdict's sentence, set apart as a chip: marked here, drawn by `chips`.
+// `off` is for a value outside its target.
+const chip = (text, off) => (off ? "\u0002" : "\u0001") + text + "\u0003";
+const chips = (text) => text.split(/([\u0001\u0002][^\u0003]*\u0003)/).map((part) =>
+  (part[0] === "\u0001" || part[0] === "\u0002" ? el("span", { class: "figure mono" + (part[0] === "\u0002" ? " off" : ""), text: part.slice(1, -1) }) : part));
 
 // What a probe that isn't the headline gets said about it.
 function aside(r, s) {
   const m = meta(r.sensor);
   return {
-    good: m.short + " is " + valued(r) + ", inside its target",
-    off: m.short + " is " + r.position + " target at " + valued(r),
+    good: m.short + " is " + chip(valued(r)) + ", inside its target",
+    off: m.short + " is " + r.position + " target at " + chip(valued(r), true),
     suspect: "the " + m.short + " reading is doubted",
     uncal: "the " + m.probe.toLowerCase() + " isn't calibrated",
     stale: "the " + m.short + " reading is stale",
@@ -100,7 +105,7 @@ function verdict() {
       : meta(hit[0].r.sensor).short + " is " + hit[0].r.position + " target"),
       (hit) => hit.map(({ r }) => {
         const c = state.cards[r.sensor], trend = c && trendOf(c);
-        return sentence((hit.length > 1 ? meta(r.sensor).short + " is " : "It is ") + valued(r) + " against a target of " + range2(r.target) + (trend ? ", " + trend.words.toLowerCase() : ""));
+        return sentence((hit.length > 1 ? meta(r.sensor).short + " is " : "It is ") + chip(valued(r), true) + " against a target of " + chip(range2(r.target)) + (trend ? ", " + trend.words.toLowerCase() : ""));
       }).join(" ")],
   ];
   for (const [rule, tone, sign, title, more, calibrate] of rules) {
@@ -111,7 +116,7 @@ function verdict() {
   }
   if (all.every((one) => one.s === "waiting")) return { tone: "quiet", icon: "waiting", title: "Waiting for the first reading", more: "" };
   return { tone: "good", icon: "check", title: "The water is fine",
-    more: all.filter((one) => one.s === "good").map(({ r }) => meta(r.sensor).short + " " + valued(r)).join(" · ") + (all.length > 1 ? ", all inside target." : ", inside its target.") };
+    more: all.filter((one) => one.s === "good").map(({ r }) => meta(r.sensor).short + " " + chip(valued(r))).join(" · ") + (all.length > 1 ? ", all inside target." : ", inside its target.") };
 }
 
 // Rewritten only when it changes, so a screen reader hears a change once and not every minute.
@@ -122,7 +127,7 @@ function showVerdict() {
     box.className = "verdict v-" + v.tone;
     $("verdict-icon").replaceChildren(icon(v.icon));
   }
-  once($("verdict-more"), v.more + (v.calibrate ? "+" : ""), () => [v.more, ...(v.calibrate ? [" ", el("a", { href: "#calibration", text: "Calibrate" })] : [])]);
+  once($("verdict-more"), v.more + (v.calibrate ? "+" : ""), () => [...chips(v.more), ...(v.calibrate ? [" ", el("a", { href: "#calibration", text: "Calibrate" })] : [])]);
 }
 
 // ---- trend ---------------------------------------------------------------------
