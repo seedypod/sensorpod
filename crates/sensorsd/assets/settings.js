@@ -3,8 +3,9 @@
 // config file alone decides. Edits are held in the page and marked on their
 // field; one bar lists them, and nothing reaches the box until Save.
 
-import { $, el, api, meta, fmt, span, bytes, moment, state, rowline, panel, flag, emit } from "./util.js";
+import { $, el, api, meta, fmt, span, bytes, moment, state, rowline, panel, flag, emit, on } from "./util.js";
 import { softwarePanel } from "./update.js";
+import { backupPanel, buildBackup } from "./backup.js";
 
 // What the box says its settings are, and what has been typed over them:
 // { name, interval_s, "targets.ph.low", … } holding only the fields that differ.
@@ -186,6 +187,15 @@ export function buildSettings() {
   $("leave-stay").addEventListener("click", () => $("leave").close());
   $("leave-go").addEventListener("click", () => { $("leave").close(); discard(); location.hash = wanted; });
   window.addEventListener("beforeunload", (event) => { if (settingsDirty()) { event.preventDefault(); event.returnValue = ""; } });
+  buildBackup();
+  // Restored settings take the place of whatever was being typed over the old ones.
+  on("restored", (parts) => {
+    if (!parts.includes("settings")) return;
+    form.edits = {}; form.errors = {}; form.said = "";
+    form.view = null;
+    loadSettings();
+    emit("settings");
+  });
 }
 
 export async function loadSettings() {
@@ -273,7 +283,7 @@ function showStatus() {
       flag(s.state === "failing" ? "warn" : s.state === "idle" ? "off" : "", s.state === "failing" ? "Not answering" : s.state === "idle" ? "Idle" : "Answering"), fileOnly())));
   const config = el("p", { class: "hint" }, "Everything marked ", el("span", { class: "pill", text: "file only" }), " is in ",
     el("code", { class: "mono", text: only.path || "the config file" }), " on the box, read when sensorsd starts. What this page changes (apart from installing an update) is kept in a file of its own beside the history, and applies at once.");
-  $("settings-status").replaceChildren(box, softwarePanel(), probes, history, publishers, sources, config);
+  $("settings-status").replaceChildren(box, softwarePanel(), backupPanel(), probes, history, publishers, sources, config);
 }
 
 // Called whenever the box's health has been read again.
