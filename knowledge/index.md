@@ -2,7 +2,7 @@
 okf_version: "0.2"
 ---
 
-# seedypod sensors knowledge
+# sensorpod knowledge
 
 Evidence that isn't code: probe and circuit specifications, calibration
 values, and later measurements from the box. All concepts are agent-authored

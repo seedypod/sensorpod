@@ -50,7 +50,7 @@ SMA connectors.
 
 The Context says the i3 InterLink "carries three isolated EZO slots". By
 Atlas's datasheet and product page it carries **two isolated slots and one
-non-isolated** ([i3 InterLink and isolation](https://github.com/seedypod/sensors/blob/dev/knowledge/hardware/i3-interlink.md)).
+non-isolated** ([i3 InterLink and isolation](https://github.com/seedypod/sensorpod/blob/dev/knowledge/hardware/i3-interlink.md)).
 The decision stands: EZO-pH and EZO-EC take the isolated pair, which is what
 keeps the EC circuit's current out of the pH reading, and the third slot was
 only ever kept for an EZO-RTD, which Atlas lists among the circuits that

@@ -9,7 +9,7 @@ sources: [{"resource": "https://files.atlas-scientific.com/EC_EZO_Datasheet.pdf"
 
 # EC calibration protocol
 
-For the EZO-EC circuit (I²C address 100, 0x64) with the K 1.0 probe (ENV-40-EC-K1.0) and the ASEC-K1.0 set in the [BOM](https://github.com/seedypod/sensors/blob/dev/docs/hardware/bom.md): two 20 ml pouches each of 12,880 µS/cm and 80,000 µS/cm. Those are the two values Atlas recommends for a K 1.0 probe. Framing, response codes and delays shared by all EZO circuits are in [EZO I²C protocol](../hardware/ezo-i2c-protocol.md). Nothing here has been checked on our hardware yet.
+For the EZO-EC circuit (I²C address 100, 0x64) with the K 1.0 probe (ENV-40-EC-K1.0) and the ASEC-K1.0 set in the [BOM](https://github.com/seedypod/sensorpod/blob/dev/docs/hardware/bom.md): two 20 ml pouches each of 12,880 µS/cm and 80,000 µS/cm. Those are the two values Atlas recommends for a K 1.0 probe. Framing, response codes and delays shared by all EZO circuits are in [EZO I²C protocol](../hardware/ezo-i2c-protocol.md). Nothing here has been checked on our hardware yet.
 
 ## Order
 

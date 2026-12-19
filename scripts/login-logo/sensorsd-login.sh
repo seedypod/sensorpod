@@ -1,4 +1,4 @@
-# seedypod sensors login logo. Written by scripts/install; every login shell sources it,
+# sensorpod login logo. Written by scripts/install; every login shell sources it,
 # sh included, so keep it POSIX and quiet. Only an interactive shell on a terminal
 # gets past the first lines: ssh host cmd, scp, sftp, rsync, cron and systemd
 # aren't login shells or have no terminal, and don't start anything here.

@@ -4,14 +4,14 @@ title: "Configuration"
 description: "Every key of sensorsd's TOML config with its type, default, valid range and effect, plus the command-line flags and the paths the daemon uses on the Pi."
 status: "draft"
 generated: {"by": "claude/fable-5.2", "at": "2026-12-18T16:00:00+00:00"}
-sources: [{"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/config.rs", "title": "crates/sensorsd/src/config.rs: the config's types, defaults and validation"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/main.rs", "title": "crates/sensorsd/src/main.rs: command-line flags and logging"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/packaging/config.example.toml", "title": "packaging/config.example.toml: the config the installer writes"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/packaging/sensorsd.service", "title": "packaging/sensorsd.service: the systemd unit"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/scripts/install", "title": "scripts/install: paths, user and groups"}, {"resource": "./hardware/display.md", "title": "Display wiring"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/packaging/sensorsd-update", "title": "packaging/sensorsd-update: the update helper and its paths"}, {"resource": "./adr/0011-self-update.md", "title": "ADR 0011: Self-update from the local page"}]
+sources: [{"resource": "https://github.com/seedypod/sensorpod/blob/dev/crates/sensorsd/src/config.rs", "title": "crates/sensorsd/src/config.rs: the config's types, defaults and validation"}, {"resource": "https://github.com/seedypod/sensorpod/blob/dev/crates/sensorsd/src/main.rs", "title": "crates/sensorsd/src/main.rs: command-line flags and logging"}, {"resource": "https://github.com/seedypod/sensorpod/blob/dev/packaging/config.example.toml", "title": "packaging/config.example.toml: the config the installer writes"}, {"resource": "https://github.com/seedypod/sensorpod/blob/dev/packaging/sensorsd.service", "title": "packaging/sensorsd.service: the systemd unit"}, {"resource": "https://github.com/seedypod/sensorpod/blob/dev/scripts/install", "title": "scripts/install: paths, user and groups"}, {"resource": "./hardware/display.md", "title": "Display wiring"}, {"resource": "https://github.com/seedypod/sensorpod/blob/dev/packaging/sensorsd-update", "title": "packaging/sensorsd-update: the update helper and its paths"}, {"resource": "./adr/0011-self-update.md", "title": "ADR 0011: Self-update from the local page"}]
 ---
 
 # Configuration
 
 `sensorsd` reads one TOML file, `/etc/sensorsd/config.toml` unless
 `--config` says otherwise. The installer writes it once from
-[`packaging/config.example.toml`](https://github.com/seedypod/sensors/blob/dev/packaging/config.example.toml)
+[`packaging/config.example.toml`](https://github.com/seedypod/sensorpod/blob/dev/packaging/config.example.toml)
 and never overwrites it.
 
 The file is checked whole when it's loaded. Every problem is reported at
@@ -33,7 +33,7 @@ sudo systemctl start sensorsd
 
 | Key | Type | Default | Valid | |
 |---|---|---|---|---|
-| `name` | string | none | not empty, at most 40 characters | What you call this box. Shown on the page beside "Water sensors"; the hostname stands in when there is none |
+| `name` | string | none | not empty, at most 40 characters | What you call this box. Shown on the page beside "sensorpod"; the hostname stands in when there is none |
 | `interval_s` | integer | `60` | at least one round's worst case: 4 for pH and EC, 7 with an RTD as well | Seconds between rounds of readings |
 | `usage` | string | `"hydroponics"` | `"hydroponics"` or `"other"` | What the probes sit in. In a hydroponic tank a sudden fall in conductivity is read as a top-off ([ADR 0015](adr/0015-top-offs.md)); with `"other"` the box draws no conclusions from a change |
 

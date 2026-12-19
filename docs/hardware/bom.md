@@ -28,7 +28,7 @@ ordering again.
 
 Both probes end in SMA plugs, which fit the shield's jacks directly. pH and EC
 go in the shield's two isolated slots
-([i3 InterLink and isolation](https://github.com/seedypod/sensors/blob/dev/knowledge/hardware/i3-interlink.md)). The K 10
+([i3 InterLink and isolation](https://github.com/seedypod/sensorpod/blob/dev/knowledge/hardware/i3-interlink.md)). The K 10
 calibration set is for K 10 probes; don't use it with the K 1.0.
 
 ## Pi and power (Adafruit)

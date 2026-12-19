@@ -59,7 +59,7 @@ const STEADY: [(SensorKind, f64); 3] = [
     (SensorKind::WaterTemp, 0.5),
 ];
 /// The name a box without one goes by in a message.
-const UNNAMED: &str = "Water sensors";
+const UNNAMED: &str = "sensorpod";
 const FILE_NAME: &str = "notify.toml";
 
 /// Where messages go: the kind of webhook, its address, and when the daily summary is sent.

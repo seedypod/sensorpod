@@ -4,7 +4,7 @@ title: "SSH login banner"
 description: "The logo and live facts an interactive SSH login to the box opens with: what each line means, where the files live, how the banner finds sensorsd, what it costs a login, how to turn it off, and how to regenerate the logo from an SVG."
 status: "draft"
 generated: {"by": "claude/fable-5.2", "at": "2026-12-18T21:30:00+00:00"}
-sources: [{"resource": "https://github.com/seedypod/sensors/blob/dev/scripts/login-logo/login-logo", "title": "scripts/login-logo/login-logo: the logo, the layout and the terminal fallbacks"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/scripts/login-logo/login-stats", "title": "scripts/login-logo/login-stats: the facts and their states"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/scripts/login-logo/sensorsd-login.sh", "title": "scripts/login-logo/sensorsd-login.sh: the /etc/profile.d hook and its guards"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/scripts/login-logo/generate.py", "title": "scripts/login-logo/generate.py: the frame generator"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/login.rs", "title": "crates/sensorsd/src/api/login.rs: the login summary"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/tests/login/test_login.py", "title": "tests/login/test_login.py: the behaviour the tests pin"}, {"resource": "https://github.com/seedypod/core/blob/dev/docs/INSTALLATION.md", "title": "seedypod/core installation guide: the tower's login screen this follows"}]
+sources: [{"resource": "https://github.com/seedypod/sensorpod/blob/dev/scripts/login-logo/login-logo", "title": "scripts/login-logo/login-logo: the logo, the layout and the terminal fallbacks"}, {"resource": "https://github.com/seedypod/sensorpod/blob/dev/scripts/login-logo/login-stats", "title": "scripts/login-logo/login-stats: the facts and their states"}, {"resource": "https://github.com/seedypod/sensorpod/blob/dev/scripts/login-logo/sensorsd-login.sh", "title": "scripts/login-logo/sensorsd-login.sh: the /etc/profile.d hook and its guards"}, {"resource": "https://github.com/seedypod/sensorpod/blob/dev/scripts/login-logo/generate.py", "title": "scripts/login-logo/generate.py: the frame generator"}, {"resource": "https://github.com/seedypod/sensorpod/blob/dev/crates/sensorsd/src/api/login.rs", "title": "crates/sensorsd/src/api/login.rs: the login summary"}, {"resource": "https://github.com/seedypod/sensorpod/blob/dev/tests/login/test_login.py", "title": "tests/login/test_login.py: the behaviour the tests pin"}, {"resource": "https://github.com/seedypod/core/blob/dev/docs/INSTALLATION.md", "title": "seedypod/core installation guide: the tower's login screen this follows"}]
 ---
 
 # SSH login banner
@@ -16,7 +16,7 @@ opens with. The scripts are ported from core's `scripts/login-logo`; what
 differs is the facts and where they come from.
 
 ```text
-      ▄▄████████████████████████▄▄       Water sensors
+      ▄▄████████████████████████▄▄       sensorpod
     ▄██████████████████████████████▄     0.1.0
    ██████████████████████████████████    http://sensors.local
   ████████████████▀  ▀████████████████
@@ -56,7 +56,7 @@ To turn it off for a login, `touch ~/.hushlogin`. For every login, set
 |---|---|
 | Truecolor (`COLORTERM=truecolor`, a `TERM` such as `xterm-kitty`, `xterm-ghostty`, `alacritty`, or iTerm2's forwarded `LC_TERMINAL`), at least 20 rows and wide enough for the address beside the logo | The logo fills in over 0.4 s, then the facts. Any key skips to the end |
 | 256 colours (`TERM=*256color*`), same size | The still logo and the facts, with no animation |
-| Narrower or shorter, `NO_COLOR` set, `TERM=dumb`, `linux` or unset, or a locale that isn't UTF-8 | Plain lines: `Water sensors 0.1.0  http://sensors.local`, then one line per fact. No escape sequences; ASCII only outside UTF-8 |
+| Narrower or shorter, `NO_COLOR` set, `TERM=dumb`, `linux` or unset, or a locale that isn't UTF-8 | Plain lines: `sensorpod 0.1.0  http://sensors.local`, then one line per fact. No escape sequences; ASCII only outside UTF-8 |
 
 SSH passes `TERM` and little else, so most truecolor terminals arrive as
 `xterm-256color` and get the still logo. The terminal is never asked what it

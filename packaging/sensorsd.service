@@ -1,6 +1,6 @@
 [Unit]
-Description=seedypod sensors: pH and EC monitor
-Documentation=https://github.com/seedypod/sensors
+Description=sensorpod: pH and EC monitor
+Documentation=https://github.com/seedypod/sensorpod
 # No network-online.target: the box reads and keeps history with no network.
 
 [Service]

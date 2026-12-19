@@ -611,7 +611,7 @@ function showTab() {
   for (const link of document.querySelectorAll("[data-tab]")) {
     if (link.dataset.tab === tab) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
   }
-  document.title = (tab === "readings" ? "" : $(tab === "calibration" ? "cal-title" : tab + "-title").textContent + " · ") + "Water sensors";
+  document.title = (tab === "readings" ? "" : $(tab === "calibration" ? "cal-title" : tab + "-title").textContent + " · ") + "sensorpod";
   if (tab === "readings") charts().then(() => Object.values(state.cards).forEach((c) => c.chart.draw()));
   if (!state.online) return;
   if (tab === "calibration") loadCalibration();

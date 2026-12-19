@@ -9,7 +9,7 @@
 #        sensorsd-update --rollback    put the previous build back (for an owner on SSH)
 #        sensorsd-update --status      print the last run's status
 #
-# It installs one thing: the build GitHub holds for seedypod/sensors on the channel named in
+# It installs one thing: the build GitHub holds for seedypod/sensorpod on the channel named in
 # /etc/sensorsd/config.toml. A request is a file's name and nothing else: its contents are never
 # read, and nothing from the network is used as a command or a path. It downloads over HTTPS,
 # checks every file against the release's manifest, keeps the previous binary and unit, swaps,
@@ -18,7 +18,7 @@
 set -euo pipefail
 umask 022
 
-REPO_URL="https://github.com/seedypod/sensors"
+REPO_URL="https://github.com/seedypod/sensorpod"
 BIN_ASSET="sensorsd-aarch64-unknown-linux-gnu"
 MANIFEST="sensorsd-manifest.txt"
 SELF_ASSET="sensorsd-update"
