@@ -171,6 +171,14 @@ cell, with colours within a shade (librsvg's antialiasing varies by version).
 The animation is short on purpose, 0.4 s against the tower's 1.35 s, and isn't
 drawn for the artwork as the tower's is; this logo may deserve its own.
 
+`generate.py` also writes the still logo, in 256 colours, into `scripts/install`
+between its logo markers: the installer draws it at the top of a run, with what
+it is installing beside it, and colours its steps. It runs before anything is
+unpacked, so it carries its own copy; commit `scripts/install` with the logo
+too. Off a terminal (a log, `tee`, the update helper's journal), with
+`NO_COLOR` set or with `TERM=dumb`, the installer prints plain lines and no
+logo.
+
 The name beside the logo is `WORD` in `generate.py`, and the same words in
 `login-logo`'s plain line. On the page the name is the logo's own wordmark,
 an outlined path in `index.html` that takes the text colour of either theme.

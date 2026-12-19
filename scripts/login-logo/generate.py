@@ -5,10 +5,14 @@ it. Output is deterministic: same artwork and rasteriser, same bytes.
     scripts/login-logo/generate.py              # from the page's logo, crates/sensorsd/assets/logo.png
     scripts/login-logo/generate.py <logo.svg>   # from an 8-bit RGBA PNG, or any SVG
     scripts/login-logo/generate.py --print      # to stdout, logo.frames untouched
+    scripts/login-logo/generate.py --print-installer   # the installer's block, to stdout
 
 An SVG is drawn by rsvg-convert (apt install librsvg2-bin, brew install librsvg).
 The artwork is trimmed to what it draws and scaled to ROWS terminal rows; nothing
 else here knows what it is a picture of.
+
+It also writes the still logo into scripts/install, between its logo markers:
+the installer runs before anything is unpacked, so it carries its own copy.
 
 logo.frames has one record per line, each a run of raw terminal bytes that
 starts and ends at the logo's top-left corner:
@@ -27,6 +31,8 @@ HERE = Path(__file__).resolve().parent
 # The page's logo slot: one file is the logo everywhere.
 ART = HERE.parents[1] / "crates" / "sensorsd" / "assets" / "logo.png"
 OUT = HERE / "logo.frames"
+INSTALLER = HERE.parent / "install"
+INSTALLER_MARKS = ("# >>> logo: scripts/login-logo/generate.py writes this block\n", "# <<< logo\n")
 
 # Two pixels per cell, so a pixel is square. The login screen lists the box's
 # facts under the word: 18 rows hold the fourteen it usually has.
@@ -38,6 +44,8 @@ OVERSAMPLE = 16
 INDENT = 2
 GAP = 3
 TEXT_ROW = 0
+# The installer prints one line under the word, so there the pair sits midway.
+INSTALLER_TEXT_ROW = ROWS // 2 - 1
 WORD = "Water sensors"
 
 # The mark fills from the bottom like a tank, a sheen crosses it, and the word
@@ -211,7 +219,7 @@ def word_colours(f):
     return colours
 
 
-def to_cells(width, pixels, word):
+def to_cells(width, pixels, word, text_row=TEXT_ROW):
     """Folds half-block pixels and the word into one grid of terminal cells."""
     text_col = INDENT + width + GAP
     grid = [[{"ch": " ", "fg": None, "bg": None, "bold": False} for _ in range(text_col + len(WORD))] for _ in range(ROWS)]
@@ -231,7 +239,7 @@ def to_cells(width, pixels, word):
                 cell.update(ch="▄", fg=bottom)
     for i, fg in enumerate(word):
         if fg and WORD[i] != " ":
-            grid[TEXT_ROW][text_col + i].update(ch=WORD[i], fg=fg, bold=True)
+            grid[text_row][text_col + i].update(ch=WORD[i], fg=fg, bold=True)
     return grid
 
 
@@ -293,6 +301,53 @@ def encode(grid, prev, colour):
     return "".join(out)
 
 
+def encode_row(cells, colour):
+    """One row as printf %b text, so the installer stays readable ASCII but for the blocks."""
+    while cells and cells[-1]["ch"] == " " and not cells[-1]["bg"]:
+        cells = cells[:-1]
+    out = []
+    pen = (None, None, False)
+    for cell in cells:
+        fg, bg, bold, ch = cell["fg"] and colour(cell["fg"]), cell["bg"] and colour(cell["bg"]), cell["bold"], cell["ch"]
+        sgr = []
+        if bold != pen[2]:
+            sgr.append("1" if bold else "22")
+        if fg != pen[0] and ch != " ":
+            sgr.append(f"38;{fg}" if fg else "39")
+        if bg != pen[1]:
+            sgr.append(f"48;{bg}" if bg else "49")
+        if sgr:
+            out.append(f"\\e[{';'.join(sgr)}m")
+        pen = (pen[0] if ch == " " else fg, bg, bold)
+        out.append(ch)
+    if pen != (None, None, False):
+        out.append("\\e[0m")
+    return "".join(out)
+
+
+def installer_block(art=ART):
+    """The final frame for scripts/install. 256 colours: an installer can't ask
+    the terminal what it shows, and every terminal that has colour has these."""
+    width, pixels = sample(rasterise(art))
+    grid = to_cells(width, pixels, word_colours(FRAMES + 16), INSTALLER_TEXT_ROW)
+    text_col = INDENT + width + GAP
+    return "\n".join([
+        f"UI_LOGO_COLS={text_col + len(WORD)}",
+        f"UI_LOGO_COL={text_col}",
+        f"UI_LOGO_ROW={INSTALLER_TEXT_ROW}",
+        "UI_LOGO=(",
+        *(f"'{encode_row(row, palette256)}'" for row in grid),
+        ")",
+    ]) + "\n"
+
+
+def with_block(script, block):
+    start, end = INSTALLER_MARKS
+    if script.count(start) != 1 or script.count(end) != 1:
+        raise SystemExit("scripts/install has lost its logo markers")
+    return script[:script.index(start) + len(start)] + block + script[script.index(end):]
+
+
 def generate(art=ART):
     width, pixels = sample(rasterise(art))
     final = to_cells(width, pixels, word_colours(FRAMES + 16))
@@ -310,10 +365,14 @@ def generate(art=ART):
 
 
 if __name__ == "__main__":
-    args = [a for a in sys.argv[1:] if a != "--print"]
+    args = [a for a in sys.argv[1:] if not a.startswith("--print")]
+    if "--print-installer" in sys.argv[1:]:
+        sys.stdout.buffer.write(installer_block(args[0] if args else ART).encode("utf-8"))
+        sys.exit()
     data = generate(args[0] if args else ART)
     if "--print" in sys.argv[1:]:
         sys.stdout.buffer.write(data.encode("utf-8"))
     else:
+        INSTALLER.write_text(with_block(INSTALLER.read_text(), installer_block(args[0] if args else ART)))
         OUT.write_bytes(data.encode("utf-8"))
         print(f"logo.frames: {FRAMES} frames, {len(data)} characters")

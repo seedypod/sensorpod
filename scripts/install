@@ -45,10 +45,75 @@ STAMPED_VERSION=""
 # And on the dev build's copy, so that copy installs the dev build and follows that channel.
 STAMPED_CHANNEL=""
 
-step() { printf '→ %s\n' "$*"; }
-ok() { printf '✓ %s\n' "$*"; }
-warn() { printf '⚠ %s\n' "$*" >&2; }
-die() { printf '✗ %s\n' "$*" >&2; exit 1; }
+# ---- output --------------------------------------------------------------------
+# Colour only on a terminal, which curl | sudo bash still writes to. A log, tee or the
+# update helper's journal gets plain text, as do NO_COLOR and TERM=dumb. SENSORSD_COLOR=always
+# or never overrides all of that, for tests. Each stream is decided on its own.
+ui_colour() {
+  case "${SENSORSD_COLOR:-}" in always) return 0 ;; never) return 1 ;; esac
+  [ -t "$1" ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]
+}
+UI_OK="" UI_STEP="" UI_DIM="" UI_BOLD="" UI_OFF="" UI_WARN="" UI_ERR="" UI_EOFF=""
+if ui_colour 1; then UI_OK=$'\e[32m' UI_STEP=$'\e[36m' UI_DIM=$'\e[2m' UI_BOLD=$'\e[1m' UI_OFF=$'\e[0m'; fi
+if ui_colour 2; then UI_WARN=$'\e[33m' UI_ERR=$'\e[31m' UI_EOFF=$'\e[0m'; fi
+step() { printf '%s→%s %s\n' "$UI_STEP" "$UI_OFF" "$*"; }
+ok() { printf '%s✓%s %s\n' "$UI_OK" "$UI_OFF" "$*"; }
+# The line a run ends on.
+success() { printf '%s✓%s %s%s%s\n' "$UI_OK" "$UI_OFF" "$UI_BOLD" "$*" "$UI_OFF"; }
+note() { printf '%s%s%s\n' "$UI_DIM" "$*" "$UI_OFF"; }
+warn() { printf '%s⚠ %s%s\n' "$UI_WARN" "$*" "$UI_EOFF" >&2; }
+die() { printf '%s✗ %s%s\n' "$UI_ERR" "$*" "$UI_EOFF" >&2; exit 1; }
+
+# The SSH login screen's logo, with $1 beside it, or under it in a narrower window.
+# Nothing at all off a terminal. One line where the blocks can't show: no colour, no
+# UTF-8, or a window narrower than the logo.
+banner() {
+  [ -t 1 ] || [ "${SENSORSD_COLOR:-}" = always ] || return 0
+  local cols i beside=1
+  # Asked of the terminal itself: inside $( ) stdout is a pipe, and under curl | bash so is stdin.
+  cols="$( (stty size </dev/tty) 2>/dev/null || true)"
+  cols="${cols#* }"
+  cols="${cols:-80}"
+  case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in *[Uu][Tt][Ff]-8*|*[Uu][Tt][Ff]8*) ;; *) cols=0 ;; esac
+  if [ -z "$UI_OFF" ] || [ "$cols" -lt "$UI_LOGO_COLS" ]; then
+    printf '%sWater sensors %s%s\n\n' "$UI_BOLD" "$1" "$UI_OFF"
+    return 0
+  fi
+  [ "$cols" -gt $((UI_LOGO_COL + ${#1})) ] || beside=0
+  printf '\n'
+  for i in "${!UI_LOGO[@]}"; do
+    printf '%b' "${UI_LOGO[i]}"
+    if [ "$beside" = 1 ] && [ "$i" -eq $((UI_LOGO_ROW + 1)) ]; then printf '\r\e[%dC%s%s%s' "$UI_LOGO_COL" "$UI_DIM" "$1" "$UI_OFF"; fi
+    printf '\n'
+  done
+  [ "$beside" = 1 ] || printf '  %s%s%s\n' "$UI_DIM" "$1" "$UI_OFF"
+  printf '\n'
+}
+# >>> logo: scripts/login-logo/generate.py writes this block
+UI_LOGO_COLS=45
+UI_LOGO_COL=32
+UI_LOGO_ROW=8
+UI_LOGO=(
+'      \e[38;5;112;48;5;112m▀▀▀▀▀\e[49m▄▄     ▄▄\e[48;5;112m▀▀▀▀\e[48;5;76m▀\e[0m'
+'      \e[38;5;76;48;5;76m▀▀▀▀▀▀▀▀\e[49m   \e[48;5;76m▀▀▀▀▀▀▀\e[49m▀\e[0m'
+'       \e[38;5;70m▀\e[38;5;76;48;5;34m▀\e[38;5;70m▀▀\e[38;5;76m▀\e[38;5;70m▀▀▀\e[38;5;34;49m▄\e[38;5;70;48;5;34m▀▀▀▀▀▀▀\e[49m▀\e[0m'
+'          \e[38;5;34m▀▀\e[48;5;28m▀▀▀▀▀▀\e[49m▀▀▀\e[0m'
+'            \e[38;5;255m▄▄\e[38;5;28;48;5;28m▀▀\e[48;5;253m▀\e[38;5;255;49m▄\e[0m'
+'     \e[38;5;255m▄▄▄\e[38;5;181m▄\e[38;5;255;48;5;181m▀▀\e[38;5;181;48;5;209m▀▀\e[48;5;181m▀\e[38;5;182;48;5;182m▀\e[38;5;34;48;5;34m▀\e[38;5;181;48;5;181m▀▀\e[48;5;209m▀\e[38;5;255;48;5;181m▀▀▀\e[49m▄▄▄\e[0m'
+'  \e[38;5;253m▄\e[38;5;255;48;5;255m▀▀\e[38;5;181;48;5;248m▀\e[48;5;173m▀\e[38;5;173m▀▀▀▀\e[38;5;209m▀▀\e[38;5;173m▀▀\e[38;5;34m▀\e[38;5;173m▀\e[38;5;209m▀▀\e[38;5;173m▀▀\e[38;5;181m▀\e[38;5;173m▀▀\e[38;5;181m▀\e[38;5;255;48;5;255m▀▀▀\e[38;5;253;49m▄\e[0m'
+'  \e[38;5;252;48;5;252m▀\e[38;5;251;48;5;251m▀\e[38;5;252m▀\e[38;5;231;48;5;252m▀▀▀\e[48;5;188m▀\e[38;5;167;48;5;231m▀\e[38;5;173m▀\e[48;5;255m▀\e[38;5;167;48;5;231m▀\e[48;5;166m▀\e[48;5;167m▀▀\e[48;5;166m▀▀\e[48;5;231m▀▀\e[38;5;173m▀\e[38;5;167m▀\e[38;5;231;48;5;188m▀▀\e[48;5;252m▀▀\e[38;5;252;48;5;251m▀\e[38;5;251m▀\e[38;5;253;48;5;253m▀\e[0m'
+'  \e[38;5;252m▀\e[38;5;251m▀\e[48;5;252m▀\e[38;5;252m▀▀▀▀▀▀▀\e[38;5;231m▀\e[48;5;253m▀\e[48;5;224m▀▀\e[48;5;253m▀\e[48;5;188m▀\e[48;5;252m▀\e[38;5;252;48;5;251m▀\e[48;5;252m▀▀▀▀▀\e[38;5;251;48;5;251m▀▀\e[38;5;181;49m▀\e[38;5;251m▀   \e[1;38;5;108mWa\e[38;5;109mter\e[22m \e[1mse\e[38;5;110mnso\e[38;5;74mrs\e[0m'
+'  \e[38;5;147m▄\e[38;5;61m▄\e[38;5;60m▄\e[38;5;104;48;5;238m▀\e[38;5;61;48;5;237m▀\e[38;5;236;48;5;236m▀\e[38;5;252;48;5;235m▀▀\e[38;5;251m▀\e[48;5;188m▀\e[38;5;252;48;5;252m▀\e[38;5;253;48;5;188m▀\e[38;5;254;48;5;253m▀▀\e[38;5;253m▀\e[38;5;252;48;5;252m▀\e[38;5;251;48;5;251m▀\e[48;5;235m▀▀\e[38;5;252m▀▀\e[38;5;236;48;5;236m▀\e[38;5;237;48;5;237m▀\e[38;5;105;48;5;238m▀\e[38;5;60;49m▄\e[38;5;61m▄\e[38;5;147m▄\e[0m'
+'  \e[38;5;147;48;5;104m▀\e[38;5;60;48;5;239m▀\e[38;5;61;48;5;238m▀\e[38;5;239m▀\e[38;5;237m▀\e[38;5;236;48;5;24m▀\e[48;5;146m▀\e[48;5;238m▀\e[38;5;235;48;5;24m▀\e[48;5;236m▀▀\e[48;5;235m▀\e[38;5;253m▀\e[38;5;251m▀\e[38;5;235m▀▀▀▀\e[48;5;238m▀\e[38;5;236m▀\e[48;5;24m▀▀\e[38;5;238;48;5;237m▀\e[38;5;239;48;5;236m▀\e[38;5;60;48;5;237m▀\e[38;5;24;48;5;236m▀\e[38;5;104;48;5;104m▀\e[0m'
+'  \e[38;5;110;48;5;239m▀\e[38;5;60m▀\e[38;5;239;48;5;236m▀\e[38;5;236;48;5;235m▀▀\e[48;5;231m▀\e[38;5;60;48;5;111m▀\e[38;5;236;48;5;235m▀\e[38;5;61m▀▀\e[38;5;24;48;5;236m▀\e[38;5;238m▀\e[48;5;237m▀\e[38;5;236;48;5;60m▀\e[38;5;238;48;5;237m▀\e[38;5;237;48;5;236m▀\e[38;5;24m▀\e[48;5;235m▀\e[38;5;237m▀\e[38;5;236m▀\e[38;5;237;48;5;231m▀\e[38;5;236m▀\e[48;5;236m▀\e[38;5;239;48;5;235m▀\e[38;5;236;48;5;236m▀\e[38;5;60;48;5;237m▀\e[38;5;68;48;5;68m▀\e[0m'
+'   \e[38;5;111m▀\e[38;5;147m▀\e[38;5;237;48;5;38m▀\e[38;5;236;48;5;32m▀\e[38;5;237;48;5;147m▀\e[38;5;236;48;5;23m▀\e[38;5;235;48;5;237m▀\e[38;5;239;48;5;236m▀\e[38;5;234;48;5;235m▀\e[38;5;239;48;5;239m▀\e[38;5;235;48;5;235m▀\e[38;5;236;48;5;236m▀\e[38;5;60;48;5;104m▀\e[38;5;236;48;5;236m▀\e[38;5;235;48;5;235m▀\e[38;5;239m▀\e[38;5;234m▀\e[38;5;235m▀\e[48;5;237m▀\e[38;5;236;48;5;17m▀\e[48;5;61m▀\e[48;5;147m▀\e[38;5;237;48;5;38m▀\e[38;5;24;49m▀\e[38;5;111m▀\e[0m'
+'  \e[38;5;159m▄\e[38;5;51m▄\e[48;5;51m▀\e[38;5;44m▀\e[38;5;31;48;5;44m▀\e[38;5;24m▀\e[48;5;31m▀\e[48;5;24m▀▀\e[38;5;110m▀\e[38;5;61m▀\e[38;5;236m▀\e[48;5;110m▀\e[38;5;60;48;5;24m▀\e[38;5;236m▀▀\e[38;5;110m▀\e[38;5;24m▀▀▀\e[48;5;31m▀\e[48;5;38m▀\e[38;5;31;48;5;45m▀\e[38;5;38;48;5;51m▀\e[38;5;45m▀\e[38;5;51;49m▄\e[38;5;195m▄\e[0m'
+'  \e[38;5;51;48;5;51m▀\e[38;5;195;48;5;45m▀\e[38;5;51;48;5;44m▀\e[48;5;195m▀\e[48;5;159m▀\e[48;5;195m▀\e[48;5;51m▀\e[38;5;45;48;5;195m▀\e[48;5;123m▀\e[38;5;31;48;5;195m▀\e[38;5;24;48;5;51m▀\e[48;5;38m▀\e[48;5;31m▀▀▀\e[48;5;38m▀\e[48;5;45m▀\e[38;5;31;48;5;123m▀\e[38;5;44;48;5;195m▀\e[38;5;45m▀\e[38;5;51;48;5;123m▀\e[48;5;195m▀\e[48;5;51m▀▀\e[38;5;195;48;5;44m▀\e[38;5;87;48;5;45m▀\e[38;5;51m▀\e[0m'
+'  \e[38;5;51;48;5;44m▀\e[38;5;45;48;5;51m▀▀▀\e[38;5;51m▀▀▀\e[38;5;45m▀\e[48;5;45m▀▀\e[38;5;123m▀\e[38;5;51m▀\e[38;5;45m▀\e[38;5;195;48;5;51m▀\e[38;5;45;48;5;45m▀\e[38;5;159m▀\e[38;5;123m▀\e[38;5;44m▀\e[38;5;45m▀▀\e[48;5;51m▀\e[38;5;51m▀\e[38;5;45m▀▀▀▀\e[38;5;51;48;5;44m▀\e[0m'
+'    \e[38;5;51m▀▀▀\e[48;5;51m▀▀▀▀\e[38;5;45m▀▀▀▀\e[38;5;51m▀\e[38;5;45m▀▀▀▀\e[38;5;51m▀▀▀\e[49m█▀▀▀\e[0m'
+'          \e[38;5;51m▀▀▀▀\e[48;5;51m▀▀▀\e[49m▀▀▀▀\e[0m'
+)
+# <<< logo
 
 # Piped from curl there's no file to read the header from.
 usage() {
@@ -253,8 +318,8 @@ uninstall() {
   rm -rf "$SHARE" "$RUN_DIR" "$UPDATE_STATE" "$DATA_DIR/update-request-check" "$DATA_DIR/update-request-start"
   if have_systemd; then systemctl daemon-reload || true; fi
   ok "sensorsd removed"
-  echo "  The config, the history and the $SVC_USER user are still here. To remove them too:"
-  echo "    sudo rm -rf $CONF_DIR $DATA_DIR && sudo userdel $SVC_USER"
+  note "  The config, the history and the $SVC_USER user are still here. To remove them too:"
+  note "    sudo rm -rf $CONF_DIR $DATA_DIR && sudo userdel $SVC_USER"
 }
 
 main() {
@@ -288,6 +353,7 @@ main() {
     VERSION="v${VERSION#v}"
     RELEASE_URL="$REPO/releases/download/$VERSION"
   fi
+  if [ -n "$LOCAL" ]; then banner "installing $LOCAL"; else banner "installing $VERSION"; fi
   # Empty when piped from curl: then packaging/ comes from the release too.
   SCRIPT_DIR=""
   if [ -f "${BASH_SOURCE[0]:-}" ]; then SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; fi
@@ -331,8 +397,8 @@ main() {
   if [ "$REBOOT" -eq 1 ]; then
     warn "I²C is on from the next boot. Reboot before expecting readings: sudo reboot"
   fi
-  ok "sensorsd installed: $("$BIN" --version 2>/dev/null || echo "$BIN")"
-  echo "  From here on it updates from its own page: Settings, then Software."
+  success "sensorsd installed: $("$BIN" --version 2>/dev/null || echo "$BIN")"
+  note "  From here on it updates from its own page: Settings, then Software."
 }
 
 # Called on the last line, so a download cut short runs nothing. SENSORSD_LIB_ONLY
