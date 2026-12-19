@@ -2,6 +2,7 @@
 
 ## 2026-12-18
 
+- **Update**: [ADR 0008](adr/0008-watching-a-probe.md) amended: the wizard's introduction can open on a later point when the box's order rules would take it, so one point can be stored or redone without going through the ones before it.
 - **Update**: [ADR 0008](adr/0008-watching-a-probe.md) amended: a reading that keeps moving can be saved by asking and confirming, after the pH probe drifted by 0.04 in the 4.00 buffer and the point couldn't be stored; the wizard's trace draws the steady threshold as two dashed lines.
 - **Update**: [SSH login banner](login-banner.md): the installer now opens with the logo and colours its lines on a terminal; `generate.py` writes its copy of the logo into `scripts/install`.
 - **Update**: [SSH login banner](login-banner.md) and [Local API](api.md): the logo slot is now `logo.png`, the sensors icon, in place of the placeholder SVG; the page's name is the logo's wordmark, and regenerating the banner no longer needs `rsvg-convert`.

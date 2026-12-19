@@ -68,6 +68,14 @@ lines over the ten seconds it judges, so a person can see how far off steady
 the reading is. The box never enforced the rule: `POST
 /api/calibration/{sensor}/{point}` stores a point whenever it is asked.
 
+**Amended 2026-12-18: the wizard can open on a later point.** It always
+began at the first step, and saving pH 7.00 clears the other two, so a
+wizard closed after one point (a reload, an update) left no way to store the
+next without redoing the first. The introduction now lists each later point
+the box's order rules would accept at that moment (pH: any point on the
+circuit; conductivity: the step before is in the record), and opens on the
+one chosen. From there the steps carry on as before.
+
 **The record.** Each calibration event now keeps the solution's value and
 the reading the probe gave just before the point was stored (history schema
 3). The reading is the watcher's newest sample, if fresher than five

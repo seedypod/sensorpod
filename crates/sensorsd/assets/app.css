@@ -361,6 +361,7 @@ select, .field input {
 .wizard[data-state="steady"] .band { stroke: var(--status-good-border); }
 .wiz-done { display: flex; align-items: center; gap: 10px; color: var(--lp-green); font-weight: 500; margin: 6px 0; }
 .wiz-done svg { width: 20px; height: 20px; stroke-width: 2; }
+.wiz-jump { margin: 6px 0; }
 .wiz-actions { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
 .wiz-actions .row { justify-content: space-between; }
 .wiz-actions .row .btn { min-height: 48px; padding: 0 18px; }
