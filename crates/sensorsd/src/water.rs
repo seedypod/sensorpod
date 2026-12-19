@@ -117,11 +117,13 @@ pub struct Detector {
 fn median(values: impl IntoIterator<Item = f64>) -> Option<f64> {
     let mut values: Vec<f64> = values.into_iter().collect();
     values.sort_by(f64::total_cmp);
-    match values.len() {
-        0 => None,
-        n if n % 2 == 1 => Some(values[n / 2]),
-        n => Some((values[n / 2 - 1] + values[n / 2]) / 2.0),
-    }
+    let middle = match values.len() {
+        0 => return None,
+        n if n % 2 == 1 => values[n / 2],
+        n => (values[n / 2 - 1] + values[n / 2]) / 2.0,
+    };
+    // To the thousandth, as the circuits report: halving two readings leaves 7.529999999999999.
+    Some((middle * 1000.0).round() / 1000.0)
 }
 
 fn within(
@@ -451,6 +453,14 @@ mod tests {
 
         // And the old level is no baseline: nothing more is found in the steady water.
         assert_eq!(feed(&mut d, 1320, 60, &[2.52; 30]), []);
+    }
+
+    #[test]
+    fn a_level_between_two_readings_is_given_to_the_thousandth() {
+        assert_eq!(median([7.53, 7.531]), Some(7.531));
+        assert_eq!(median([7.529, 7.531]), Some(7.53));
+        assert_eq!(median([2.434]), Some(2.434));
+        assert_eq!(median([]), None);
     }
 
     #[test]
