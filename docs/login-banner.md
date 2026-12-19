@@ -148,30 +148,32 @@ Pi 3 B+ is several times slower; it hasn't been measured on the box.
 ## The logo
 
 `logo.frames` is made by `scripts/login-logo/generate.py` from the page's
-logo slot, `crates/sensorsd/assets/logo.svg`, so one file is the logo on the
-page, in the browser tab and at login, and the Pi only prints it. Today that
-file is the placeholder mark: a droplet on a tile of the page's green. To
-change the logo, replace that file and run:
+logo slot, `crates/sensorsd/assets/logo.png`, so one file is the logo on the
+page, in the browser tab and at login, and the Pi only prints it. That file
+is the sensors icon at 128 pixels: a seedling in its pod over a sensor layer
+and water. To change the logo, replace that file and run:
 
 ```sh
 scripts/login-logo/generate.py
 ```
 
-It needs `python3` and `rsvg-convert` (`apt install librsvg2-bin`, `brew
-install librsvg`), and takes a path to another SVG, or to an 8-bit RGBA PNG.
+It needs `python3`, and takes a path to another 8-bit RGBA PNG, or to an SVG,
+which also needs `rsvg-convert` (`apt install librsvg2-bin`, `brew install
+librsvg`).
 The artwork is trimmed to what it draws, scaled to 18 terminal rows (two
 pixels a row, at most 40 columns) and animated the same way whatever it is:
 it fills from the bottom, a sheen crosses it, and the name is written beside
 it. A pixel is on or off, so partly transparent edges are cut at half, and
 it takes the colour most of it is, not a blend, so flat artwork stays flat in
 256 colours too.
-Commit `logo.frames` with the SVG; CI fails when the two don't agree, cell for
+Commit `logo.frames` with the logo; CI fails when the two don't agree, cell for
 cell, with colours within a shade (librsvg's antialiasing varies by version).
 The animation is short on purpose, 0.4 s against the tower's 1.35 s, and isn't
-drawn for the artwork as the tower's is; the real logo may deserve its own.
+drawn for the artwork as the tower's is; this logo may deserve its own.
 
 The name beside the logo is `WORD` in `generate.py`, and the same words in
-`login-logo`'s plain line.
+`login-logo`'s plain line. On the page the name is the logo's own wordmark,
+an outlined path in `index.html` that takes the text colour of either theme.
 
 ## Tests
 

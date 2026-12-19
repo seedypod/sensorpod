@@ -662,8 +662,8 @@ The page is static files built into the binary: `index.html`, a stylesheet,
 one script per view (`app.js` for the shell and Readings, `calibrate.js`,
 `settings.js`, `update.js`, `api.js`, with what they share in `util.js`), the charts
 (`chart.js` lays a chart out, `chart-gl.js` and `chart-svg.js` draw it),
-`logo.svg`, three font files and three.js, which draws the charts.
-`logo.svg` is the page's whole logo slot: the mark beside the name (the
+`logo.png`, three font files and three.js, which draws the charts.
+`logo.png` is the page's whole logo slot: the mark beside the wordmark (the
 sidebar on a wide screen, the top line on a phone) and the tab icon all load
 that one file, so replacing it replaces the logo everywhere; the
 [SSH login banner](login-banner.md#the-logo)'s frames are made from it too,

@@ -7,8 +7,8 @@ on the box.
 
     python3 -m unittest discover -s tests/login -v
 
-Needs bash 5 (the box has it; on macOS, Homebrew's), python3 and, for the test
-that the frames are what the generator makes of the page's logo, rsvg-convert.
+Needs bash 5 (the box has it; on macOS, Homebrew's) and python3; rsvg-convert
+too if the page's logo is an SVG, for the test that the frames are made of it.
 """
 import base64
 import json
@@ -295,7 +295,7 @@ def png(width, height, pixel):
 
 
 def generated(*art):
-    """generate.py's records for `art`, or for logo.svg."""
+    """generate.py's records for `art`, or for logo.png."""
     made = subprocess.run([sys.executable, str(SOURCE / "generate.py"), "--print", *art], capture_output=True, check=True)
     return made.stdout.decode("utf-8").split("\n")
 
@@ -357,13 +357,12 @@ class Frames(unittest.TestCase):
             play(played, frame)
         self.assertEqual(drawn(played), drawn(final))
 
-    @unittest.skipUnless(shutil.which("rsvg-convert") or os.environ.get("CI"), "rsvg-convert isn't installed")
     def test_are_what_the_generator_makes_of_the_pages_logo(self):
         made = generated()
         self.assertEqual(made[0], RECORDS[0])
         self.assertEqual(len(made), len(RECORDS))
-        # Cell for cell the same picture. The colours may differ by a shade: librsvg's
-        # antialiasing isn't the same in every version.
+        # Cell for cell the same picture. The colours may differ by a shade when the
+        # logo is an SVG: librsvg's antialiasing isn't the same in every version.
         theirs, ours = {}, {}
         play(theirs, made[1])
         play(ours, RECORDS[1])
@@ -732,7 +731,9 @@ class LogoWithStats(FakeSensorsd):
 
     def test_keeps_that_a_reading_is_suspect_when_there_is_no_room_for_why(self):
         self.body.update(ec_status="suspect", ec_flag="clock_unset")
-        self.assertIn("1.41 mS/cm\x1b[0m\x1b[38;5;245m · \x1b[0m\x1b[38;5;221msuspect\x1b[0m\r\n", self.pty()["out"])
+        # Room for the line up to "suspect", whatever the logo's width.
+        narrow = self.pty(cols=TEXT_COL + 40)["out"]
+        self.assertIn("1.41 mS/cm\x1b[0m\x1b[38;5;245m · \x1b[0m\x1b[38;5;221msuspect\x1b[0m\r\n", narrow)
         self.assertIn("suspect\x1b[0m\x1b[38;5;245m · \x1b[0m\x1b[38;5;221mclock not set\x1b[0m", self.pty(cols=140)["out"])
 
     def test_lists_them_plain_under_the_line_with_no_color_without_an_escape(self):
