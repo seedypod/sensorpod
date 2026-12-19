@@ -3,7 +3,7 @@ type: "API reference"
 title: "Local API"
 description: "The JSON API sensorsd serves on the LAN: current readings, history, calibration, health and self-update, with each route's parameters, response shape, status codes and errors, the calibration order rules, and the cross-origin and Host guards."
 status: "draft"
-generated: {"by": "claude/fable-5.2", "at": "2026-12-18T16:00:00+00:00"}
+generated: {"by": "claude/fable-5.2", "at": "2026-12-19T03:30:00+00:00"}
 sources: [{"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/mod.rs", "title": "crates/sensorsd/src/api/mod.rs: router, trust model, cross-origin guard"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/page.rs", "title": "crates/sensorsd/src/api/page.rs: the local page's files, their types and caching"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/readings.rs", "title": "crates/sensorsd/src/api/readings.rs: current readings and read-now"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/history.rs", "title": "crates/sensorsd/src/api/history.rs: raw and bucketed history"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/calibration.rs", "title": "crates/sensorsd/src/api/calibration.rs: calibration status, points and order rules"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/health.rs", "title": "crates/sensorsd/src/api/health.rs: health"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/error.rs", "title": "crates/sensorsd/src/api/error.rs: error codes and statuses"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/tests.rs", "title": "crates/sensorsd/src/api/tests.rs: the behaviour the tests pin"}, {"resource": "./adr/0005-readings-and-publishing.md", "title": "ADR 0005: Readings, calibration and publishing"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/update.rs", "title": "crates/sensorsd/src/api/update.rs: the update routes"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/update.rs", "title": "crates/sensorsd/src/update.rs: what GET /api/update reports"}, {"resource": "./adr/0011-self-update.md", "title": "ADR 0011: Self-update from the local page"}]
 ---
 
@@ -26,7 +26,8 @@ that endpoint. It sends no `POST`.
 
 There is no authentication. Anyone who can reach the box on the LAN can read
 it, calibrate it, change the three settings its page offers (its name,
-reading interval and target ranges), and have it install the official build
+reading interval and target ranges), take a backup of both and put one
+back ([Backup](#backup)), and have it install the official build
 for its configured update channel ([Update](#update)); nothing else can be
 installed that way. Don't expose the port beyond the LAN.
 
@@ -79,7 +80,7 @@ daemon starts.
 - API responses carry `Cache-Control: no-store`.
 - Examples that need an address use `http://sensors.local`. With another
   port in `api.listen`, add it: `http://sensors.local:8080`.
-- A request body may be at most 4096 bytes.
+- A request body may be at most 4096 bytes; a backup being restored, 64 kB.
 
 ## Routes
 
@@ -96,6 +97,8 @@ daemon starts.
 | `GET` | `/api/calibration` | Calibration state of every calibrated probe |
 | `GET` | `/api/calibration/{sensor}` | One probe's calibration state |
 | `POST` | `/api/calibration/{sensor}/{point}` | Store a calibration point, or clear the calibration |
+| `GET` | `/api/backup` | The settings changed from the page and each circuit's calibration, as one document |
+| `POST` | `/api/backup/restore` | Put such a document back |
 | `GET` | `/api/events` | When the light was on and the pump ran, pulled from the configured event sources |
 | `GET` | `/api/settings` | The name, reading interval and targets in effect, and what only the config file decides |
 | `PUT` | `/api/settings` | Change the name, reading interval or targets |
@@ -116,7 +119,7 @@ person:
 
 | Status | `error` | When |
 |---|---|---|
-| 400 | `bad_request` | A query parameter, body or calibration reference that can't be used; a body over 4096 bytes |
+| 400 | `bad_request` | A query parameter, body or calibration reference that can't be used; a body over 4096 bytes (64 kB for a backup being restored) |
 | 404 | `not_found` | No such endpoint, a sensor this box doesn't have, a point the sensor doesn't have, calibrating `water_temp` |
 | 405 | `method_not_allowed` | The path exists but not with that method |
 | 409 | `busy` | Another request has held the probes for more than 10 s; try again. Or, on the update routes, an update is already queued or running |
@@ -125,6 +128,8 @@ person:
 | 409 | `stale` | A settings save made against an older `version`; nothing was written |
 | 415 | `unsupported_media_type` | A write without `Content-Type: application/json` |
 | 422 | `invalid_settings` | A settings save with values that can't be used; `fields` says which |
+| 422 | `invalid_backup` | A backup that can't be restored whole; `problems` says why, and nothing was changed |
+| 502 | `restore_incomplete` | A restore of which a part failed after the check; `parts` says which went in |
 | 500 | `settings_failed` | A settings save the box couldn't keep; nothing was changed |
 | 421 | `unknown_host` | The request's `Host` isn't a name the box goes by ([Trust](#trust)) |
 | 500 | `history_failed` | The box couldn't read its history database, or couldn't write to its calibration log before an EC `dry` or `clear` (nothing was sent to the circuit) |
@@ -346,7 +351,7 @@ per calibrated probe; `/api/calibration/{sensor}` returns that one object:
 | `recalibrate_after_days` | 365 for pH; `null` for EC, which has no schedule |
 | `error` | Why the circuit's side is missing (it didn't answer, or the probes were busy). The request still succeeds with what the box itself knows |
 | `log` | This sensor's last 20 calibration events, newest first. `reference` is the solution's value in the sensor's unit (`null` for `dry` and `clear`, and for events recorded before the box kept it); `reading` is what the probe read just before the point was stored, taken from the [live watch](#post-apireadingssensorlive) if one was running, else `null` |
-| `record` | The calibration in force as the box recorded it: its points in the order they are done (`mid`, `low`, `high`; `dry`, `low`, `high`), each as in `log`. A pH `mid` or an EC `dry` begins a new one; a `clear` leaves it empty. `points` is the circuit's own count and can differ, for a circuit calibrated elsewhere |
+| `record` | The calibration in force as the box recorded it (a `restore` entry in `log` marks points put back from a [backup](#backup), which keep the times they were first stored): its points in the order they are done (`mid`, `low`, `high`; `dry`, `low`, `high`), each as in `log`. A pH `mid` or an EC `dry` begins a new one; a `clear` leaves it empty. `points` is the circuit's own count and can differ, for a circuit calibrated elsewhere |
 | `earlier` | When each earlier calibration was begun, newest first, ten at most |
 
 ### `POST /api/calibration/{sensor}/{point}`
@@ -418,6 +423,115 @@ Errors: `400` (reference out of range, a reference where none is taken, bad
 JSON), `404` (no such sensor or point), `409 busy`, `409 out_of_order`,
 `500 history_failed` (EC `dry` and `clear` only), `502`/`503
 probe_unavailable`, `unconfirmed`.
+
+## Backup
+
+What would otherwise have to be given to the box again by hand, as one JSON
+document ([ADR 0012](adr/0012-backup.md)): the settings changed from the
+page, and each probe's calibration read off its circuit. The config file,
+the history and the publishers' tokens are not in it.
+
+The page's Settings view has a Backup card that downloads the document as
+`sensors-backup-<date>.json` and restores from such a file, asking first
+which parts to put back.
+
+> Built on the simulated bus. The circuits' `Export` and `Import` haven't
+> been run on the hardware yet; ADR 0012 lists what to check.
+
+### `GET /api/backup`
+
+Asks each calibrated circuit for its calibration (some fifteen short
+commands a circuit, about eight seconds for two, during which a round of
+readings waits) and answers with the document. Nothing on the box changes.
+
+```json
+{
+  "format": 1,
+  "kind": "sensorsd-backup",
+  "made_at": "2026-12-19T03:16:11.341559Z",
+  "build": "0.1.0+0a66524",
+  "name": "Lettuce tank",
+  "settings": {"name": "Lettuce tank", "targets": {"ph": {"low": 5.8, "high": 6.2}}},
+  "calibration": [
+    {
+      "sensor": "ph", "circuit": "pH", "firmware": "2.14", "points": 3,
+      "strings": ["70483A313131", "303B"],
+      "record": [
+        {"point": "mid", "at": "2026-12-19T03:15:46.359Z", "reference": 7.0, "reading": 7.212},
+        {"point": "low", "at": "2026-12-19T03:15:50.297Z", "reference": 4.0, "reading": 4.31},
+        {"point": "high", "at": "2026-12-19T03:15:54.248Z", "reference": 10.0, "reading": 9.87}
+      ]
+    },
+    {"sensor": "ec", "circuit": null, "firmware": null, "points": null, "strings": null, "record": [],
+     "error": "the ec circuit isn't answering (I²C bus: no ACK from 0x64); check that it's seated on the shield and in I²C mode (its LED is blue)"}
+  ]
+}
+```
+
+| Field | |
+|---|---|
+| `format`, `kind` | What the document is. A build restores only a `kind` and `format` it knows |
+| `made_at`, `build`, `name` | When, by which build and on which box it was made. For a person; never read back |
+| `settings` | What the page has changed, and only that: `name`, `interval_s`, `targets.<sensor>`. A setting left at the config file's value isn't in it |
+| `calibration[].sensor` | `ph` or `ec` |
+| `calibration[].circuit`, `firmware` | What the circuit says it is (`pH`, `EC`) and its firmware version |
+| `calibration[].points` | Points the circuit held (`Cal,?`) |
+| `calibration[].strings` | The circuit's export, in order: its own format, opaque to the box. `null` when the circuit didn't answer, with why in `error` |
+| `calibration[].record` | The calibration in force as the box recorded it, as `record` in [Calibration](#calibration) |
+
+A circuit that doesn't answer, or a bus that stays busy for 10 s, is an
+`error` on that entry and not a failed request.
+
+Errors: `500 history_failed`.
+
+### `POST /api/backup/restore`
+
+The body is a document as above, at most 64 kB. It puts back the parts the
+document carries:
+
+- `settings`, in place of **everything** the page has changed. `{}` puts
+  every setting back to the config file's value. A value the box's config
+  file already has is no change.
+- each `calibration` entry that has `strings`, onto the circuit of that
+  sensor, **replacing the calibration it holds**.
+
+A part left out is left alone: delete `settings`, or an entry, to restore
+the rest. `made_at`, `build`, `name` and an entry's `error` are ignored.
+
+**The whole document is checked first.** `422 invalid_backup` with a
+`problems` list, and nothing changed, for: another `kind` or `format`;
+settings this box can't use (as `PUT /api/settings` would refuse them); a
+sensor this box doesn't have or doesn't calibrate; two entries for one
+sensor; an entry whose `circuit` isn't the kind that sensor is read by;
+strings that can't be an export (1 to 32 of them, each 1 to 12 letters and
+digits); a `record` with a point the sensor doesn't have; a document with
+nothing to restore.
+
+Then the settings are saved, and each circuit in turn is given its strings
+and restarts on them. In the calibration log a `reset` goes in before the
+first string, as before an EC `dry`; after the import a `restore` entry,
+then the document's `record` with its own times. So `last_calibrated` and
+`age_days` are the backup's, not today's, and a document with no `record`
+leaves them `null`. The readings of a restored probe are `suspect` with
+`flag: "calibration"` for five minutes, as after a calibration step.
+
+```json
+{"parts": [
+  {"part": "settings", "restored": true},
+  {"part": "calibration.ph", "restored": true, "points": 3},
+  {"part": "calibration.ec", "restored": true, "points": 2,
+   "warnings": ["The backup was made with 2 point(s) on the circuit, and it now holds 1."]}
+]}
+```
+
+If a part fails after the check, the reply is `502 restore_incomplete`
+with the same `parts`, the failed ones with `restored: false` and an
+`error`; the parts before it stay restored. A circuit that failed part-way
+may hold anything: look at `GET /api/calibration/{sensor}`, then restore
+again or calibrate it.
+
+Errors: `400`, `403 cross_origin`, `409 busy`, `415`, `422 invalid_backup`,
+`500 internal`, `502 restore_incomplete`.
 
 ## Events
 
@@ -760,7 +874,7 @@ curl -X POST -H 'Content-Type: application/json' http://sensors.local/api/update
 
 The page is static files built into the binary: `index.html`, a stylesheet,
 one script per view (`app.js` for the shell and Readings, `calibrate.js`,
-`settings.js`, `update.js`, `api.js`, with what they share in `util.js`), the charts
+`settings.js`, `update.js`, `backup.js`, `api.js`, with what they share in `util.js`), the charts
 (`chart.js` lays a chart out, `chart-gl.js` and `chart-svg.js` draw it),
 `logo.png`, three font files and three.js, which draws the charts.
 `logo.png` is the page's whole logo slot: the mark beside the wordmark (the

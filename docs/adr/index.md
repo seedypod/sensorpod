@@ -13,3 +13,4 @@ Format follows [seedypod/core](https://github.com/seedypod/core/tree/dev/docs/ad
 - [0009 Events from other systems, pulled for the charts](0009-events-from-other-systems.md) — proposed
 - [0010 Settings changed from the page](0010-settings-from-the-page.md) — proposed
 - [0011 Self-update from the local page](0011-self-update.md) — proposed
+- [0012 A backup of the settings and the calibration](0012-backup.md) — proposed
