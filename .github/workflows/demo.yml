@@ -1,0 +1,53 @@
+name: Vercel Demo
+
+# Deploys the demo (demo/: the page as the box serves it, with a made-up box in the browser) to Vercel.
+# dev → production deployment at sensorpod.vercel.app; PRs labeled `preview` → preview URL in a comment.
+# Needs the variable VERCEL_ENABLED = true and the secrets VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID.
+
+on:
+  push:
+    branches: [dev]
+  pull_request:
+    branches: [dev]
+    types: [opened, synchronize, reopened, labeled]
+
+concurrency:
+  group: vercel-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    if: ${{ vars.VERCEL_ENABLED == 'true' && (github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'preview')) }}
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npx --yes vercel@latest pull --yes --environment=${{ github.event_name == 'push' && 'production' || 'preview' }} --token=${{ secrets.VERCEL_TOKEN }}
+      - run: npx --yes vercel@latest build ${{ github.event_name == 'push' && '--prod' || '' }} --token=${{ secrets.VERCEL_TOKEN }}
+      - name: Check the build is the page with the demo in front of it
+        run: |
+          grep -q '/demo/boot.js' .vercel/output/static/index.html
+          cmp crates/sensorsd/assets/app.js .vercel/output/static/assets/app.js
+      - id: deploy
+        run: |
+          URL=$(npx --yes vercel@latest deploy --prebuilt ${{ github.event_name == 'push' && '--prod' || '' }} --token=${{ secrets.VERCEL_TOKEN }})
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+      - if: github.event_name == 'pull_request'
+        uses: actions/github-script@v9
+        env:
+          URL: ${{ steps.deploy.outputs.url }}
+        with:
+          script: |
+            await github.rest.issues.createComment({
+              owner: context.repo.owner, repo: context.repo.repo, issue_number: context.issue.number,
+              body: `Demo preview: ${process.env.URL}`,
+            })

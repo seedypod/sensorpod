@@ -6,6 +6,9 @@ page and history. It works on its own, and it can post its readings to
 [seedypod](https://github.com/seedypod/core) or to anything else that accepts
 them.
 
+**[Try the demo](https://sensorpod.vercel.app)**: the box's own page in your
+browser, on a made-up tank with simulated readings.
+
 **Status:** the first box is running: it reads, has been calibrated from
 its page, updates itself, and posts to a seedypod tower. There is no stable
 release yet, so boxes follow the `dev` channel. Not yet checked on real
@@ -88,6 +91,21 @@ the config are not started unless `--publish` is given too, which posts the
 simulated readings. The `hardware` feature
 (the Pi's I²C bus and the display) builds only on Linux; CI cross-builds it
 for `aarch64`.
+
+The demo at [sensorpod.vercel.app](https://sensorpod.vercel.app) is the
+page in `crates/sensorsd/assets`, copied as it is, with a made-up box
+answering its requests in the browser. Everything that is only the demo's is
+in `demo/`:
+
+```sh
+node demo/build.mjs          # writes demo/dist, a static site
+node --test demo/tests/sim.test.mjs demo/tests/build.test.mjs
+```
+
+`demo/tests/contract.test.mjs` asks a `sensorsd --fake-bus` and the demo's
+box the same things and fails when their answers differ in shape; CI runs
+it, so a change to the API has to reach the demo too. Merges to `dev` deploy
+it (`.github/workflows/demo.yml`).
 
 - [Using the page](docs/using-the-page.md), [How it works](docs/how-it-works.md)
   and [Connecting to seedypod](docs/seedypod.md): the guides.

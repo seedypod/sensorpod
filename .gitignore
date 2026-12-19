@@ -5,3 +5,7 @@ target/
 release-assets/
 .reviews/
 __pycache__/
+
+# The demo (demo/build.mjs) and Vercel
+demo/dist/
+.vercel

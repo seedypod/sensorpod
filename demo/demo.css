@@ -1,0 +1,13 @@
+/* Demo only: the strip that says the readings are simulated, and room for it above the page. */
+:root { --demo-note: 34px; }
+.demo-note {
+  position: sticky; top: 0; z-index: 4; box-sizing: border-box; min-height: var(--demo-note); padding: 8px 16px;
+  font-size: 12px; line-height: 18px; text-align: center; color: #17150f; background: #f2c14e;
+}
+.demo-note strong { margin-right: 6px; padding: 1px 6px; border-radius: 4px; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: #f2c14e; background: #17150f; }
+.demo-note a { color: inherit; font-weight: 600; white-space: nowrap; }
+.shell { min-height: calc(100vh - var(--demo-note)); min-height: calc(100dvh - var(--demo-note)); }
+/* The sidebar is only pinned on a wide screen (app.css puts it in the flow under 900px). */
+@media (min-width: 900px) {
+  .side { top: var(--demo-note); height: calc(100vh - var(--demo-note)); height: calc(100dvh - var(--demo-note)); }
+}
