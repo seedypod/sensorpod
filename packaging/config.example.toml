@@ -63,7 +63,8 @@ address = 100
 # high = 2.0
 
 # Publishers push readings elsewhere. The box reads and keeps history without any.
-# For seedypod, create an external source in its Settings and paste the token here.
+# For seedypod, add an external source on its Sensors page and paste the token here
+# (docs/seedypod.md).
 # [[publishers]]
 # kind = "seedypod"
 # name = "seedypod"                    # names this publisher's place in the history; unique

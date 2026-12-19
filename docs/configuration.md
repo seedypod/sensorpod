@@ -124,7 +124,7 @@ consumer, and `"seedypod"` is the only one.
 | `kind` | string | required | `"seedypod"` | Posts to seedypod core's `POST /api/readings` (core ADR 0033) |
 | `name` | string | required | not empty; unique among publishers | Names this publisher's position in the history. Renaming it starts it again from the oldest reading kept |
 | `url` | string | required | `http://` or `https://` with a host; a port and a path are fine; no query, fragment, user name or password | Core's base URL, e.g. `http://seedypod.local:3000`. `/api/readings` is added to its path |
-| `token` | string | required | not empty | The external source's token from seedypod's Settings. Never logged |
+| `token` | string | required | not empty | The external source's token from seedypod's Sensors page ([Connecting to seedypod](seedypod.md)). Never logged |
 | `batch` | integer | `500` | 1 to 1000 (core's limit) | Readings per request when catching up |
 
 The seedypod publisher sends only readings whose quality is `good`.

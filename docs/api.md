@@ -9,9 +9,12 @@ sources: [{"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sens
 
 # Local API
 
-> **Not yet run on hardware.** Everything here is from the code and from
-> running the daemon on its simulated bus (`--fake-bus`). The example
-> responses were captured that way.
+> The example responses were captured from the daemon on its simulated bus
+> (`--fake-bus`). The box has since run on its hardware; where a route is
+> still unverified there, its section says so.
+
+New to the box? [Using the page](using-the-page.md) is the tour of what a
+person sees, and [How it works](how-it-works.md) the outline behind it.
 
 `sensorsd` serves its local page at `/` and a JSON API under `/api/`, on
 `api.listen` ([Configuration](configuration.md); `0.0.0.0:80` by default, so
@@ -552,8 +555,10 @@ The page's Settings view has a Backup card that downloads the document as
 `sensors-backup-<date>.json` and restores from such a file, asking first
 which parts to put back.
 
-> Built on the simulated bus. The circuits' `Export` and `Import` haven't
-> been run on the hardware yet; ADR 0012 lists what to check.
+> The export has been read from the real circuits (five strings from the
+> pH circuit, ten from the EC; their `Export,?` count includes the closing
+> `*DONE`). The import, so every restore, hasn't been run on the hardware
+> yet; ADR 0012 lists what to check.
 
 ### `GET /api/backup`
 
