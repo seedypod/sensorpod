@@ -11,6 +11,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::api::{self, ApiState};
+use crate::boost::Boost;
 use crate::config::Config;
 use crate::display::{
     self,
@@ -113,13 +114,25 @@ where
 
     // Each publisher catches up from the history on its own task; none of them
     // touches the loop below. The status is for the API and the display.
-    let (publish_status, publishers) =
-        publish::spawn_all(&config.publishers, history.clone(), settings.interval());
+    let (publish_status, publishers) = publish::spawn_all(
+        &config.publishers,
+        history.clone(),
+        settings.interval(),
+        Some(config.api.listen.port()),
+    );
     background.0.extend(publishers);
+
+    // The reading loop follows the interval through this, so it can be asked to read
+    // faster for a while (ADR 0014).
+    let boost = Boost::new(settings.interval(), config.min_interval_s());
+    background
+        .0
+        .push(tokio::spawn(boost.clone().run(settings.interval_changes())));
 
     let (stop_api, api_stopped) = tokio::sync::oneshot::channel::<()>();
     let api_state = ApiState::new(&config, history.clone(), latest.clone(), probes.clone())
         .with_settings(settings.clone())
+        .with_boost(boost.clone())
         .with_publishers({
             let status = publish_status.clone();
             Arc::new(move || serde_json::json!(status.snapshot()))
@@ -150,7 +163,7 @@ where
         interval_s = config.interval_s,
         "reading"
     );
-    sampler::run_following(probes, sink, settings.interval_changes(), latest_tx, shutdown).await;
+    sampler::run_following(probes, sink, boost.periods(), latest_tx, shutdown).await;
     if let Some(display) = display {
         // Long enough for it to leave "stopped" on the panel.
         let _ = tokio::time::timeout(Duration::from_secs(2), display).await;

@@ -10,6 +10,10 @@
 //!   "calibrated": { "ph": "2026-12-15T09:00:00Z" } }
 //! ```
 //!
+//! `source` also carries `"boost_port": 80` when the box's API is up: the
+//! port core may `POST /api/boost` to, at the address the batch came from,
+//! when the pump runs (ADR 0014). A core that doesn't know the field ignores it.
+//!
 //! **Suspect readings are not sent.** ADR 0033 has no quality field: core
 //! would show a suspect reading as current, record it, and let Autopilot act
 //! on it. A reading is suspect when the probe was out of its range, when it
@@ -85,6 +89,7 @@ pub struct Seedypod {
     token: Token,
     batch: usize,
     client: reqwest::Client,
+    boost_port: Option<u16>,
 }
 
 #[derive(Serialize)]
@@ -99,6 +104,9 @@ struct Body<'a> {
 struct Source {
     model: &'static str,
     interval_s: u64,
+    /// Where on this box seedypod may ask for fast readings (ADR 0014).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    boost_port: Option<u16>,
 }
 
 #[derive(Serialize)]
@@ -134,7 +142,15 @@ impl Seedypod {
             token: config.token.clone(),
             batch: config.batch,
             client,
+            boost_port: None,
         })
+    }
+
+    /// Say with each batch that the box reads faster when asked on `port`:
+    /// seedypod then tells it when the pump runs (core ADR 0035).
+    pub fn told_on(mut self, port: u16) -> Self {
+        self.boost_port = Some(port);
+        self
     }
 }
 
@@ -156,7 +172,7 @@ impl Publisher for Seedypod {
     }
 
     async fn deliver(&self, batch: &Batch<'_>) -> Delivery {
-        let body = match serde_json::to_vec(&body(batch)) {
+        let body = match serde_json::to_vec(&body(batch, self.boost_port)) {
             Ok(body) => body,
             Err(e) => return Delivery::Malformed(format!("can't encode the batch: {e}")),
         };
@@ -204,11 +220,12 @@ impl Publisher for Seedypod {
     }
 }
 
-fn body<'a>(batch: &'a Batch<'_>) -> Body<'a> {
+fn body<'a>(batch: &'a Batch<'_>, boost_port: Option<u16>) -> Body<'a> {
     Body {
         source: Source {
             model: MODEL,
             interval_s: batch.interval_s,
+            boost_port,
         },
         readings: batch
             .readings
@@ -646,6 +663,19 @@ mod tests {
         assert_eq!(core.requests.len(), 1);
         let body = core.requests[0].body.as_object().unwrap();
         assert_eq!(body.keys().collect::<Vec<_>>(), ["readings", "source"]);
+    }
+
+    #[tokio::test]
+    async fn a_batch_says_where_the_box_can_be_asked_to_read_faster() {
+        let core = core();
+        let url = serve(&core).await;
+        deliver(&publisher("core", &url, 500).told_on(8080), &rounds(0..1)).await;
+
+        let core = core.lock().unwrap();
+        assert_eq!(
+            core.requests[0].body["source"],
+            json!({ "model": concat!("seedypod-sensors ", env!("CARGO_PKG_VERSION")), "interval_s": 60, "boost_port": 8080 })
+        );
     }
 
     #[tokio::test]

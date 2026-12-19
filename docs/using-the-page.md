@@ -51,6 +51,12 @@ above target", then each value against its target ("pH 7.67 against 5.5 to
 share it. The reason a reading is doubted is said here and nowhere else;
 the cards carry only the status word.
 
+Beside the time ranges, the page counts down to the next reading. **Read
+faster** there has the box read every ten seconds for ten minutes, for
+when you are at the tank adding something and want to watch it mix; the
+same control stops it. When seedypod has asked, because the pump is
+running, it says until when instead.
+
 The same verdict shows on every view. On a wide screen it is a block in the
 sidebar: the verdict in two words, then each probe's value with an arrow
 for its trend; it links to Readings. On a phone it is a dot on the Readings

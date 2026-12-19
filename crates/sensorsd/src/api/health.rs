@@ -63,6 +63,8 @@ pub(super) struct Health {
     /// Pi has no clock of its own); readings taken before are `suspect`.
     pub clock_synchronized: bool,
     interval_s: u64,
+    /// Whether the box is reading faster than that for a while, and why.
+    boost: crate::boost::View,
     probes: Vec<Probe>,
     history: HistoryHealth,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -110,6 +112,7 @@ pub(super) async fn health(State(state): State<ApiState>) -> Json<Health> {
         uptime_s: state.started.elapsed().as_secs(),
         clock_synchronized: state.clock_synchronized(),
         interval_s: state.settings.interval().get(),
+        boost: state.boost.view(),
         probes,
         history,
         publishers,

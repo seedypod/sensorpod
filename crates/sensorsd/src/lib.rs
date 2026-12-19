@@ -2,6 +2,7 @@
 //! modules so each one tests on its own.
 pub mod addresses;
 pub mod api;
+pub mod boost;
 pub mod config;
 pub mod daemon;
 pub mod display;
