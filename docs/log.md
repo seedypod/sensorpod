@@ -2,6 +2,7 @@
 
 ## 2026-12-18
 
+- **Update**: [Configuration](configuration.md): the box remembers the addresses its publisher and event source names resolve to (`addresses.json` beside the history) and uses them when the resolver is slow or fails, after `seedypod.local` lookups made the publisher back off and the events pull time out on the first box.
 - **Creation**: [Using the page](using-the-page.md): a tour of the four views for the person looking after a tank, what each verdict, chip, nudge and warning means and what to do, the wizard step by step, and a first calibration. [How it works](how-it-works.md): the box from probe to chart, and what survives a power cut. [Connecting to seedypod](seedypod.md): the steps on the tower and the box, what to expect, troubleshooting.
 - **Update**: [Local API](api.md) no longer says nothing has run on hardware, and its Backup section records that the export has been read from the real circuits while the import hasn't. [Configuration](configuration.md): the seedypod token comes from the tower's Sensors page. [Index](index.md) lists the three guides.
 - **Update**: [Local API](api.md): `POST /api/history/{sensor}/clear` and `POST /api/history/clear` delete stored readings, for the ones taken before a calibration; the Calibration view's Stored readings card asks first.

@@ -200,6 +200,7 @@ impl Source {
         let client = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
+            .dns_resolver(crate::addresses::resolver())
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
             .build()?;

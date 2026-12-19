@@ -229,6 +229,7 @@ finished and stored first.
 | `/etc/sensorsd/config.toml` | The config; `0640 root:sensorsd`, because it holds the publisher's token |
 | `/var/lib/sensorsd/settings.toml` | What was changed from the page's Settings view: name, interval, targets. Absent until something is. No secrets |
 | `/var/lib/sensorsd/history.db` | The history, with SQLite's `-wal` and `-shm` files beside it. Its directory is the only place the service writes |
+| `/var/lib/sensorsd/addresses.json` | The addresses the names in publisher and event source urls last resolved to. A name is looked up at most every ten minutes, and when the lookup fails or takes over three seconds the last addresses are used, so a slow mDNS resolver doesn't hold up a post. Safe to delete: it costs one lookup |
 | `/run/sensorsd/listen` | The address the API is bound to, such as `0.0.0.0:80`, written by the service for the [SSH login banner](login-banner.md#finding-sensorsd), which can't read the config. `0644`; kept while the service is stopped |
 | `/etc/profile.d/sensorsd-login.sh`, `/usr/local/share/sensorsd/` | The [SSH login banner](login-banner.md) |
 | `/etc/systemd/system/sensorsd.service` | The unit; runs as user `sensorsd` with groups `i2c`, `spi` and `gpio`, and one capability, `CAP_NET_BIND_SERVICE`, for port 80 |
