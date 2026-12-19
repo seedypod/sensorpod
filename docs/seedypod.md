@@ -20,12 +20,17 @@ both started from the box, over your network:
 One token covers both. The tower never reaches into the box: it can't
 calibrate it, change it, or ask it for anything.
 
+The tower's side of this is in seedypod's own guide,
+[External sources](https://github.com/seedypod/core/blob/dev/docs/EXTERNAL_SOURCES.md): the
+Sensors screen step by step, how long a reading counts there, and its
+charts of pH and conductivity against the light and the pump.
+
 ## What you need
 
 - The box installed and reading ([README](https://github.com/seedypod/sensorpod#install)), ideally
   calibrated first: only readings the box vouches for are sent.
 - A seedypod tower on the same network, on a build with external sources
-  (core ADR 0033).
+  ([core ADR 0033](https://github.com/seedypod/core/blob/dev/docs/adr/0033-external-readings.md)).
 - SSH access to the box, with `sudo`. The token goes in a root-owned file;
   the page can't set it, on purpose.
 
@@ -37,6 +42,9 @@ calibrate it, change it, or ask it for anything.
    you can tell it from another.
 4. **Add and show token.** The token is shown **once**. Copy it now; if it
    is lost, revoke the source and add a new one.
+
+seedypod's guide shows the screen itself:
+[the screen, step by step](https://github.com/seedypod/core/blob/dev/docs/EXTERNAL_SOURCES.md#the-screen-step-by-step).
 
 ## 2. On the box: give it the tower's address and the token
 
@@ -97,7 +105,9 @@ A box with history sends it all on first contact, oldest first, so the
   seconds until ten minutes after the pump stops, so a watering can be
   followed on both charts. Nothing needs setting up: the box says with its
   readings where it can be told, and the tower uses the address they came
-  from. A tower too old to know about this simply doesn't.
+  from. A tower too old to know about this simply doesn't
+  ([Be told when the pump runs](https://github.com/seedypod/core/blob/dev/docs/EXTERNAL_SOURCES.md#be-told-when-the-pump-runs),
+  on the tower's side).
 - **The box is off.** The tower receives nothing, and nothing is made up
   for the gap.
 - **Doubted readings stay on the box.** Readings flagged while a probe is
@@ -107,7 +117,8 @@ A box with history sends it all on first contact, oldest first, so the
 - **Clearing the box's stored readings** doesn't remove what the tower
   already has.
 - **Light and pump history** starts when the tower began recording it; an
-  older stretch of chart has no shading.
+  older stretch of chart has no shading
+  ([what the tower serves](https://github.com/seedypod/core/blob/dev/docs/EXTERNAL_SOURCES.md#read-the-lights-and-pumps-times)).
 
 ## Troubleshooting
 

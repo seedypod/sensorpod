@@ -2,6 +2,7 @@
 
 ## 2026-12-19
 
+- **Update**: [Connecting to seedypod](seedypod.md) and [Configuration](configuration.md) link to seedypod's own guide to external sources and to core ADRs 0033 and 0034, for the tower's side of readings, events and pump hints.
 - **Update**: the product is named sensorpod and the repository is `seedypod/sensorpod`: [ADR 0001](adr/0001-new-repository.md) amended, every link to the repository follows, and [SSH login banner](login-banner.md), [Configuration](configuration.md) and [ADR 0007](adr/0007-what-the-page-is-told.md) say sensorpod where they said "Water sensors". `sensorsd`, its units and its paths keep their names.
 - **Update**: [ADR 0016](adr/0016-advice-and-slack.md) amended: the box's messages go to a Slack, Discord or custom webhook chosen on the page's Settings, kept in `notify.toml` and never given back, after setting the Slack webhook took an SSH session and sudo. [Local API](api.md): `GET` and `PUT /api/notify`, `POST /api/notify/test`, `notify` in `/api/health` in place of `slack`, and `/api/summary` as plain text. [Configuration](configuration.md): `[notify]` with `kind`, `url` and `daily` in place of `[notify.slack]`. [Using the page](using-the-page.md) and [How it works](how-it-works.md): Notifications.
 

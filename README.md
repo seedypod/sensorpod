@@ -8,6 +8,8 @@ them.
 
 **[Try the demo](https://sensorpod.vercel.app)**: the box's own page in your
 browser, on a made-up tank with simulated readings.
+**[Read the docs](https://seedypod.github.io/sensorpod/)**: the guides below,
+on seedypod's documentation site.
 
 **Status:** the first box is running: it reads, has been calibrated from
 its page, updates itself, and posts to a seedypod tower. There is no stable

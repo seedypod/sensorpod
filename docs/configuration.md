@@ -122,7 +122,7 @@ consumer, and `"seedypod"` is the only one.
 
 | Key | Type | Default | Valid | |
 |---|---|---|---|---|
-| `kind` | string | required | `"seedypod"` | Posts to seedypod core's `POST /api/readings` (core ADR 0033) |
+| `kind` | string | required | `"seedypod"` | Posts to seedypod core's `POST /api/readings` ([core ADR 0033](https://github.com/seedypod/core/blob/dev/docs/adr/0033-external-readings.md); [External sources](https://github.com/seedypod/core/blob/dev/docs/EXTERNAL_SOURCES.md) is the tower's guide to it) |
 | `name` | string | required | not empty; unique among publishers | Names this publisher's position in the history. Renaming it starts it again from the oldest reading kept |
 | `url` | string | required | `http://` or `https://` with a host; a port and a path are fine; no query, fragment, user name or password | Core's base URL, e.g. `http://seedypod.local:3000`. `/api/readings` is added to its path |
 | `token` | string | required | not empty | The external source's token from seedypod's Sensors page ([Connecting to seedypod](seedypod.md)). Never logged |
@@ -143,7 +143,8 @@ the publisher's state says to check the url.
 Optional. A source of events for the charts to shade: when the grow light
 was on, when the pump ran. One block per system that serves
 `GET /api/events` as [ADR 0009](adr/0009-events-from-other-systems.md)
-describes; seedypod core is the first. The box asks a source only when a
+describes; seedypod core is the first
+([core ADR 0034](https://github.com/seedypod/core/blob/dev/docs/adr/0034-events.md)). The box asks a source only when a
 chart is shown, and a source that is down only costs the charts their
 shading.
 

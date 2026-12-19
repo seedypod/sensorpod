@@ -10,7 +10,7 @@ sources: [{"resource": "https://github.com/seedypod/sensorpod/blob/dev/crates/se
 # Using the page
 
 The box serves one page, at `http://<the box>/` on your network: its
-hostname with `.local` (for example `http://atlas.local`), or its IP
+hostname with `.local` (for example `http://sensors.local`), or its IP
 address. There is no login: anyone on the network can open it
 ([who is trusted with what](api.md#trust)). It works on a phone and on a
 desk, in light or dark to match the device.
