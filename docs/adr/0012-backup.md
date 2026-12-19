@@ -94,6 +94,9 @@ is relied on:
 
 - `Export,?` answers `?EXPORT,<strings>,<characters>`, each `Export` gives
   one string of at most twelve characters, and the last answer is `*DONE`.
+  **Seen on the box, 2026-12-18:** the count includes the closing `*DONE`
+  (pH `6,60` for five strings, EC `11,120` for ten). The driver takes
+  either count and holds the characters to the total.
 - Whether `Export,?` rewinds an export that was left half read. The driver
   assumes it may not, and reads a second time when the first doesn't add up.
 - The strings are letters and digits only (the datasheets show hex). A

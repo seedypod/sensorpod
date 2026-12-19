@@ -379,7 +379,10 @@ impl<B: I2cBus, D: Delay> Ezo<B, D> {
     /// says how many strings and characters, then each `Export` gives the
     /// next string until `*DONE`. An export someone else left half read
     /// starts in the middle, so one that doesn't add up is read once more,
-    /// from the start the `*DONE` put it back to.
+    /// from the start the `*DONE` put it back to. The real circuits count the
+    /// closing `*DONE` among the strings (a pH circuit said 6 and gave 5, an
+    /// EC 11 and gave 10), which the datasheet's example doesn't; either
+    /// count is taken, and the characters have to match exactly.
     pub fn export(&mut self) -> Result<Vec<String>, EzoError> {
         let mut last = None;
         for _ in 0..2 {
@@ -393,14 +396,15 @@ impl<B: I2cBus, D: Delay> Ezo<B, D> {
                     strings.push(next.trim().to_owned());
                 }
             }
-            if done && strings.len() == count && strings.iter().map(String::len).sum::<usize>() == chars {
+            let read: usize = strings.iter().map(String::len).sum();
+            if done && (strings.len() == count || strings.len() + 1 == count) && read == chars {
                 check_export(&strings).map_err(|e| EzoError::Malformed(e.to_string()))?;
                 return Ok(strings);
             }
-            last = Some((count, chars, strings.len()));
+            last = Some((count, chars, strings.len(), read));
         }
         Err(EzoError::Malformed(format!(
-            "the export didn't add up: (strings, characters, strings read) = {last:?}"
+            "the export didn't add up: (strings, characters, strings read, characters read) = {last:?}"
         )))
     }
 

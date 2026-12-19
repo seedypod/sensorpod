@@ -270,7 +270,8 @@ impl Circuit {
             (_, ["export", "?"]) => {
                 let strings = self.export();
                 let chars: usize = strings.iter().map(String::len).sum();
-                ok(format!("?EXPORT,{},{chars}", strings.len()), SHORT)
+                // As the real circuits answer: the `*DONE` that ends the export is counted.
+                ok(format!("?EXPORT,{},{chars}", strings.len() + 1), SHORT)
             }
             (_, ["export"]) => match self.export().into_iter().nth(self.exported) {
                 Some(string) => {
@@ -687,7 +688,7 @@ mod tests {
         let mut bus = FakeBus::ph_and_ec();
         bus.write(0x63, b"Cal,mid,7.00").unwrap();
         bus.write(0x63, b"Cal,low,4.00").unwrap();
-        assert_eq!(transfer(&mut bus, 0x63, "Export,?"), (1, "?EXPORT,2,16".into()));
+        assert_eq!(transfer(&mut bus, 0x63, "Export,?"), (1, "?EXPORT,3,16".into()));
         let first = transfer(&mut bus, 0x63, "Export");
         let second = transfer(&mut bus, 0x63, "Export");
         assert_eq!((first.1.len(), second.1.len()), (12, 4));
