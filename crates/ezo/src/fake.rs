@@ -129,7 +129,7 @@ impl Circuit {
     /// Take the next string of an import. `Ok(true)` once the whole
     /// calibration is in; an error when the strings aren't this circuit's.
     fn import(&mut self, string: &str) -> Result<bool, ()> {
-        if string.is_empty() || string.len() > 12 || string.len() % 2 != 0 {
+        if string.is_empty() || string.len() > 12 || !string.len().is_multiple_of(2) {
             return Err(());
         }
         self.importing.push_str(string);
