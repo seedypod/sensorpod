@@ -102,6 +102,9 @@ where
     let probes = ProbeHandle::spawn(bus, delay, &config.probes);
 
     let history = History::open(&config.history.path, config.history.retention())?;
+    if let Some(dir) = config.history.path.parent() {
+        crate::addresses::remember_in(dir);
+    }
     let sink: Arc<dyn ReadingSink> = Arc::new(history.clone());
     let mut background = Background::default();
     background.0.push(tokio::spawn(prune(history.clone())));
