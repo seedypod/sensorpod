@@ -6,7 +6,8 @@
 //                ├→ still moving? (asked for, once ten seconds have been watched) → saving
 //                └→ won't settle (two minutes without a steady reading) → settling
 //
-// The save button only works on a steady reading. A reading that keeps moving can
+// The introduction can also open on a later point, when the ones it depends on are
+// already on the circuit. The save button only works on a steady reading. A reading that keeps moving can
 // be saved too, by asking for it and confirming: a probe that drifts a little may
 // never hold still. A point is only ever saved by a tap, and Cancel is there in
 // every state.
@@ -268,6 +269,13 @@ function show(screen, detail) {
     body.append(para("Keep your phone's screen on while you work: the page can't hold it awake, and a sleeping phone stops watching the reading.", "hint gap"));
     go.textContent = "Start";
     wiz.go = () => { wiz.at = 0; show("step"); };
+    // A later point the box would take now (its order rules): pH needs any point on the circuit, conductivity the step before.
+    const held = state.calibration && state.calibration.sensors.find((s) => s.sensor === sensor);
+    const open = (i) => held && (sensor === "ph" ? held.points >= 1 : held.record.some((p) => p.point === plan.steps[i - 1].point));
+    const later = plan.steps.map((_, i) => i).filter((i) => i > 0 && open(i));
+    if (later.length) body.append(
+      para("Or go straight to a later point. The ones before it stay as they were saved.", "hint gap"),
+      el("div", { class: "row wiz-jump" }, later.map((i) => el("button", { type: "button", class: "btn quiet", text: plan.steps[i].label, onclick: () => { wiz.at = i; show("step"); } }))));
   } else if (screen === "step") {
     title = step.label;
     body.append(el("ol", null, step.todo.map((text) => el("li", { text }))));
