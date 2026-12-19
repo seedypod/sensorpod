@@ -12,6 +12,7 @@ mod protocol;
 
 pub use bus::{BusError, Delay, I2cBus, StdDelay};
 pub use protocol::{
-    calibration_args, parse_cell_constant, parse_response, parse_slope, parse_value, CalPoint, Ezo, EzoError,
-    EzoKind, Slope, READ_WAIT, RESPONSE_LEN, SHORT_WAIT,
+    calibration_args, check_export, parse_cell_constant, parse_export_info, parse_response, parse_slope,
+    parse_value, CalPoint, Ezo, EzoError, EzoKind, Slope, EXPORT_STRING_LEN, MAX_EXPORT_STRINGS, READ_WAIT,
+    REBOOT_WAIT, RESPONSE_LEN, SHORT_WAIT,
 };
