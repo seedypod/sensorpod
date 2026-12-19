@@ -220,7 +220,7 @@ async fn a_reading_older_than_three_intervals_is_stale() {
 #[tokio::test]
 async fn a_reading_says_where_it_sits_against_its_target_and_whether_the_probe_is_calibrated() {
     let history = History::open_in_memory(Duration::from_secs(86_400)).unwrap();
-    let mut b = box_on(&[Ph, Ec], history, "[targets.ph]\nlow = 5.8\nhigh = 6.2\n");
+    let b = box_on(&[Ph, Ec], history, "[targets.ph]\nlow = 5.8\nhigh = 6.2\n");
     rename(&b, "Lettuce tank");
     b.show(
         &[
