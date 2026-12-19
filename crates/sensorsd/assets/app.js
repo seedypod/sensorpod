@@ -474,6 +474,8 @@ async function go() {
   window.addEventListener("hashchange", showTab);
   if (state.tab === "readings") await charts();
   await loadReadings();
+  // The loading screen goes with the box's first answer, but not so soon that it only flickers.
+  setTimeout(() => $("splash").classList.add("gone"), Math.max(0, 700 - performance.now()));
   fillApiSensors();
   const seen = () => !document.hidden;
   setInterval(() => {

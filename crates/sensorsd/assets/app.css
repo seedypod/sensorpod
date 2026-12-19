@@ -522,6 +522,18 @@ dialog p.gap { margin: 10px 0; }
   .wizard .wiz-actions { margin-top: auto; padding-top: 12px; }
   .rowval { text-align: left; }
 }
+/* The loading screen: the logo, with dots of light climbing between its layers. */
+.splash { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: var(--lp-ink-0); transition: opacity .25s, visibility .25s; }
+.splash.gone { opacity: 0; visibility: hidden; }
+.splash-mark { position: relative; width: 128px; height: 128px; }
+.splash-mark img, .splash-mark svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.beams { fill: none; stroke-width: 4; stroke-linecap: round; stroke-dasharray: 9 17; animation: beam 1.1s linear infinite; filter: drop-shadow(0 0 2px #fff) drop-shadow(0 0 6px #5fe4ff); }
+.beams.high { animation-delay: -.55s; filter: drop-shadow(0 0 2px #fff) drop-shadow(0 0 6px #a9a2ff); }
+.beams path:nth-child(even) { stroke-dashoffset: -13; animation-name: beam-mid; }
+@keyframes beam { to { stroke-dashoffset: -26; } }
+@keyframes beam-mid { to { stroke-dashoffset: -39; } }
+/* Without scripts nothing would ever take the loading screen away. */
+@media (scripting: none) { .splash { display: none; } }
 /* Still: no ring on a new reading, and the countdown bar moves in steps. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

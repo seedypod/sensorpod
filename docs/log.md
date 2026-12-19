@@ -4,6 +4,7 @@
 
 - **Creation**: [ADR 0012](adr/0012-backup.md) (proposed): one JSON document holds the settings changed from the page and each probe's calibration as its EZO circuit exports it; restore checks the whole document first and writes the calibration log so earlier points authorise nothing and restored ones keep their dates. Built on the simulated bus; the list of what to check on the real circuits is in it.
 - **Update**: [Local API](api.md): `GET /api/backup` and `POST /api/backup/restore`, the document, the `restore` log entry, `invalid_backup` and `restore_incomplete`; the Settings view's Backup card and `backup.js`. [Index](index.md) and the ADR index list ADR 0012.
+- **Update**: [Local API](api.md): the page opens on a loading screen, the icon from `splash.png` with dots of light climbing between its layers, until the box's first answer.
 - **Update**: [ADR 0008](adr/0008-watching-a-probe.md) amended: the wizard's introduction can open on a later point when the box's order rules would take it, so one point can be stored or redone without going through the ones before it.
 - **Update**: [ADR 0008](adr/0008-watching-a-probe.md) amended: a reading that keeps moving can be saved by asking and confirming, after the pH probe drifted by 0.04 in the 4.00 buffer and the point couldn't be stored; the wizard's trace draws the steady threshold as two dashed lines.
 - **Update**: [SSH login banner](login-banner.md): the installer now opens with the logo and colours its lines on a terminal; `generate.py` writes its copy of the logo into `scripts/install`.
