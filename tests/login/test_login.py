@@ -849,6 +849,36 @@ class Installer(Banner):
         self.assertFalse((target / "usr/local/share/sensorsd/version").exists())
         self.assertTrue((target / "usr/local/share/sensorsd/login-logo").exists())
 
+    def test_carries_the_logo_the_generator_makes(self):
+        made = subprocess.run([sys.executable, str(SOURCE / "generate.py"), "--print-installer"], capture_output=True, check=True)
+        self.assertIn(made.stdout.decode("utf-8"), (REPO / "scripts" / "install").read_text())
+
+    def output(self, call, **env):
+        script = f'source "{REPO / "scripts" / "install"}"; {call}'
+        # A session of its own has no terminal to ask the width of, so the banner takes 80 columns.
+        r = subprocess.run(["bash", "-c", script], capture_output=True, start_new_session=True, env=self.env({"SENSORSD_LIB_ONLY": "1", "LANG": "C.UTF-8", **env}))
+        # Decoded here: text mode would turn the banner's carriage returns into new lines.
+        return r.stdout.decode("utf-8"), r.stderr.decode("utf-8")
+
+    def test_draws_the_logo_and_colours_its_lines_on_a_terminal(self):
+        out, err = self.output('banner "installing v1.2.3"; step one; ok two; success three; warn four', SENSORSD_COLOR="always")
+        screen = {}
+        play(screen, out.split("\x1b[32m✓")[0].replace("\n", "\r\x1b[1B"))
+        rows = {}
+        for (row, col), ch in sorted(glyphs(screen).items()):
+            rows[row] = rows.get(row, "").ljust(col) + ch
+        self.assertIn("▀", rows[1])
+        word = next(row for row, text in rows.items() if text.endswith("Water sensors"))
+        # What is being installed sits under the name, at the same column.
+        self.assertEqual(rows[word + 1].index("installing v1.2.3"), rows[word].index("Water sensors"))
+        self.assertIn("\x1b[36m→\x1b[0m one\n\x1b[32m✓\x1b[0m two\n\x1b[32m✓\x1b[0m \x1b[1mthree\x1b[0m\n", out)
+        self.assertEqual(err, "\x1b[33m⚠ four\x1b[0m\n")
+
+    def test_stays_plain_off_a_terminal_and_where_the_blocks_cannot_show(self):
+        self.assertEqual(self.output('banner "installing v1.2.3"; step one; ok two; success three; warn four'), ("→ one\n✓ two\n✓ three\n", "⚠ four\n"))
+        out, _ = self.output('banner "installing v1.2.3"', SENSORSD_COLOR="always", LANG="C", LC_ALL="C")
+        self.assertEqual(out, "\x1b[1mWater sensors installing v1.2.3\x1b[0m\n\n")
+
     @unittest.skipUnless(shutil.which("curl"), "curl isn't installed")
     def test_takes_the_files_from_the_release_when_there_is_no_clone_beside_it(self):
         # What curl | sudo bash does: a web server stands in for the release.
