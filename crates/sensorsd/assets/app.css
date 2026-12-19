@@ -382,6 +382,12 @@ select, .field input {
   width: min(100%, 22rem); min-height: 44px; padding: 8px 12px; border: 1px solid var(--lp-line-2); border-radius: 8px;
   background: var(--lp-ink-field); font: 400 14px var(--font-mono);
 }
+.setting input[type="time"] {
+  width: 9rem; min-height: 44px; padding: 8px 12px; border: 1px solid var(--lp-line-2); border-radius: 8px;
+  background: var(--lp-ink-field); font: 400 14px var(--font-mono); color-scheme: light dark;
+}
+.setting input#notify-url { width: min(100%, 34rem); }
+.setting.wrong input[type="time"] { border-color: var(--lp-red); box-shadow: 0 0 0 1px var(--lp-red); }
 .setting.edited input[type="text"] { border-color: var(--lp-amber); box-shadow: 0 0 0 1px var(--lp-amber); }
 .setting.wrong input[type="text"] { border-color: var(--lp-red); box-shadow: 0 0 0 1px var(--lp-red); }
 .field-error { color: var(--lp-red); font-size: 12px; font-weight: 500; }

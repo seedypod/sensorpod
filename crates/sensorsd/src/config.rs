@@ -73,31 +73,53 @@ pub enum Usage {
     Other,
 }
 
-/// Who is told what the box finds, beyond its own page (ADR 0016).
+/// Who is told what the box finds, beyond its own page (ADR 0016): one
+/// webhook. The page's Settings can choose another in its place.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct NotifyConfig {
-    pub slack: Option<SlackConfig>,
-}
-
-/// A Slack incoming webhook: a message when a top-off is noticed and when
-/// it has settled, and a summary of the day.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SlackConfig {
-    /// The webhook's URL. Whoever has it can post to the channel, so it is kept as a token is.
-    pub webhook: Token,
+    /// What kind of webhook `url` is; with `url`, turns notifications on.
+    pub kind: Option<NotifyKind>,
+    /// The webhook's address. Whoever has it can post to the channel, so it is kept as a token is.
+    pub url: Option<Token>,
     /// When the summary of the last 24 hours is sent each day, `HH:MM` by
     /// the box's clock; none when left out.
-    #[serde(default)]
     pub daily: Option<String>,
 }
 
-impl SlackConfig {
+/// What a webhook takes: Slack's `{"text"}`, Discord's `{"content"}`, or
+/// the box's own JSON for anything else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotifyKind {
+    Slack,
+    Discord,
+    Custom,
+}
+
+impl NotifyKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            NotifyKind::Slack => "slack",
+            NotifyKind::Discord => "discord",
+            NotifyKind::Custom => "custom",
+        }
+    }
+}
+
+impl NotifyConfig {
     /// `daily` as a time of day; `None` when there is none or it can't be read.
     pub fn daily(&self) -> Option<chrono::NaiveTime> {
-        let text = self.daily.as_deref()?;
-        chrono::NaiveTime::parse_from_str(text, "%H:%M").ok()
+        chrono::NaiveTime::parse_from_str(self.daily.as_deref()?, "%H:%M").ok()
+    }
+
+    /// Where the file says to send; `None` when it doesn't.
+    pub fn outlet(&self) -> Option<crate::notify::Outlet> {
+        Some(crate::notify::Outlet {
+            kind: self.kind?,
+            url: self.url.clone()?,
+            daily: self.daily(),
+        })
     }
 }
 
@@ -436,6 +458,10 @@ impl PublisherConfig {
 }
 
 impl Token {
+    pub fn new(secret: String) -> Self {
+        Self(secret)
+    }
+
     pub fn expose(&self) -> &str {
         &self.0
     }
@@ -654,22 +680,28 @@ impl Config {
             }
         }
 
-        if let Some(slack) = &self.notify.slack {
-            let webhook = slack.webhook.expose();
-            let usable = reqwest::Url::parse(webhook)
-                .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host_str().is_some());
-            if !usable {
-                problems.push(
-                    "notify.slack: webhook isn't a URL: paste the incoming webhook's whole address,                      https://hooks.slack.com/services/…"
-                        .to_owned(),
-                );
+        match (self.notify.kind, &self.notify.url) {
+            (Some(kind), Some(url)) => {
+                if crate::notify::url_problem(kind, url.expose()).is_some() {
+                    problems.push(format!(
+                        "notify: url isn't a webhook's address: paste the whole address, starting with https://{}",
+                        if kind == NotifyKind::Custom { " or http://" } else { "" }
+                    ));
+                }
             }
-            if slack.daily.is_some() && slack.daily().is_none() {
-                problems.push(format!(
-                    "notify.slack: daily = \"{}\" isn't a time of day: use 24-hour HH:MM, e.g. \"08:00\"",
-                    slack.daily.as_deref().unwrap_or_default()
-                ));
-            }
+            (None, None) => {}
+            (Some(_), None) => problems.push(
+                "notify: kind is set without url: add the webhook's address, or remove [notify]".to_owned(),
+            ),
+            (None, Some(_)) => problems.push(
+                "notify: url is set without kind: say kind = \"slack\", \"discord\" or \"custom\"".to_owned(),
+            ),
+        }
+        if self.notify.daily.is_some() && self.notify.daily().is_none() {
+            problems.push(format!(
+                "notify: daily = \"{}\" isn't a time of day: use 24-hour HH:MM, e.g. \"08:00\"",
+                self.notify.daily.as_deref().unwrap_or_default()
+            ));
         }
 
         for (i, source) in self.events.iter().enumerate() {
@@ -807,35 +839,37 @@ mod tests {
     }
 
     #[test]
-    fn slack_needs_a_webhook_that_is_a_url_and_a_daily_time_that_is_one() {
-        let slack = |fields: &str| format!("{TWO_PROBES}[notify.slack]\n{fields}").parse::<Config>();
-        let config =
-            slack("webhook = \"https://hooks.slack.com/services/T0/B0/s3cret\"\ndaily = \"08:00\"\n")
-                .unwrap();
-        let held = config.notify.slack.unwrap();
-        assert_eq!(held.daily(), chrono::NaiveTime::from_hms_opt(8, 0, 0));
+    fn notify_needs_a_kind_an_address_of_that_kind_and_a_daily_time_that_is_one() {
+        let notify = |fields: &str| format!("{TWO_PROBES}[notify]\n{fields}").parse::<Config>();
+        let config = notify(
+            "kind = \"slack\"\nurl = \"https://hooks.slack.com/services/T0/B0/s3cret\"\ndaily = \"08:00\"\n",
+        )
+        .unwrap();
+        let outlet = config.notify.outlet().unwrap();
+        assert_eq!(outlet.kind, NotifyKind::Slack);
+        assert_eq!(outlet.daily, chrono::NaiveTime::from_hms_opt(8, 0, 0));
         assert!(
-            !format!("{held:?}").contains("s3cret"),
-            "the webhook is never printed"
+            !format!("{:?}", config.notify).contains("s3cret"),
+            "the address is never printed"
         );
-        assert_eq!(
-            slack("webhook = \"https://hooks.slack.com/services/T0/B0/x\"\n")
-                .unwrap()
-                .notify
-                .slack
-                .unwrap()
-                .daily(),
-            None
-        );
+        assert!(notify("kind = \"custom\"\nurl = \"http://192.168.1.5:8080/hook\"\n").is_ok());
 
-        let err = slack("webhook = \"hooks.slack.com/s3cret\"\ndaily = \"8am\"\n")
+        let err = notify("kind = \"discord\"\nurl = \"http://discord.com/s3cret\"\ndaily = \"8am\"\n")
             .unwrap_err()
             .to_string();
-        assert!(err.contains("webhook isn't a URL"), "{err}");
+        assert!(err.contains("url isn't a webhook's address"), "{err}");
         assert!(err.contains("daily = \"8am\" isn't a time of day"), "{err}");
         assert!(!err.contains("s3cret"), "{err}");
+        assert!(notify("kind = \"slack\"\n")
+            .unwrap_err()
+            .to_string()
+            .contains("without url"));
+        assert!(notify("url = \"https://x.example/h\"\n")
+            .unwrap_err()
+            .to_string()
+            .contains("without kind"));
         let none: Config = TWO_PROBES.parse().unwrap();
-        assert_eq!(none.notify.slack, None);
+        assert_eq!(none.notify.outlet(), None);
     }
 
     #[test]

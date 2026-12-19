@@ -3055,7 +3055,7 @@ async fn the_box_says_what_to_do_about_water_it_stands_by_and_nothing_while_a_to
 }
 
 #[tokio::test]
-async fn the_summary_is_served_as_text_and_sent_only_from_a_box_with_slack() {
+async fn the_summary_is_served_as_plain_text_and_sent_only_from_a_box_with_a_webhook() {
     let b = the_box();
     b.history
         .insert(&[
@@ -3069,37 +3069,84 @@ async fn the_summary_is_served_as_text_and_sent_only_from_a_box_with_slack() {
     assert_eq!(body["to"], "2026-12-17T09:00:00Z");
     assert_eq!(
         body["text"],
-        "*Water sensors* · the last 24 hours\n\
-         • *pH* 6.20 · up 0.10 over 3 h · low 6.10, high 6.20 · inside its target of 5.5 to 6.5\n\
-         • *EC* 1.50 mS/cm · steady over 1 h · low 1.50, high 1.50 · inside its target of 1 to 2 mS/cm\n\
+        "Water sensors · the last 24 hours\n\
+         • pH 6.20 · up 0.10 over 3 h · low 6.10, high 6.20 · inside its target of 5.5 to 6.5\n\
+         • EC 1.50 mS/cm · steady over 1 h · low 1.50, high 1.50 · inside its target of 1 to 2 mS/cm\n\
          Nothing to do: the water is inside its targets."
     );
     let (_, health) = b.get("/api/health").await;
-    assert!(health.get("slack").is_none());
+    assert_eq!(health["notify"]["state"], "off");
 
-    let (status, body) = b.post("/api/summary/send", "").await;
-    assert_eq!((status, error(&body).0), (StatusCode::NOT_FOUND, "not_found"));
-    assert!(error(&body).1.contains("[notify.slack]"));
+    for path in ["/api/summary/send", "/api/notify/test"] {
+        let (status, body) = b.post(path, "").await;
+        assert_eq!(
+            (status, error(&body).0),
+            (StatusCode::NOT_FOUND, "not_found"),
+            "{path}"
+        );
+        assert!(error(&body).1.contains("Settings, Notifications"));
+    }
 }
 
 #[tokio::test]
-async fn a_box_with_slack_sends_the_summary_when_asked_and_not_twice_in_a_minute() {
-    use crate::notify::{self, Reporter};
-    let mut b = the_box();
-    // Nobody listens there: the message is queued and the answer doesn't wait for Slack.
-    let slack = toml::from_str("webhook = \"http://127.0.0.1:9/services/T0/B0/s3cret\"\ndaily = \"08:00\"\n")
-        .unwrap();
-    let (notifier, _sending) = notify::spawn(&slack).unwrap();
-    let reporter = Reporter::new(
-        notifier,
-        b.history.clone(),
-        b.state.settings.clone(),
-        crate::config::Usage::Hydroponics,
-        &[Ph, Ec],
-        b.latest.subscribe(),
+async fn a_webhook_is_chosen_from_the_page_checked_and_never_given_back() {
+    let b = the_box();
+    let (status, body) = b.get("/api/notify").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({"kind": null, "host": null, "daily": null, "from_page": false, "file": false,
+               "state": "off", "last_success": null, "last_error": null})
     );
-    b.state = b.state.clone().with_reporter(Some(reporter));
 
+    let (status, body) = b
+        .put(
+            "/api/notify",
+            json!({"kind": "discord", "url": "discord.com/api/webhooks/1/s3cret", "daily": "25:00"}),
+        )
+        .await;
+    assert_eq!(
+        (status, error(&body).0),
+        (StatusCode::UNPROCESSABLE_ENTITY, "invalid_settings")
+    );
+    assert_eq!(
+        body["fields"].as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["daily", "url"]
+    );
+    assert!(!body.to_string().contains("s3cret"));
+    let (status, body) = b
+        .put("/api/notify", json!({"url": "https://x.example/s3cret"}))
+        .await;
+    assert_eq!((status, error(&body).0), (StatusCode::BAD_REQUEST, "bad_request"));
+    assert!(
+        !body.to_string().contains("s3cret"),
+        "a body that can't be read is never quoted"
+    );
+
+    // Nobody listens there: a summary is queued and the answer doesn't wait for it.
+    let (status, body) = b
+        .put(
+            "/api/notify",
+            json!({"kind": "custom", "url": "http://127.0.0.1:9/hook/s3cret", "daily": "08:00"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        (
+            &body["kind"],
+            &body["host"],
+            &body["daily"],
+            &body["from_page"],
+            &body["state"]
+        ),
+        (
+            &json!("custom"),
+            &json!("127.0.0.1"),
+            &json!("08:00"),
+            &json!(true),
+            &json!("idle")
+        )
+    );
     assert_eq!(b.done("/api/summary/send").await, json!({"sent": true}));
     let (status, body) = b.post("/api/summary/send", "").await;
     assert_eq!(
@@ -3107,9 +3154,18 @@ async fn a_box_with_slack_sends_the_summary_when_asked_and_not_twice_in_a_minute
         (StatusCode::TOO_MANY_REQUESTS, "too_soon")
     );
 
-    let (_, health) = b.get("/api/health").await;
-    assert_eq!(health["slack"]["daily"], "08:00");
-    assert!(!health.to_string().contains("s3cret"));
-    let (_, settings) = b.get("/api/settings").await;
-    assert!(!settings.to_string().contains("s3cret"));
+    // A test waits for the answer, and says why there was none without the address.
+    let (status, body) = b.post("/api/notify/test", "").await;
+    assert_eq!(
+        (status, error(&body).0),
+        (StatusCode::BAD_GATEWAY, "not_delivered")
+    );
+    for path in ["/api/notify", "/api/health", "/api/settings", "/api/backup"] {
+        let (_, body) = b.get(path).await;
+        assert!(!body.to_string().contains("s3cret"), "{path}");
+    }
+    assert_eq!(b.get("/api/health").await.1["notify"]["kind"], "custom");
+
+    let (_, body) = b.put("/api/notify", json!({"kind": "off"})).await;
+    assert_eq!((&body["kind"], &body["state"]), (&Value::Null, &json!("off")));
 }

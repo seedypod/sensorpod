@@ -371,6 +371,22 @@ the history and laid over the file's values
 setting changed from the page says so, with the file's value and a link to
 go back to it.
 
+### Notifications
+
+Where the box sends word when you aren't looking at it: a message when it
+notices a top-off, another when the top-off has settled with what to do
+about the water, and a summary of the last 24 hours each day.
+
+Choose **Slack**, **Discord** or **Custom**, paste the webhook's address
+(the card says where to find one in each), set the time for the daily
+summary or clear it for none, and Save. **Send a test** posts one message
+and says whether the other end took it. Delivery shows how the last
+message fared.
+
+The address is a secret: whoever has it can post to your channel. Once
+saved, the box never shows it again, only the host it names; paste a new
+one to replace it. It isn't in a backup.
+
 ### What you can only read here
 
 Probes and their bus addresses, how many readings are kept, the clock,

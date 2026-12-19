@@ -6,6 +6,7 @@
 import { $, el, api, meta, fmt, span, bytes, moment, state, rowline, panel, flag, emit, on } from "./util.js";
 import { softwarePanel } from "./update.js";
 import { backupPanel, buildBackup } from "./backup.js";
+import { notifyPanel } from "./notify.js";
 
 // What the box says its settings are, and what has been typed over them:
 // { name, interval_s, "targets.ph.low", … } holding only the fields that differ.
@@ -118,7 +119,7 @@ function showForm() {
     }));
   $("settings-form").replaceChildren(...[
     v.restart_pending ? el("p", { class: "notice", id: "restart-note", text: "The config file was edited after sensorsd started. Its changes take effect at the next restart." }) : null,
-    box, targets].filter(Boolean));
+    box, targets, notifyPanel()].filter(Boolean));
   mark();
 }
 
@@ -288,6 +289,8 @@ function showStatus() {
       flag(s.state === "failing" ? "warn" : s.state === "idle" ? "off" : "", s.state === "failing" ? "Not answering" : s.state === "idle" ? "Idle" : "Answering"), fileOnly())));
   const config = el("p", { class: "hint" }, "Everything marked ", el("span", { class: "pill", text: "file only" }), " is in ",
     el("code", { class: "mono", text: only.path || "the config file" }), " on the box, read when sensorsd starts. What this page changes (apart from installing an update) is kept in a file of its own beside the history, and applies at once.");
+  // The Notifications card sits with the form above; here it only takes in what the box now says.
+  notifyPanel();
   $("settings-status").replaceChildren(box, softwarePanel(), backupPanel(), probes, history, publishers, sources, config);
 }
 
