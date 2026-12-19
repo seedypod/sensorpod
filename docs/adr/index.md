@@ -17,3 +17,4 @@ Format follows [seedypod/core](https://github.com/seedypod/core/tree/dev/docs/ad
 - [0013 The box keeps each circuit's calibration as it changes](0013-calibration-snapshots.md) — proposed
 - [0014 Reading faster for a while, when asked](0014-reading-faster-for-a-while.md) — proposed
 - [0015 A sudden fall in conductivity is a top-off, not drift](0015-top-offs.md) — proposed
+- [0016 What to do about the water, and saying it in Slack](0016-advice-and-slack.md) — proposed

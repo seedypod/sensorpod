@@ -278,7 +278,14 @@ impl Water {
     /// Watch each round of readings for a top-off, for as long as the daemon
     /// runs. Starts from the last half hour of the history, so a restart in
     /// the middle of one changes nothing.
-    pub async fn run(self, mut latest: watch::Receiver<Latest>, history: History, boost: Boost) {
+    /// `tell` hears of each top-off as it is noticed and as it settles.
+    pub async fn run(
+        self,
+        mut latest: watch::Receiver<Latest>,
+        history: History,
+        boost: Boost,
+        tell: impl Fn(Change) + Send + 'static,
+    ) {
         let mut detector = Detector::default();
         let mut open = None;
         let now = Utc::now();
@@ -315,7 +322,8 @@ impl Water {
                     .then(|| history.last_calibrated().ok())
                     .flatten()
                     .and_then(|all| all.get(&SensorKind::Ec).copied());
-                match detector.offer(reading, calibrated) {
+                let change = detector.offer(reading, calibrated);
+                match change {
                     Some(Change::Detected(top_off)) => {
                         tracing::info!(
                             ec_before = top_off.before.ec,
@@ -347,6 +355,9 @@ impl Water {
                         }
                     }
                     None => {}
+                }
+                if let Some(change) = change {
+                    tell(change);
                 }
                 let mut seen = self.0.seen.lock().unwrap_or_else(|e| e.into_inner());
                 *seen = (*seen).max(Some(reading.ts));
@@ -588,6 +599,7 @@ mod tests {
         water: Water,
         history: History,
         boost: Boost,
+        told: Arc<Mutex<Vec<Change>>>,
         rounds: watch::Sender<Latest>,
         began: DateTime<Utc>,
     }
@@ -596,11 +608,17 @@ mod tests {
         let (rounds, latest) = watch::channel(Latest::default());
         let boost = Boost::new(crate::settings::Interval::from(60), 4);
         let water = Water::default();
-        tokio::spawn(water.clone().run(latest, history.clone(), boost.clone()));
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let tell = {
+            let told = told.clone();
+            move |change| told.lock().unwrap().push(change)
+        };
+        tokio::spawn(water.clone().run(latest, history.clone(), boost.clone(), tell));
         Tank {
             water,
             history,
             boost,
+            told,
             rounds,
             // To the second: the history keeps milliseconds.
             began: DateTime::from_timestamp(Utc::now().timestamp() - 1800, 0).unwrap(),
@@ -662,6 +680,7 @@ mod tests {
         assert_eq!(tank.boost.view().reasons[0].reason, BOOST_REASON);
         let (id, kept) = history.newest_top_off().unwrap().expect("kept in the history");
         assert_eq!((kept.at, kept.settled_at), (found.at, None));
+        assert_eq!(*tank.told.lock().unwrap(), [Change::Detected(found)]);
 
         // The daemon restarts in the middle of it: the watch carries on from the history.
         let tank = Tank {
@@ -682,6 +701,7 @@ mod tests {
         assert!(!settled.settling(Utc::now()));
         assert!(!tank.boost.view().active);
         assert_eq!(history.newest_top_off().unwrap(), Some((id, settled)));
+        assert_eq!(*tank.told.lock().unwrap(), [Change::Settled(settled)]);
 
         // And again once it has settled: the level before it is not found a second time.
         let tank = Tank {
@@ -692,5 +712,6 @@ mod tests {
             tank.round(minute, 7.2, 2.5).await;
         }
         assert_eq!(history.newest_top_off().unwrap(), Some((id, settled)));
+        assert_eq!(*tank.told.lock().unwrap(), []);
     }
 }

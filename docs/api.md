@@ -111,6 +111,8 @@ daemon starts.
 | `GET` | `/api/events` | When the light was on and the pump ran, pulled from the configured event sources |
 | `GET` | `/api/boost` | Whether the box is reading faster than its interval, why and until when |
 | `POST` | `/api/boost` | Read every 10 seconds for a while |
+| `GET` | `/api/summary` | The last 24 hours in words, as the daily Slack message has them |
+| `POST` | `/api/summary/send` | Send that summary to Slack now |
 | `GET` | `/api/settings` | The name, reading interval and targets in effect, and what only the config file decides |
 | `PUT` | `/api/settings` | Change the name, reading interval or targets |
 | `GET` | `/api/health` | Version, uptime, probes, history, publishers, event sources |
@@ -165,6 +167,7 @@ person:
   "clock_synchronized": true,
   "boost": null,
   "top_off": null,
+  "advice": [],
   "readings": [
     {"sensor": "ph", "unit": "pH", "value": 6.0, "ts": "2026-12-18T07:19:00.892188Z",
      "quality": "good", "flag": null, "age_s": 3, "status": "good", "error": null,
@@ -200,6 +203,19 @@ and the box reads fast until then; `settled_at` and `after` are `null`
 meanwhile. `after` stays `null` when the box stopped waiting after 45
 minutes. While it is `settling`, where the readings sit against their
 targets says nothing yet.
+
+`advice` is what to do about the water, in the order to do it, on a box
+whose `usage` is `hydroponics` ([ADR 0016](adr/0016-advice-and-slack.md));
+empty when the water is fine:
+
+```json
+[{"about": "ec", "text": "EC is above target: add plain water, no nutrients, until it is within 1 to 2 mS/cm. If the tank is full, take some out first."},
+ {"about": "ph", "text": "pH is above target: once EC is in range (changing it shifts pH too), add pH Down a few drops at a time. Wait 15 to 20 minutes and read again before adding more, until it is within 5.5 to 6.5."}]
+```
+
+`about` is `ec`, `ph` or `top_off`. Conductivity comes before pH. While a
+top-off settles the one entry says to wait. A reading the box doesn't
+stand by (uncalibrated, stale, doubted, not answering) is not advised on.
 
 One entry per configured probe, in the config's order. `stale_after_s` is
 three regular intervals, whatever `boost` says. `value`, `ts`, `quality`
@@ -800,6 +816,36 @@ already).
 seedypod sends this when the pump starts and stops
 ([Connecting to seedypod](seedypod.md)).
 
+## Summary
+
+### `GET /api/summary`
+
+The 24 hours up to now in words, as the daily Slack message has them
+([ADR 0016](adr/0016-advice-and-slack.md)). Any box answers this, with or
+without Slack.
+
+```json
+{"to": "2026-12-18T16:00:00Z",
+ "text": "*Lettuce tank* · the last 24 hours\n• *pH* 7.20 · down 0.60 · low 7.20, high 7.80 · above its target of 5.5 to 6.5\n• *EC* 2.50 mS/cm · down 0.57 · low 2.50, high 3.07 · above its target of 1 to 2 mS/cm\n• 1 top-off at <!date^1797559200^{time}|02:00 UTC>\n*What to do*\n• EC is above target: …"}
+```
+
+Per configured probe: the newest reading the box stands by, its change
+against the mean of the first hour of the span ("steady" under 0.05 pH,
+0.025 mS/cm, 0.5 °C; "over 3 h" when the readings cover less than the
+day), the lowest and highest, and where the newest sits against its
+target. Then the top-offs, and on a hydroponic box the `advice`. The text
+is Slack's markup; `<!date^…>` is a time Slack shows in the reader's zone.
+
+Errors: `500 history_failed`.
+
+### `POST /api/summary/send`
+
+Sends the summary to Slack now and answers `{"sent": true}` once it is
+queued; whether Slack took it is under `slack` in [health](#health).
+
+Errors: `404 not_found` (the config has no `[notify.slack]`),
+`429 too_soon` (one was sent less than a minute ago).
+
 ## Settings
 
 The page may change three things: the box's name, how often it reads, and
@@ -824,7 +870,7 @@ of the daemon's own and applies at once; see
   },
   "restart_pending": false,
   "file_only": {
-    "path": "/etc/sensorsd/config.toml", "listen": "0.0.0.0:80", "usage": "hydroponics",
+    "path": "/etc/sensorsd/config.toml", "listen": "0.0.0.0:80", "usage": "hydroponics", "slack": null,
     "probes": [{"sensor": "ph", "address": 99}, {"sensor": "ec", "address": 100}],
     "history": {"retention_days": 365},
     "publishers": [{"name": "seedypod", "kind": "seedypod", "url": "http://seedypod.local:3000"}],
@@ -908,7 +954,8 @@ Always `200` while the daemon answers.
   "history": {"rows": 8, "oldest": "2026-12-18T07:18:55.891Z", "newest": "2026-12-18T07:19:11.975Z",
               "last_id": 8, "size_bytes": 24576},
   "publishers": [],
-  "events": []
+  "events": [],
+  "slack": {"state": "ok", "last_success": "2026-12-18T16:00:01Z", "last_error": null, "daily": "08:00"}
 }
 ```
 
@@ -922,6 +969,7 @@ Always `200` while the daemon answers.
 | `history` | Row count, oldest and newest timestamps, the highest reading id ever given, and the database file's size. `{"error": …}` if it can't be read |
 | `publishers` | One entry per configured publisher, below |
 | `events` | One entry per configured event source: `name`; `state` (`idle` until a chart first asks, then `ok` or `failing`); `last_success`; `last_error`, such as `it answered 503` or `it refused the token (401); check the token`. Never the token or the url. Event sources don't change `status` |
+| `slack` | Only on a box with `[notify.slack]`: `state` (`idle` until the first message, then `ok` or `failing`), `last_success`, `last_error` such as `it answered 404 no_service`, and `daily`, the time of the daily summary or `null`. Never the webhook. Slack doesn't change `status` |
 
 A publisher entry:
 

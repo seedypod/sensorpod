@@ -158,6 +158,23 @@ Like publishers, event sources can only be set here, not from the page: a
 url that could be changed from the LAN would be a way to have the box send
 its token elsewhere.
 
+### `[notify.slack]`
+
+Optional. With it the box posts to a Slack channel when a top-off is
+noticed and when it has settled, with what to do about the water, and a
+summary of the last 24 hours each day
+([ADR 0016](adr/0016-advice-and-slack.md)). Create an incoming webhook for
+the channel in Slack and paste its address here.
+
+| Key | Type | Default | Valid | |
+|---|---|---|---|---|
+| `webhook` | string | required | an `http://` or `https://` URL | The incoming webhook's address. A secret: whoever has it can post to the channel. Never shown by the page or the API |
+| `daily` | string | none | `HH:MM`, 24-hour | When the summary is sent each day, by the box's clock (`timedatectl` shows its time zone). Left out, there is no daily summary |
+
+Top-off messages need `usage = "hydroponics"` and a conductivity probe; the
+summary doesn't. `POST /api/summary/send` sends the summary now, which is
+the quick way to check the webhook.
+
 ### `[display]`
 
 The ST7789 on SPI0. Wiring, and what's unverified, is in

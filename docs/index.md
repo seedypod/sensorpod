@@ -12,7 +12,7 @@ contents.
 - [Using the page](using-the-page.md) — A tour for the person looking after a tank: Readings, Calibration, Settings and API, what each warning means, and a first calibration.
 - [How it works](how-it-works.md) — From probe to chart on one page: the reading loop, quality, history, the watcher, publishers, events, updates, and what survives a power cut.
 - [Connecting to seedypod](seedypod.md) — Joining the box to a tower: the steps on both sides, what to expect, troubleshooting.
-- [Architecture decision records](adr/index.md) — Why things are the way they are, most recently [0015](adr/0015-top-offs.md): in a hydroponic tank a sudden fall in conductivity is read as a top-off, not as drift.
+- [Architecture decision records](adr/index.md) — Why things are the way they are, most recently [0016](adr/0016-advice-and-slack.md): the box says what to do about the water, and can say it in Slack.
 - [Implementation plan](implementation-plan.md) — Phases to 1.0 with parallelism markers and each task's state, including core's ingest endpoint.
 - [Configuration](configuration.md) — Every key of the TOML config, the command-line flags and the paths on the Pi.
 - [Local API](api.md) — The JSON API on the LAN: readings, history, calibration, backup, events, settings, health, update; and how the local page's files are served.

@@ -151,6 +151,10 @@ function showVerdict() {
     $("verdict-icon").replaceChildren(icon(v.icon));
   }
   once($("verdict-more"), v.more + (v.calibrate ? "+" : ""), () => [...chips(v.more), ...(v.calibrate ? [" ", el("a", { href: "#calibration", text: "Calibrate" })] : [])]);
+  // What to do next, in the box's own words and order. A settling top-off has said its one thing already.
+  const data = state.readings, todo = data && state.online !== false && v.short !== "Settling" ? data.advice || [] : [];
+  once($("advice"), todo.map((a) => a.text).join("|"), () => todo.map((a) => el("li", { text: a.text })));
+  $("advice").hidden = todo.length === 0;
   return v;
 }
 

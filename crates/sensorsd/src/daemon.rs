@@ -18,6 +18,7 @@ use crate::display::{
     view::{PublisherState, PublisherView},
 };
 use crate::history::History;
+use crate::notify::{self, Reporter};
 use crate::probes::ProbeHandle;
 use crate::publish::{self, State};
 use crate::reading::{ReadingSink, SensorKind};
@@ -135,11 +136,38 @@ where
     let water = Water::default();
     let dilutes =
         config.usage == Usage::Hydroponics && config.probes.iter().any(|p| p.sensor == SensorKind::Ec);
+    // Slack, when the config has a webhook (ADR 0016): what the watch finds, and the day's summary.
+    let (found, changes) = tokio::sync::mpsc::unbounded_channel();
+    let mut reporter = None;
+    if let Some(slack) = &config.notify.slack {
+        match notify::spawn(slack) {
+            Ok((notifier, sending)) => {
+                background.0.push(sending);
+                let sensors: Vec<SensorKind> = config.probes.iter().map(|p| p.sensor).collect();
+                let report = Reporter::new(
+                    notifier,
+                    history.clone(),
+                    settings.clone(),
+                    config.usage,
+                    &sensors,
+                    latest.clone(),
+                );
+                background
+                    .0
+                    .push(tokio::spawn(report.clone().run(changes, slack.daily())));
+                reporter = Some(report);
+            }
+            Err(e) => tracing::error!("Slack can't be used: {e:#}"),
+        }
+    }
     if dilutes {
         background.0.push(tokio::spawn(water.clone().run(
             latest.clone(),
             history.clone(),
             boost.clone(),
+            move |change| {
+                let _ = found.send(change);
+            },
         )));
     }
 
@@ -148,6 +176,7 @@ where
         .with_settings(settings.clone())
         .with_boost(boost.clone())
         .with_water(water)
+        .with_reporter(reporter)
         .with_publishers({
             let status = publish_status.clone();
             Arc::new(move || serde_json::json!(status.snapshot()))

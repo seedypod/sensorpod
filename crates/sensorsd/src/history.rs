@@ -577,6 +577,37 @@ impl History {
         Ok(())
     }
 
+    /// The top-offs noticed with `from <= at < to`, oldest first.
+    pub fn top_offs(&self, from: DateTime<Utc>, to: DateTime<Utc>) -> Result<Vec<TopOff>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare_cached(
+            "SELECT ts_ms, settled_ms, ec_before, ph_before, ec_after, ph_after
+             FROM top_offs WHERE ts_ms >= ?1 AND ts_ms < ?2 ORDER BY ts_ms, id",
+        )?;
+        let rows = stmt.query_map(params![ceil_ms(from), ceil_ms(to)], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Option<i64>>(1)?,
+                Levels {
+                    ec: row.get(2)?,
+                    ph: row.get(3)?,
+                },
+                row.get::<_, Option<f64>>(4)?,
+                row.get::<_, Option<f64>>(5)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (at, settled, before, ec_after, ph_after) = row?;
+            Ok(TopOff {
+                at: from_ms_utc(at)?,
+                settled_at: settled.map(from_ms_utc).transpose()?,
+                before,
+                after: ec_after.map(|ec| Levels { ec, ph: ph_after }),
+            })
+        })
+        .collect()
+    }
+
     /// The top-off noticed last, with its id.
     pub fn newest_top_off(&self) -> Result<Option<(i64, TopOff)>> {
         let conn = self.conn();

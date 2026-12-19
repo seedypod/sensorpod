@@ -54,6 +54,8 @@ pub struct Config {
     pub display: DisplayConfig,
     #[serde(default)]
     pub update: UpdateConfig,
+    #[serde(default)]
+    pub notify: NotifyConfig,
     /// The file this was loaded from; `None` for a config parsed from text.
     #[serde(skip)]
     pub origin: Option<crate::settings::Origin>,
@@ -69,6 +71,34 @@ pub enum Usage {
     Hydroponics,
     /// Anything else: the box reports what it reads and draws no conclusions.
     Other,
+}
+
+/// Who is told what the box finds, beyond its own page (ADR 0016).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct NotifyConfig {
+    pub slack: Option<SlackConfig>,
+}
+
+/// A Slack incoming webhook: a message when a top-off is noticed and when
+/// it has settled, and a summary of the day.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlackConfig {
+    /// The webhook's URL. Whoever has it can post to the channel, so it is kept as a token is.
+    pub webhook: Token,
+    /// When the summary of the last 24 hours is sent each day, `HH:MM` by
+    /// the box's clock; none when left out.
+    #[serde(default)]
+    pub daily: Option<String>,
+}
+
+impl SlackConfig {
+    /// `daily` as a time of day; `None` when there is none or it can't be read.
+    pub fn daily(&self) -> Option<chrono::NaiveTime> {
+        let text = self.daily.as_deref()?;
+        chrono::NaiveTime::parse_from_str(text, "%H:%M").ok()
+    }
 }
 
 /// A system that knows what happened around the tank and serves it as
@@ -624,6 +654,24 @@ impl Config {
             }
         }
 
+        if let Some(slack) = &self.notify.slack {
+            let webhook = slack.webhook.expose();
+            let usable = reqwest::Url::parse(webhook)
+                .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host_str().is_some());
+            if !usable {
+                problems.push(
+                    "notify.slack: webhook isn't a URL: paste the incoming webhook's whole address,                      https://hooks.slack.com/services/…"
+                        .to_owned(),
+                );
+            }
+            if slack.daily.is_some() && slack.daily().is_none() {
+                problems.push(format!(
+                    "notify.slack: daily = \"{}\" isn't a time of day: use 24-hour HH:MM, e.g. \"08:00\"",
+                    slack.daily.as_deref().unwrap_or_default()
+                ));
+            }
+        }
+
         for (i, source) in self.events.iter().enumerate() {
             let name = &source.name;
             if name.trim().is_empty() {
@@ -756,6 +804,38 @@ mod tests {
         let mut problems = problems(text);
         assert_eq!(problems.len(), 1, "{problems:?}");
         problems.remove(0)
+    }
+
+    #[test]
+    fn slack_needs_a_webhook_that_is_a_url_and_a_daily_time_that_is_one() {
+        let slack = |fields: &str| format!("{TWO_PROBES}[notify.slack]\n{fields}").parse::<Config>();
+        let config =
+            slack("webhook = \"https://hooks.slack.com/services/T0/B0/s3cret\"\ndaily = \"08:00\"\n")
+                .unwrap();
+        let held = config.notify.slack.unwrap();
+        assert_eq!(held.daily(), chrono::NaiveTime::from_hms_opt(8, 0, 0));
+        assert!(
+            !format!("{held:?}").contains("s3cret"),
+            "the webhook is never printed"
+        );
+        assert_eq!(
+            slack("webhook = \"https://hooks.slack.com/services/T0/B0/x\"\n")
+                .unwrap()
+                .notify
+                .slack
+                .unwrap()
+                .daily(),
+            None
+        );
+
+        let err = slack("webhook = \"hooks.slack.com/s3cret\"\ndaily = \"8am\"\n")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("webhook isn't a URL"), "{err}");
+        assert!(err.contains("daily = \"8am\" isn't a time of day"), "{err}");
+        assert!(!err.contains("s3cret"), "{err}");
+        let none: Config = TWO_PROBES.parse().unwrap();
+        assert_eq!(none.notify.slack, None);
     }
 
     #[test]

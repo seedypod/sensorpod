@@ -14,6 +14,7 @@ use serde::Serialize;
 
 use super::error::ApiError;
 use super::ApiState;
+use crate::advice::{self, advice, Advice};
 use crate::config::Target;
 use crate::reading::{Flag, Quality, Reading, SensorKind};
 
@@ -74,6 +75,9 @@ pub(super) struct CurrentAll {
     boost: Option<crate::boost::View>,
     /// The last top-off the box noticed, for a day after it; `null` otherwise.
     top_off: Option<TopOffView>,
+    /// What to do about the water, in order; empty when it is fine, and on a
+    /// box that isn't for hydroponics.
+    advice: Vec<Advice>,
     readings: Vec<Current>,
 }
 
@@ -160,6 +164,20 @@ impl ApiState {
 
 pub(super) async fn current(State(state): State<ApiState>) -> Json<CurrentAll> {
     let boost = state.boost.view();
+    let readings = state.current();
+    let top_off = state.water.top_off(state.now());
+    // Only what the box stands by is advised on.
+    let trusted = |sensor| {
+        readings
+            .iter()
+            .find(|c| c.sensor == sensor && c.status == Status::Good && c.calibrated != Some(false))
+            .and_then(|c| c.value)
+    };
+    let water = advice::Water {
+        ph: trusted(SensorKind::Ph),
+        ec: trusted(SensorKind::Ec),
+        settling: top_off.is_some_and(|top_off| top_off.settling(state.now())),
+    };
     Json(CurrentAll {
         now: state.now(),
         name: state.settings.name(),
@@ -167,7 +185,8 @@ pub(super) async fn current(State(state): State<ApiState>) -> Json<CurrentAll> {
         stale_after_s: state.stale_after_s(),
         clock_synchronized: state.clock_synchronized(),
         boost: boost.active.then_some(boost),
-        top_off: state.water.top_off(state.now()).map(|top_off| TopOffView {
+        advice: advice(state.usage, water, &state.settings.targets()),
+        top_off: top_off.map(|top_off| TopOffView {
             state: if top_off.settling(state.now()) {
                 "settling"
             } else {
@@ -175,7 +194,7 @@ pub(super) async fn current(State(state): State<ApiState>) -> Json<CurrentAll> {
             },
             top_off,
         }),
-        readings: state.current(),
+        readings,
     })
 }
 
