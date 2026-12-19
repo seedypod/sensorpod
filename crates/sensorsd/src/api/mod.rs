@@ -294,6 +294,8 @@ pub fn router(state: ApiState) -> Router {
         .route("/readings/{sensor}/live", post(live::watch))
         .route("/history/{sensor}", get(history::raw))
         .route("/history/{sensor}/buckets", get(history::buckets))
+        .route("/history/clear", post(history::clear_all))
+        .route("/history/{sensor}/clear", post(history::clear))
         .route("/calibration", get(calibration::all))
         .route("/calibration/{sensor}", get(calibration::one))
         .route("/calibration/{sensor}/{point}", post(calibration::calibrate))

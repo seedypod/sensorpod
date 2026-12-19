@@ -94,6 +94,8 @@ daemon starts.
 | `POST` | `/api/readings/{sensor}/live` | Watch one probe: the last 30 s of back-to-back readings, for calibration |
 | `GET` | `/api/history/{sensor}` | Raw readings in a time span |
 | `GET` | `/api/history/{sensor}/buckets` | The span reduced to mean, min and max per bucket |
+| `POST` | `/api/history/{sensor}/clear` | Delete one sensor's stored readings |
+| `POST` | `/api/history/clear` | Delete every sensor's stored readings |
 | `GET` | `/api/calibration` | Calibration state of every calibrated probe |
 | `GET` | `/api/calibration/{sensor}` | One probe's calibration state |
 | `POST` | `/api/calibration/{sensor}/{point}` | Store a calibration point, or clear the calibration |
@@ -312,6 +314,24 @@ calibrated. `mean`, `min` and `max` cover every reading in the bucket;
 `null` when the bucket has none. `intervals` is as in the raw history. `bucket_s` is
 the width the span was actually cut into: `to - from` over `buckets`,
 rounded up to a whole millisecond.
+
+### `POST /api/history/{sensor}/clear` and `POST /api/history/clear`
+
+Delete the stored readings of one sensor, or of all of them. It is for
+readings taken before a calibration: they are on the old scale, and would
+stay in the charts and the hourly trend until they aged out.
+
+```json
+{ "sensor": "ph", "cleared": 1840 }
+```
+
+`sensor` is `null` when all were cleared. The calibration log, the record of
+reading intervals and each publisher's place stay. A reading a publisher
+hadn't delivered yet is deleted with the rest; what a consumer already
+received is not touched. The current reading stays in `GET /api/readings`
+(it is the sampler's, not the store's). Like every `POST` it needs the JSON
+content type. `404 not_found` for a sensor the box doesn't have; `500
+history_failed` if the database couldn't be written.
 
 ## Calibration
 
