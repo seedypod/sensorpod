@@ -9,6 +9,9 @@ profile as `knowledge/` and as seedypod/core). Concepts carry frontmatter with
 `status`, `generated` and `sources`; `index.md` files are plain tables of
 contents.
 
+- [Using the page](using-the-page.md) — A tour for the person looking after a tank: Readings, Calibration, Settings and API, what each warning means, and a first calibration.
+- [How it works](how-it-works.md) — From probe to chart on one page: the reading loop, quality, history, the watcher, publishers, events, updates, and what survives a power cut.
+- [Connecting to seedypod](seedypod.md) — Joining the box to a tower: the steps on both sides, what to expect, troubleshooting.
 - [Architecture decision records](adr/index.md) — Why things are the way they are, most recently [0013](adr/0013-calibration-snapshots.md): the box keeps each circuit's calibration as it changes, so one can be put back.
 - [Implementation plan](implementation-plan.md) — Phases to 1.0 with parallelism markers and each task's state, including core's ingest endpoint.
 - [Configuration](configuration.md) — Every key of the TOML config, the command-line flags and the paths on the Pi.
