@@ -4,7 +4,7 @@ title: "Local API"
 description: "The JSON API sensorsd serves on the LAN: current readings, history, calibration, health and self-update, with each route's parameters, response shape, status codes and errors, the calibration order rules, and the cross-origin and Host guards."
 status: "draft"
 generated: {"by": "claude/fable-5.2", "at": "2026-12-19T03:30:00+00:00"}
-sources: [{"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/mod.rs", "title": "crates/sensorsd/src/api/mod.rs: router, trust model, cross-origin guard"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/page.rs", "title": "crates/sensorsd/src/api/page.rs: the local page's files, their types and caching"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/readings.rs", "title": "crates/sensorsd/src/api/readings.rs: current readings and read-now"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/history.rs", "title": "crates/sensorsd/src/api/history.rs: raw and bucketed history"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/calibration.rs", "title": "crates/sensorsd/src/api/calibration.rs: calibration status, points and order rules"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/health.rs", "title": "crates/sensorsd/src/api/health.rs: health"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/error.rs", "title": "crates/sensorsd/src/api/error.rs: error codes and statuses"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/tests.rs", "title": "crates/sensorsd/src/api/tests.rs: the behaviour the tests pin"}, {"resource": "./adr/0005-readings-and-publishing.md", "title": "ADR 0005: Readings, calibration and publishing"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/update.rs", "title": "crates/sensorsd/src/api/update.rs: the update routes"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/update.rs", "title": "crates/sensorsd/src/update.rs: what GET /api/update reports"}, {"resource": "./adr/0011-self-update.md", "title": "ADR 0011: Self-update from the local page"}]
+sources: [{"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/mod.rs", "title": "crates/sensorsd/src/api/mod.rs: router, trust model, cross-origin guard"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/page.rs", "title": "crates/sensorsd/src/api/page.rs: the local page's files, their types and caching"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/readings.rs", "title": "crates/sensorsd/src/api/readings.rs: current readings and read-now"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/history.rs", "title": "crates/sensorsd/src/api/history.rs: raw and bucketed history"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/calibration.rs", "title": "crates/sensorsd/src/api/calibration.rs: calibration status, points and order rules"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/health.rs", "title": "crates/sensorsd/src/api/health.rs: health"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/error.rs", "title": "crates/sensorsd/src/api/error.rs: error codes and statuses"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/tests.rs", "title": "crates/sensorsd/src/api/tests.rs: the behaviour the tests pin"}, {"resource": "./adr/0005-readings-and-publishing.md", "title": "ADR 0005: Readings, calibration and publishing"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/update.rs", "title": "crates/sensorsd/src/api/update.rs: the update routes"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/update.rs", "title": "crates/sensorsd/src/update.rs: what GET /api/update reports"}, {"resource": "./adr/0011-self-update.md", "title": "ADR 0011: Self-update from the local page"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/api/snapshots.rs", "title": "crates/sensorsd/src/api/snapshots.rs: calibration snapshots and restoring one"}, {"resource": "./adr/0013-calibration-snapshots.md", "title": "ADR 0013: The box keeps each circuit's calibration as it changes"}]
 ---
 
 # Local API
@@ -99,6 +99,8 @@ daemon starts.
 | `GET` | `/api/calibration` | Calibration state of every calibrated probe |
 | `GET` | `/api/calibration/{sensor}` | One probe's calibration state |
 | `POST` | `/api/calibration/{sensor}/{point}` | Store a calibration point, or clear the calibration |
+| `GET` | `/api/calibration/{sensor}/snapshots` | The calibrations the box has kept for this probe, newest first |
+| `POST` | `/api/calibration/{sensor}/snapshots/{id}/restore` | Put a kept calibration back on the circuit |
 | `GET` | `/api/backup` | The settings changed from the page and each circuit's calibration, as one document |
 | `POST` | `/api/backup/restore` | Put such a document back |
 | `GET` | `/api/events` | When the light was on and the pump ran, pulled from the configured event sources |
@@ -132,6 +134,7 @@ person:
 | 422 | `invalid_settings` | A settings save with values that can't be used; `fields` says which |
 | 422 | `invalid_backup` | A backup that can't be restored whole; `problems` says why, and nothing was changed |
 | 502 | `restore_incomplete` | A restore of which a part failed after the check; `parts` says which went in |
+| 502 | `restore_failed` | A kept calibration that couldn't be put back on its circuit; the message says whether the circuit was touched |
 | 500 | `settings_failed` | A settings save the box couldn't keep; nothing was changed |
 | 421 | `unknown_host` | The request's `Host` isn't a name the box goes by ([Trust](#trust)) |
 | 500 | `history_failed` | The box couldn't read its history database, or couldn't write to its calibration log before an EC `dry` or `clear` (nothing was sent to the circuit) |
@@ -429,7 +432,8 @@ has just cleared low and high; the circuit stored the point but its first
 reply was lost; the point is stored but the box couldn't record when; the
 box's clock hasn't been set from the network since it started
 (`clock_synchronized` in [health](#health)), so the recorded time may be
-wrong.
+wrong; the calibration this step replaced wasn't kept, because no
+[snapshot](#snapshots) could be taken.
 
 If the circuit goes quiet after the point was sent, the box asks it again.
 When the point count proves the point went in, the step succeeds with a
@@ -443,6 +447,99 @@ Errors: `400` (reference out of range, a reference where none is taken, bad
 JSON), `404` (no such sensor or point), `409 busy`, `409 out_of_order`,
 `500 history_failed` (EC `dry` and `clear` only), `502`/`503
 probe_unavailable`, `unconfirmed`.
+
+### Snapshots
+
+The box keeps each circuit's calibration as it changes
+([ADR 0013](adr/0013-calibration-snapshots.md)), so one that is cleared or
+calibrated over by mistake can be put back. A snapshot is the circuit's
+export, as in a [backup](#backup), with the box's record of the points in
+force. One is taken after every point the circuit confirms, and before a
+`clear`, a pH `mid`, an EC `dry` or a restore replaces what a circuit with
+points holds. A snapshot the same as the sensor's newest isn't stored
+again, a circuit with no points isn't kept, and the newest 50 per sensor
+are kept.
+
+Taking one adds a few seconds to the step. It never fails the step: after
+a point a failure is only logged, and before a replacing step it is a
+`warning` on the step's reply.
+
+> The export underneath has been read from the real circuits (five strings
+> from the pH circuit, ten from the EC). The import, so every restore,
+> hasn't been run on the hardware yet; ADR 0012 and ADR 0013 list what to
+> check.
+
+#### `GET /api/calibration/{sensor}/snapshots`
+
+Never goes to the circuit.
+
+| Parameter | |
+|---|---|
+| `strings` | `1` to include each snapshot's export strings. Left out, or `0`, they aren't sent |
+
+```json
+{
+  "sensor": "ph",
+  "kept": 50,
+  "snapshots": [
+    {
+      "id": 2, "at": "2026-12-19T03:43:38.139Z", "why": "after:low", "points": 2,
+      "circuit": "pH", "firmware": "2.14",
+      "record": [
+        {"point": "mid", "at": "2026-12-19T03:43:28.447Z", "reference": 7.0, "reading": null},
+        {"point": "low", "at": "2026-12-19T03:43:36.313Z", "reference": 4.0, "reading": null}
+      ]
+    },
+    {
+      "id": 1, "at": "2026-12-19T03:43:30.276Z", "why": "after:mid", "points": 1,
+      "circuit": "pH", "firmware": "2.14",
+      "record": [{"point": "mid", "at": "2026-12-19T03:43:28.447Z", "reference": 7.0, "reading": null}]
+    }
+  ]
+}
+```
+
+| Field | |
+|---|---|
+| `kept` | How many the box keeps per sensor before the oldest go |
+| `id` | What a restore names. Ids are the box's own and aren't reused |
+| `at` | When the snapshot was taken |
+| `why` | `after:<point>` (the point just stored), `before:clear`, `before:mid` or `before:dry` (what was about to replace it), `before:restore`, or `restored` |
+| `points` | Points the circuit held |
+| `circuit`, `firmware` | How the circuit named itself |
+| `record` | The box's record of the calibration in force then, as in [calibration](#get-apicalibration-and-get-apicalibrationsensor); empty for a circuit calibrated elsewhere |
+| `strings` | The circuit's export, only with `strings=1` |
+
+Errors: `400` (a `strings` that is neither), `404` (no such sensor, or one
+that isn't calibrated here), `500 history_failed`.
+
+#### `POST /api/calibration/{sensor}/snapshots/{id}/restore`
+
+Replaces the calibration on the sensor's circuit with the snapshot's, the
+way a [backup's](#post-apibackuprestore) goes back: what the circuit holds
+is kept as a snapshot first, a `reset` entry goes into the log before the
+first string is sent, then `restore`, then the snapshot's record with its
+own times. No body. It takes up to half a minute and runs to completion on
+the box even if the client disconnects.
+
+The reply is the sensor's calibration state, as after a calibration step,
+with `restored` (the snapshot, as listed) and `warnings`: the calibration
+replaced wasn't kept; the circuit holds another number of points than the
+snapshot was taken with; the box couldn't record the restore.
+
+A restore that fails is `502 restore_failed`. The message says whether
+anything was sent to the circuit. If something was, the box can't tell what
+the circuit now holds and the log's `reset` stands: restore again, or
+calibrate.
+
+Errors: `403 cross_origin`, `404` (no such sensor, or no snapshot of that
+id for it), `409 busy`, `415`, `500 history_failed`, `500 internal`,
+`502 restore_failed`.
+
+The page's Calibration view lists a probe's snapshots under its record as
+"Earlier states", asked for when the list is opened, each with "Restore…";
+the confirmation names when the calibration is from and which points it
+holds.
 
 ## Backup
 
