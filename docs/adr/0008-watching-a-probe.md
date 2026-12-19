@@ -57,6 +57,17 @@ under 1 % of the reading for conductivity. The thresholds, the two-minute
 give-up and the "right cup?" distances are named constants in `util.js`.
 A point is always saved by a tap, never by itself.
 
+**Amended 2026-12-18: a moving reading can be saved by asking.** On the
+first calibration of the real probes the pH reading in the 4.00 buffer kept
+moving by about 0.04, twice the threshold, and the point couldn't be stored
+from the page at all. Once ten seconds have been watched and the reading
+isn't steady, the step offers "Save anyway…", which names the spread and
+the threshold and asks again before storing. The save button itself still
+works only on a steady reading. The trace draws the threshold as two dashed
+lines over the ten seconds it judges, so a person can see how far off steady
+the reading is. The box never enforced the rule: `POST
+/api/calibration/{sensor}/{point}` stores a point whenever it is asked.
+
 **The record.** Each calibration event now keeps the solution's value and
 the reading the probe gave just before the point was stored (history schema
 3). The reading is the watcher's newest sample, if fresher than five
