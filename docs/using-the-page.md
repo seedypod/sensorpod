@@ -37,10 +37,15 @@ rest of the sentence reports the other probe.
 | **Can't vouch for …**, "its last reading is 4 min old" | The newest reading is older than three intervals (stale) | Usually passes by itself; if not, look at Settings for what has stopped |
 | **Can't vouch for …**, "it hasn't been calibrated" | The circuit holds no calibration point | Calibrate; the line links there |
 | **Can't vouch for …**, "the box doubts the last reading because …" | The box marked the reading `suspect`; see [why a reading is doubted](#why-a-reading-is-doubted) | Depends on the reason |
+| **Top-off detected, waiting for it to settle** | Conductivity fell by a tenth or more between readings, which in a tank only added water does. The line says from what and when, and where the readings stand now. It stays until ten minutes of readings agree, 45 minutes at most, and the box reads every ten seconds meanwhile | Wait. Let the pump mix the tank before adjusting anything: what the probes read now is not yet the tank's |
 | **pH is above target**, **Both probes are off target** | The reading is good but outside the target range you set | Act on the tank, or change the target in Settings if it is wrong for your plants |
 | **The water is fine** | Every probe is calibrated, fresh, not doubted and inside its target | Nothing |
 | **Lost contact with the box** | Two polls in a row went unanswered. The page retries every 5 seconds and carries on by itself | Check the box has power and network |
 | **The box is restarting to finish an update** | The silence is an update's restart | Wait; about twenty seconds |
+
+A top-off is only noticed when the box is set up for hydroponics, which it
+is unless its config file says otherwise (Settings, under Probes, shows
+"Used for").
 
 Being off target is the last thing checked on purpose: a reading the box
 can't vouch for shouldn't send anyone to adjust a tank.
@@ -77,6 +82,9 @@ chart.
   quarter of an hour of good readings. In the hour after a calibration it
   compares only what was read since, and says "Steady since calibration"
   until there is a quarter of an hour of that and a change worth the name.
+  A top-off is treated the same way: "Settling after a top-off" while the
+  water mixes, then "Steady since the top-off", counted from where it
+  settled. A step is never reported as a trend.
 - **The target** is the range from Settings. It draws the band on the chart
   and decides "above" and "below". It never changes what is recorded or
   sent anywhere.

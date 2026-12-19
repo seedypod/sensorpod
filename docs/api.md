@@ -164,6 +164,7 @@ person:
   "stale_after_s": 180,
   "clock_synchronized": true,
   "boost": null,
+  "top_off": null,
   "readings": [
     {"sensor": "ph", "unit": "pH", "value": 6.0, "ts": "2026-12-18T07:19:00.892188Z",
      "quality": "good", "flag": null, "age_s": 3, "status": "good", "error": null,
@@ -182,6 +183,23 @@ as in [health](#health).
 interval, or 10 while the box has been asked to read faster, and then
 `boost` says why and until when, as [`GET /api/boost`](#reading-faster)
 does. `boost` is `null` otherwise.
+
+`top_off` is the last top-off the box noticed, for a day after it, on a
+box whose `usage` is `hydroponics` ([ADR 0015](adr/0015-top-offs.md)):
+
+```json
+{"state": "settled", "at": "2026-12-18T10:05:01Z", "settled_at": "2026-12-18T10:17:01Z",
+ "before": {"ec": 3.07, "ph": 7.8}, "after": {"ec": 2.5, "ph": 7.2}}
+```
+
+`at` is the reading that showed it: conductivity at least 8 % and
+0.1 mS/cm under the median of the readings before. `before` is that
+median, and the pH over the same readings (`null` without a pH probe).
+`state` is `settling` until ten minutes of conductivity readings agree,
+and the box reads fast until then; `settled_at` and `after` are `null`
+meanwhile. `after` stays `null` when the box stopped waiting after 45
+minutes. While it is `settling`, where the readings sit against their
+targets says nothing yet.
 
 One entry per configured probe, in the config's order. `stale_after_s` is
 three regular intervals, whatever `boost` says. `value`, `ts`, `quality`
@@ -806,7 +824,7 @@ of the daemon's own and applies at once; see
   },
   "restart_pending": false,
   "file_only": {
-    "path": "/etc/sensorsd/config.toml", "listen": "0.0.0.0:80",
+    "path": "/etc/sensorsd/config.toml", "listen": "0.0.0.0:80", "usage": "hydroponics",
     "probes": [{"sensor": "ph", "address": 99}, {"sensor": "ec", "address": 100}],
     "history": {"retention_days": 365},
     "publishers": [{"name": "seedypod", "kind": "seedypod", "url": "http://seedypod.local:3000"}],

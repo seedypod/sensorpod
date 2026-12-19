@@ -74,6 +74,7 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::Serialize;
 
 use crate::reading::{Flag, Quality, Reading, ReadingSink, SensorKind};
+use crate::water::{Levels, TopOff};
 
 /// Rows deleted per transaction while pruning.
 pub const PRUNE_CHUNK: usize = 5_000;
@@ -130,6 +131,17 @@ const MIGRATIONS: &[&str] = &[
         record   TEXT    NOT NULL
     );
     CREATE INDEX calibration_snapshots_sensor ON calibration_snapshots (sensor, id);
+",
+    "
+    CREATE TABLE top_offs (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts_ms      INTEGER NOT NULL,
+        settled_ms INTEGER,
+        ec_before  REAL    NOT NULL,
+        ph_before  REAL,
+        ec_after   REAL,
+        ph_after   REAL
+    );
 ",
 ];
 
@@ -504,8 +516,12 @@ impl History {
     /// Deletes every reading of one sensor, or of all of them, and returns how
     /// many went. Cursors, the calibration log and the interval record stay, and
     /// ids are never used again, so a publisher carries on from where it was:
-    /// what it hadn't delivered yet is gone with the rest.
+    /// what it hadn't delivered yet is gone with the rest. The top-offs go
+    /// with the conductivity readings they were read from.
     pub fn clear(&self, sensor: Option<SensorKind>) -> Result<usize> {
+        if sensor.is_none_or(|sensor| sensor == SensorKind::Ec) {
+            self.conn().execute("DELETE FROM top_offs", [])?;
+        }
         let mut cleared = 0;
         loop {
             // One implicit transaction per chunk, as in `prune`.
@@ -527,6 +543,75 @@ impl History {
                 return Ok(cleared);
             }
         }
+    }
+
+    /// Keeps a top-off the box has just noticed (ADR 0015) and returns its id.
+    pub fn record_top_off(&self, top_off: &TopOff) -> Result<i64> {
+        let conn = self.conn();
+        conn.execute(
+            "INSERT INTO top_offs (ts_ms, settled_ms, ec_before, ph_before, ec_after, ph_after)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                top_off.at.timestamp_millis(),
+                top_off.settled_at.map(|at| at.timestamp_millis()),
+                top_off.before.ec,
+                top_off.before.ph,
+                top_off.after.map(|after| after.ec),
+                top_off.after.and_then(|after| after.ph),
+            ],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    /// Notes when a kept top-off settled, and where.
+    pub fn settle_top_off(&self, id: i64, top_off: &TopOff) -> Result<()> {
+        self.conn().execute(
+            "UPDATE top_offs SET settled_ms = ?2, ec_after = ?3, ph_after = ?4 WHERE id = ?1",
+            params![
+                id,
+                top_off.settled_at.map(|at| at.timestamp_millis()),
+                top_off.after.map(|after| after.ec),
+                top_off.after.and_then(|after| after.ph),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The top-off noticed last, with its id.
+    pub fn newest_top_off(&self) -> Result<Option<(i64, TopOff)>> {
+        let conn = self.conn();
+        let row = conn
+            .query_row(
+                "SELECT id, ts_ms, settled_ms, ec_before, ph_before, ec_after, ph_after
+                 FROM top_offs ORDER BY id DESC LIMIT 1",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, Option<i64>>(2)?,
+                        Levels {
+                            ec: row.get(3)?,
+                            ph: row.get(4)?,
+                        },
+                        row.get::<_, Option<f64>>(5)?,
+                        row.get::<_, Option<f64>>(6)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((id, at, settled, before, ec_after, ph_after)) = row else {
+            return Ok(None);
+        };
+        Ok(Some((
+            id,
+            TopOff {
+                at: from_ms_utc(at)?,
+                settled_at: settled.map(from_ms_utc).transpose()?,
+                before,
+                after: ec_after.map(|ec| Levels { ec, ph: ph_after }),
+            },
+        )))
     }
 
     /// Records one calibration event. `point` is the EZO point's name (`mid`,

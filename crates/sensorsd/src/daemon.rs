@@ -12,7 +12,7 @@ use tokio::task::JoinHandle;
 
 use crate::api::{self, ApiState};
 use crate::boost::Boost;
-use crate::config::Config;
+use crate::config::{Config, Usage};
 use crate::display::{
     self,
     view::{PublisherState, PublisherView},
@@ -20,9 +20,10 @@ use crate::display::{
 use crate::history::History;
 use crate::probes::ProbeHandle;
 use crate::publish::{self, State};
-use crate::reading::ReadingSink;
+use crate::reading::{ReadingSink, SensorKind};
 use crate::sampler::{self, Latest};
 use crate::settings::Settings;
+use crate::water::Water;
 
 const PRUNE_EVERY: Duration = Duration::from_secs(3600);
 /// How long requests in flight get to finish when the daemon stops.
@@ -129,10 +130,24 @@ where
         .0
         .push(tokio::spawn(boost.clone().run(settings.interval_changes())));
 
+    // A tank of nutrients gets a watch for water going in (ADR 0015); it reads what the
+    // loop publishes and never touches the probes.
+    let water = Water::default();
+    let dilutes =
+        config.usage == Usage::Hydroponics && config.probes.iter().any(|p| p.sensor == SensorKind::Ec);
+    if dilutes {
+        background.0.push(tokio::spawn(water.clone().run(
+            latest.clone(),
+            history.clone(),
+            boost.clone(),
+        )));
+    }
+
     let (stop_api, api_stopped) = tokio::sync::oneshot::channel::<()>();
     let api_state = ApiState::new(&config, history.clone(), latest.clone(), probes.clone())
         .with_settings(settings.clone())
         .with_boost(boost.clone())
+        .with_water(water)
         .with_publishers({
             let status = publish_status.clone();
             Arc::new(move || serde_json::json!(status.snapshot()))

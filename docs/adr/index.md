@@ -16,3 +16,4 @@ Format follows [seedypod/core](https://github.com/seedypod/core/tree/dev/docs/ad
 - [0012 A backup of the settings and the calibration](0012-backup.md) — proposed
 - [0013 The box keeps each circuit's calibration as it changes](0013-calibration-snapshots.md) — proposed
 - [0014 Reading faster for a while, when asked](0014-reading-faster-for-a-while.md) — proposed
+- [0015 A sudden fall in conductivity is a top-off, not drift](0015-top-offs.md) — proposed

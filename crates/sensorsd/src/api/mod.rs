@@ -72,6 +72,7 @@ use crate::reading::SensorKind;
 use crate::sampler::Latest;
 use crate::settings::Settings;
 use crate::update::{Paths, Updater};
+use crate::water::Water;
 
 use error::ApiError;
 
@@ -142,6 +143,8 @@ pub struct ApiState {
     settings: Settings,
     /// Whether the box is reading faster than that for a while, and why.
     boost: Boost,
+    /// The last top-off the box noticed.
+    water: Water,
     /// What the config file holds that the page may only look at.
     file_only: Arc<serde_json::Value>,
     /// How many points each circuit held when it was last asked, so the
@@ -173,6 +176,7 @@ impl ApiState {
             configured: config.probes.as_slice().into(),
             boost: Boost::new(settings.interval(), config.min_interval_s()),
             settings,
+            water: Water::default(),
             file_only: Arc::new(settings::file_only(config)),
             cal_points: Arc::default(),
             live: Arc::default(),
@@ -202,6 +206,12 @@ impl ApiState {
     /// Run on the requests for fast readings the reading loop follows.
     pub fn with_boost(mut self, boost: Boost) -> Self {
         self.boost = boost;
+        self
+    }
+
+    /// Report the top-offs the daemon's watch finds.
+    pub fn with_water(mut self, water: Water) -> Self {
+        self.water = water;
         self
     }
 
