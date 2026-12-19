@@ -48,6 +48,7 @@ static ASSETS: &[Asset] = &[
     asset!("update.js", "text/javascript; charset=utf-8"),
     asset!("api.js", "text/javascript; charset=utf-8"),
     asset!("logo.png", "image/png"),
+    asset!("splash.png", "image/png"),
     asset!(
         "vendor/three/three.module.min.js",
         "text/javascript; charset=utf-8"
