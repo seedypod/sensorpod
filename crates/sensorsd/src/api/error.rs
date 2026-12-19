@@ -63,6 +63,7 @@ impl ApiError {
             ),
             ProbeError::Ezo { source, .. } => match source {
                 EzoError::Calibration(why) => Self::bad_request(why.clone()),
+                EzoError::Import(why) => Self::bad_request(why.clone()),
                 EzoError::StillProcessing => Self::new(
                     StatusCode::SERVICE_UNAVAILABLE,
                     "probe_unavailable",

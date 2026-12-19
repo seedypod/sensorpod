@@ -60,7 +60,7 @@ use crate::reading::SensorKind;
 /// The log is a handful of entries a year; this is all of it for a long time.
 const LOG_SCAN: usize = 1000;
 /// The log entry written before an EC `dry` or `clear` goes to the circuit.
-const RESET: &str = "reset";
+pub(super) const RESET: &str = "reset";
 /// Entries of the log returned per sensor.
 const LOG_SHOWN: usize = 20;
 
@@ -87,14 +87,15 @@ struct SlopeView {
     health: Option<&'static str>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-struct Event {
-    point: String,
-    at: DateTime<Utc>,
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Event {
+    pub point: String,
+    pub at: DateTime<Utc>,
     /// The solution's value, in the sensor's unit; `null` where a point takes none.
-    reference: Option<f64>,
+    pub reference: Option<f64>,
     /// What the probe read in it just before the point was stored.
-    reading: Option<f64>,
+    pub reading: Option<f64>,
 }
 
 impl From<Calibration> for Event {
@@ -108,6 +109,14 @@ impl From<Calibration> for Event {
     }
 }
 
+/// A sensor's calibration points, in the order they are done.
+pub(super) fn points_of(sensor: SensorKind) -> [&'static str; 3] {
+    match sensor {
+        SensorKind::Ph => ["mid", "low", "high"],
+        _ => ["dry", "low", "high"],
+    }
+}
+
 /// How many earlier calibrations a reply lists.
 const EARLIER_SHOWN: usize = 10;
 
@@ -116,10 +125,7 @@ const EARLIER_SHOWN: usize = 10;
 /// read off this sensor's log, newest first. A pH mid point or an EC dry point
 /// begins a calibration; a clear ends one.
 fn record(sensor: SensorKind, log: &[Calibration]) -> (Vec<Event>, Vec<DateTime<Utc>>) {
-    let order: [&str; 3] = match sensor {
-        SensorKind::Ph => ["mid", "low", "high"],
-        _ => ["dry", "low", "high"],
-    };
+    let order = points_of(sensor);
     let (mut current, mut earlier): (Vec<Event>, Vec<DateTime<Utc>>) = (Vec::new(), Vec::new());
     for entry in log.iter().rev() {
         let point = entry.point.as_str();
@@ -214,6 +220,11 @@ impl ApiState {
         Ok(log)
     }
 
+    /// The calibration in force as the box recorded it, for a backup.
+    pub(super) fn calibration_record(&self, sensor: SensorKind) -> Result<Vec<Event>, ApiError> {
+        Ok(record(sensor, &self.calibration_log(sensor)?).0)
+    }
+
     /// The circuit's side (or why it's missing) joined with the box's record.
     fn calibration_status(
         &self,
@@ -291,7 +302,7 @@ impl ApiState {
     }
 
     /// What `/api/readings` goes by for `calibrated`.
-    fn remember_points(&self, status: CalStatus) {
+    pub(super) fn remember_points(&self, status: CalStatus) {
         self.cal_points
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -317,7 +328,7 @@ impl ApiState {
     }
 
     /// Now, to the millisecond, as the history keeps it.
-    fn now_ms(&self) -> DateTime<Utc> {
+    pub(super) fn now_ms(&self) -> DateTime<Utc> {
         let now = self.now();
         DateTime::from_timestamp_millis(now.timestamp_millis()).unwrap_or(now)
     }

@@ -29,6 +29,7 @@
 //! Current readings come from the sampler's [`Latest`]; history queries that
 //! can be long run on the blocking pool.
 
+mod backup;
 mod calibration;
 mod error;
 mod events;
@@ -75,7 +76,7 @@ use error::ApiError;
 /// turn can itself sit behind a round of readings, a few seconds long.
 const BUSY_WAIT: Duration = Duration::from_secs(10);
 
-/// The largest body a calibration takes; it is one number.
+/// The largest body a calibration takes; it is one number. A backup being restored has its own.
 const MAX_BODY: usize = 4096;
 
 /// What the health endpoint reports for the publishers: a cheap snapshot, as JSON.
@@ -296,6 +297,11 @@ pub fn router(state: ApiState) -> Router {
         .route("/calibration", get(calibration::all))
         .route("/calibration/{sensor}", get(calibration::one))
         .route("/calibration/{sensor}/{point}", post(calibration::calibrate))
+        .route("/backup", get(backup::make))
+        .route(
+            "/backup/restore",
+            post(backup::restore).layer(DefaultBodyLimit::max(backup::MAX_BODY)),
+        )
         .route("/events", get(events::events))
         .route("/settings", get(settings::show).put(settings::change))
         .route("/health", get(health::health))
@@ -318,7 +324,7 @@ pub fn router(state: ApiState) -> Router {
 
 async fn no_such_endpoint() -> ApiError {
     ApiError::not_found(
-        "no such endpoint; the API is under /api/: readings, history, calibration, events, settings, health, update",
+        "no such endpoint; the API is under /api/: readings, history, calibration, backup, events, settings, health, update",
     )
 }
 
