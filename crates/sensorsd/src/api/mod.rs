@@ -40,6 +40,7 @@ mod login;
 mod page;
 mod readings;
 mod settings;
+mod snapshots;
 #[cfg(test)]
 mod tests;
 mod update;
@@ -299,6 +300,11 @@ pub fn router(state: ApiState) -> Router {
         .route("/calibration", get(calibration::all))
         .route("/calibration/{sensor}", get(calibration::one))
         .route("/calibration/{sensor}/{point}", post(calibration::calibrate))
+        .route("/calibration/{sensor}/snapshots", get(snapshots::list))
+        .route(
+            "/calibration/{sensor}/snapshots/{id}/restore",
+            post(snapshots::restore),
+        )
         .route("/backup", get(backup::make))
         .route(
             "/backup/restore",

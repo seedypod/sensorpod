@@ -2603,3 +2603,232 @@ async fn clearing_history_deletes_one_sensors_readings_or_everyones() {
     let (status, body) = b.post("/api/history/orp/clear", "").await;
     assert_eq!((status, error(&body).0), (StatusCode::NOT_FOUND, "not_found"));
 }
+
+/// A sensor's snapshots as the API lists them: (id, why, points), newest first.
+async fn snapshots(b: &Box, sensor: &str) -> Vec<(i64, String, u64)> {
+    let (status, body) = b.get(&format!("/api/calibration/{sensor}/snapshots")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let list = body["snapshots"].as_array().unwrap().iter();
+    list.map(|s| {
+        (
+            s["id"].as_i64().unwrap(),
+            s["why"].as_str().unwrap().to_owned(),
+            s["points"].as_u64().unwrap(),
+        )
+    })
+    .collect()
+}
+
+fn whys(list: &[(i64, String, u64)]) -> Vec<&str> {
+    list.iter().map(|(_, why, _)| why.as_str()).collect()
+}
+
+#[tokio::test]
+async fn every_point_leaves_a_snapshot_of_what_the_circuit_then_holds() {
+    let b = the_box();
+    assert_eq!(snapshots(&b, "ph").await, []);
+    b.done("/api/calibration/ph/mid").await;
+    b.done("/api/calibration/ph/low").await;
+    // A dry conductivity circuit holds nothing worth keeping.
+    b.done("/api/calibration/ec/dry").await;
+
+    let (_, body) = b.get("/api/calibration/ph/snapshots").await;
+    assert_eq!((&body["sensor"], &body["kept"]), (&json!("ph"), &json!(50)));
+    let list = body["snapshots"].as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    let newest = &list[0];
+    assert_eq!(
+        (&newest["why"], &newest["points"], &newest["circuit"]),
+        (&json!("after:low"), &json!(2), &json!("pH"))
+    );
+    assert_eq!(newest["at"], json!(now()));
+    assert!(newest.get("strings").is_none(), "only when asked for: {newest}");
+    let points = |snapshot: &Value| -> Vec<String> {
+        let record = snapshot["record"].as_array().unwrap().iter();
+        record.map(|e| e["point"].as_str().unwrap().to_owned()).collect()
+    };
+    assert_eq!(points(newest), ["mid", "low"]);
+    assert_eq!(
+        (&list[1]["why"], points(&list[1])),
+        (&json!("after:mid"), vec!["mid".to_owned()])
+    );
+    assert_eq!(snapshots(&b, "ec").await, []);
+
+    // With the strings, the newest is what a backup would export now.
+    let (_, with) = b.get("/api/calibration/ph/snapshots?strings=1").await;
+    let (_, backup) = b.get("/api/backup").await;
+    assert_eq!(
+        with["snapshots"][0]["strings"],
+        backup["calibration"][0]["strings"]
+    );
+    assert_ne!(with["snapshots"][1]["strings"], with["snapshots"][0]["strings"]);
+
+    let (status, body) = b.get("/api/calibration/ph/snapshots?strings=yes").await;
+    assert_eq!((status, error(&body).0), (StatusCode::BAD_REQUEST, "bad_request"));
+}
+
+#[tokio::test]
+async fn a_cleared_calibration_is_put_back_from_its_snapshot_with_its_own_dates() {
+    let mut b = the_box();
+    for step in ["mid", "low", "high"] {
+        b.done(&format!("/api/calibration/ph/{step}")).await;
+    }
+    let before = b.done("/api/calibration/ph/clear").await["log"].clone();
+    // What the clear replaced was already the newest snapshot, so it isn't kept twice.
+    let kept = snapshots(&b, "ph").await;
+    assert_eq!(whys(&kept), ["after:high", "after:low", "after:mid"]);
+    let (_, with) = b.get("/api/calibration/ph/snapshots?strings=1").await;
+    let (record, strings) = (
+        with["snapshots"][0]["record"].clone(),
+        with["snapshots"][0]["strings"].clone(),
+    );
+
+    // A day later, so "its own dates" can be told from "today".
+    b.state.clock = Arc::new(|| now() + TimeDelta::days(1));
+    let path = format!("/api/calibration/ph/snapshots/{}/restore", kept[0].0);
+    let restored = b.done(&path).await;
+    assert_eq!(restored["points"], 3);
+    assert_eq!(b.bus.calibration_points(PH), 3);
+    assert_eq!(restored["warnings"], json!([]));
+    assert_eq!(
+        (&restored["restored"]["id"], &restored["restored"]["why"]),
+        (&json!(kept[0].0), &json!("after:high"))
+    );
+    assert_eq!(restored["record"], record);
+    assert_eq!(restored["last_calibrated"], json!(now()));
+    let log: Vec<_> = restored["log"].as_array().unwrap().iter().collect();
+    assert_eq!(
+        log.iter()
+            .map(|e| e["point"].as_str().unwrap())
+            .collect::<Vec<_>>()[..5],
+        ["high", "low", "mid", "restore", "clear"]
+    );
+    assert_eq!(before[0]["point"], "clear");
+    let sent: Vec<_> = strings
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| (PH, format!("Import,{}", s.as_str().unwrap())))
+        .collect();
+    assert_eq!(imports(&b), sent);
+    // The circuit is back where the newest snapshot has it: nothing new to keep.
+    assert_eq!(snapshots(&b, "ph").await, kept);
+}
+
+#[tokio::test]
+async fn going_back_to_an_older_snapshot_keeps_the_newer_state_too() {
+    let b = the_box();
+    for step in ["mid", "low", "high"] {
+        b.done(&format!("/api/calibration/ph/{step}")).await;
+    }
+    let kept = snapshots(&b, "ph").await;
+    let mid_only = kept[2].0;
+    let restored = b
+        .done(&format!("/api/calibration/ph/snapshots/{mid_only}/restore"))
+        .await;
+    assert_eq!(restored["points"], 1);
+    let now_kept = snapshots(&b, "ph").await;
+    assert_eq!(
+        whys(&now_kept),
+        ["restored", "after:high", "after:low", "after:mid"]
+    );
+    assert_eq!(now_kept[0].2, 1);
+    // And forward again to all three points.
+    let again = b
+        .done(&format!("/api/calibration/ph/snapshots/{}/restore", kept[0].0))
+        .await;
+    assert_eq!(again["points"], 3);
+    assert_eq!(whys(&snapshots(&b, "ph").await)[..2], ["restored", "restored"]);
+}
+
+#[tokio::test]
+async fn a_restore_from_a_backup_keeps_what_it_replaces() {
+    let (b, backup) = backed_up().await;
+    b.done("/api/calibration/ph/high").await;
+    let (status, body) = b.post("/api/backup/restore", &backup.to_string()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let kept = snapshots(&b, "ph").await;
+    assert_eq!(whys(&kept), ["restored", "after:high", "after:low", "after:mid"]);
+    assert_eq!((kept[0].2, kept[1].2), (2, 3));
+    // The three-point calibration the backup overwrote can be had back.
+    let back = b
+        .done(&format!("/api/calibration/ph/snapshots/{}/restore", kept[1].0))
+        .await;
+    assert_eq!(back["points"], 3);
+}
+
+#[tokio::test]
+async fn a_point_whose_snapshot_failed_is_kept_before_the_next_step_replaces_it() {
+    let b = the_box();
+    b.done("/api/calibration/ph/mid").await;
+    // The low point goes in and is confirmed; the export after it fails on the bus.
+    for reply in ["?CAL,1", "?Slope,100,100,0", "", "?CAL,2", "?Slope,100,100,0"] {
+        b.bus.fail_next(PH, Fault::Text(reply.to_owned()));
+    }
+    b.bus.fail_next(PH, Fault::Bus);
+    let low = b.done("/api/calibration/ph/low").await;
+    assert_eq!((&low["points"], &low["warnings"]), (&json!(2), &json!([])));
+    assert_eq!(whys(&snapshots(&b, "ph").await), ["after:mid"]);
+
+    b.done("/api/calibration/ph/clear").await;
+    let kept = snapshots(&b, "ph").await;
+    assert_eq!(whys(&kept), ["before:clear", "after:mid"]);
+    assert_eq!(kept[0].2, 2);
+    let back = b
+        .done(&format!("/api/calibration/ph/snapshots/{}/restore", kept[0].0))
+        .await;
+    assert_eq!(back["points"], 2);
+}
+
+#[tokio::test]
+async fn a_snapshot_that_cannot_be_taken_does_not_stop_the_step_but_the_reply_says_so() {
+    let b = the_box();
+    b.done("/api/calibration/ph/mid").await;
+    b.done("/api/calibration/ph/low").await;
+    // The status before the clear answers; the export before it fails on the bus.
+    for reply in ["?CAL,2", "?Slope,100,100,0"] {
+        b.bus.fail_next(PH, Fault::Text(reply.to_owned()));
+    }
+    b.bus.fail_next(PH, Fault::Bus);
+    let cleared = b.done("/api/calibration/ph/clear").await;
+    assert_eq!(cleared["points"], 0);
+    let warnings = cleared["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{cleared}");
+    let warning = warnings[0].as_str().unwrap();
+    assert!(
+        warning.contains("wasn't kept") && warning.contains("isn't answering"),
+        "{warning}"
+    );
+    assert_eq!(whys(&snapshots(&b, "ph").await), ["after:low", "after:mid"]);
+}
+
+#[tokio::test]
+async fn a_snapshot_is_restored_only_to_its_own_sensor_and_a_failure_says_what_to_do() {
+    let (b, _) = backed_up().await;
+    let ec = snapshots(&b, "ec").await[0].0;
+    for path in [
+        format!("/api/calibration/ph/snapshots/{ec}/restore"),
+        "/api/calibration/ph/snapshots/9999/restore".to_owned(),
+        "/api/calibration/ph/snapshots/newest/restore".to_owned(),
+        format!("/api/calibration/water_temp/snapshots/{ec}/restore"),
+    ] {
+        let (status, body) = b.post(&path, "").await;
+        assert_eq!(
+            (status, error(&body).0),
+            (StatusCode::NOT_FOUND, "not_found"),
+            "{path}"
+        );
+    }
+    assert_eq!(imports(&b), []);
+
+    b.bus.set_offline(EC, true);
+    let (status, body) = b
+        .post(&format!("/api/calibration/ec/snapshots/{ec}/restore"), "")
+        .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    let (code, message) = error(&body);
+    assert_eq!(code, "restore_failed");
+    assert!(message.contains("isn't answering"), "{message}");
+    // As with any restore that didn't finish, the box stops vouching for the old points.
+    assert_eq!(b.recorded().last().unwrap(), &(Ec, "reset".to_owned()));
+}

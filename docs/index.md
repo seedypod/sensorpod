@@ -9,7 +9,7 @@ profile as `knowledge/` and as seedypod/core). Concepts carry frontmatter with
 `status`, `generated` and `sources`; `index.md` files are plain tables of
 contents.
 
-- [Architecture decision records](adr/index.md) — Why things are the way they are, most recently [0012](adr/0012-backup.md): a backup of the settings and each circuit's calibration.
+- [Architecture decision records](adr/index.md) — Why things are the way they are, most recently [0013](adr/0013-calibration-snapshots.md): the box keeps each circuit's calibration as it changes, so one can be put back.
 - [Implementation plan](implementation-plan.md) — Phases to 1.0 with parallelism markers and each task's state, including core's ingest endpoint.
 - [Configuration](configuration.md) — Every key of the TOML config, the command-line flags and the paths on the Pi.
 - [Local API](api.md) — The JSON API on the LAN: readings, history, calibration, backup, events, settings, health, update; and how the local page's files are served.

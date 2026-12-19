@@ -117,7 +117,48 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE calibrations ADD COLUMN reference REAL;
     ALTER TABLE calibrations ADD COLUMN reading REAL;
 ",
+    "
+    CREATE TABLE calibration_snapshots (
+        id       INTEGER PRIMARY KEY AUTOINCREMENT,
+        sensor   TEXT    NOT NULL,
+        ts_ms    INTEGER NOT NULL,
+        why      TEXT    NOT NULL,
+        points   INTEGER NOT NULL,
+        circuit  TEXT    NOT NULL,
+        firmware TEXT    NOT NULL,
+        strings  TEXT    NOT NULL,
+        record   TEXT    NOT NULL
+    );
+    CREATE INDEX calibration_snapshots_sensor ON calibration_snapshots (sensor, id);
+",
 ];
+
+/// Snapshots kept per sensor; the oldest go as new ones are taken. A full
+/// calibration takes three or four, so this is about a dozen calibrations.
+pub const SNAPSHOTS_KEPT: usize = 50;
+
+/// A circuit's whole calibration as it exported it at one moment, kept so a
+/// calibration that is cleared or overwritten can be put back.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Snapshot {
+    /// The row's id; 0 on one that hasn't been stored.
+    pub id: i64,
+    pub sensor: SensorKind,
+    pub at: DateTime<Utc>,
+    /// What was about to happen or had just happened: `after:mid`,
+    /// `before:clear`, `before:restore`, `restored`.
+    pub why: String,
+    /// Points the circuit held (`Cal,?`).
+    pub points: u8,
+    /// How the circuit named itself (`pH`, `EC`) and its firmware.
+    pub circuit: String,
+    pub firmware: String,
+    /// The export, in the order an import takes it.
+    pub strings: Vec<String>,
+    /// The box's record of the points in force then, as the API's JSON;
+    /// opaque here.
+    pub record: String,
+}
 
 /// The sensors that have rows, found by hopping along the `(sensor, ts_ms)`
 /// index instead of scanning it. Includes a final NULL row to filter out.
@@ -593,6 +634,76 @@ impl History {
         rows.map(|row| row?).collect()
     }
 
+    /// Keeps a circuit's exported calibration and returns its id, or `None`
+    /// when the sensor's newest snapshot already holds the very same export.
+    /// On the card when this returns, as a calibration event is. Only the
+    /// newest [`SNAPSHOTS_KEPT`] of a sensor are kept.
+    pub fn record_snapshot(&self, snapshot: &Snapshot) -> Result<Option<i64>> {
+        let strings = serde_json::to_string(&snapshot.strings)?;
+        let sensor = snapshot.sensor.as_str();
+        let conn = self.conn();
+        let newest: Option<String> = conn
+            .query_row(
+                "SELECT strings FROM calibration_snapshots WHERE sensor = ?1 ORDER BY id DESC LIMIT 1",
+                [sensor],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if newest.as_deref() == Some(strings.as_str()) {
+            return Ok(None);
+        }
+        conn.pragma_update(None, "synchronous", "FULL")?;
+        let recorded = (|| {
+            conn.execute(
+                "INSERT INTO calibration_snapshots (sensor, ts_ms, why, points, circuit, firmware, strings, record)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    sensor,
+                    snapshot.at.timestamp_millis(),
+                    snapshot.why,
+                    snapshot.points,
+                    snapshot.circuit,
+                    snapshot.firmware,
+                    strings,
+                    snapshot.record
+                ],
+            )?;
+            let id = conn.last_insert_rowid();
+            conn.execute(
+                "DELETE FROM calibration_snapshots WHERE sensor = ?1 AND id NOT IN
+                 (SELECT id FROM calibration_snapshots WHERE sensor = ?1 ORDER BY id DESC LIMIT ?2)",
+                params![sensor, sql_limit(SNAPSHOTS_KEPT)],
+            )?;
+            Ok(id)
+        })();
+        // Back to NORMAL whether or not the insert went through; its error comes first.
+        let restored = conn.pragma_update(None, "synchronous", "NORMAL");
+        let id: rusqlite::Result<i64> = recorded;
+        let id = id?;
+        restored?;
+        Ok(Some(id))
+    }
+
+    /// A sensor's snapshots, most recently taken first.
+    pub fn snapshots(&self, sensor: SensorKind) -> Result<Vec<Snapshot>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare_cached(&format!(
+            "{SNAPSHOT_COLUMNS} WHERE sensor = ?1 ORDER BY id DESC LIMIT ?2"
+        ))?;
+        let rows = stmt.query_map(
+            params![sensor.as_str(), sql_limit(SNAPSHOTS_KEPT)],
+            snapshot_columns,
+        )?;
+        rows.map(|row| row?).collect()
+    }
+
+    /// One snapshot by its id, whichever sensor's it is.
+    pub fn snapshot(&self, id: i64) -> Result<Option<Snapshot>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare_cached(&format!("{SNAPSHOT_COLUMNS} WHERE id = ?1"))?;
+        stmt.query_row([id], snapshot_columns).optional()?.transpose()
+    }
+
     /// Counts for the health endpoint, all from one snapshot, so a prune
     /// running beside it can't leave a count without its bounds. Counting
     /// rows walks the whole index.
@@ -717,6 +828,32 @@ fn reading_columns(row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<Reading>>
             },
             // A flag a later version wrote is still a suspect reading; it just can't say why.
             flag: flag.and_then(|name| Flag::ALL.into_iter().find(|f| f.as_str() == name)),
+        })
+    })())
+}
+
+const SNAPSHOT_COLUMNS: &str =
+    "SELECT id, sensor, ts_ms, why, points, circuit, firmware, strings, record FROM calibration_snapshots";
+
+fn snapshot_columns(row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<Snapshot>> {
+    let id = row.get(0)?;
+    let sensor: String = row.get(1)?;
+    let ts_ms: i64 = row.get(2)?;
+    let (why, points) = (row.get(3)?, row.get(4)?);
+    let (circuit, firmware) = (row.get(5)?, row.get(6)?);
+    let strings: String = row.get(7)?;
+    let record = row.get(8)?;
+    Ok((|| {
+        Ok(Snapshot {
+            id,
+            sensor: sensor_from(&sensor)?,
+            at: from_ms_utc(ts_ms)?,
+            why,
+            points,
+            circuit,
+            firmware,
+            strings: serde_json::from_str(&strings).context("a snapshot's strings in the history")?,
+            record,
         })
     })())
 }
@@ -1360,6 +1497,87 @@ mod tests {
         history.conn().execute_batch("DROP TABLE calibrations").unwrap();
         assert!(history.record_calibration(Ec, "dry", at(2)).is_err());
         assert_eq!(synchronous(&history), 1, "and after a record that failed");
+    }
+
+    fn snapshot(sensor: SensorKind, why: &str, strings: &[&str], second: i64) -> Snapshot {
+        Snapshot {
+            id: 0,
+            sensor,
+            at: at(second),
+            why: why.to_owned(),
+            points: 3,
+            circuit: "pH".to_owned(),
+            firmware: "2.14".to_owned(),
+            strings: strings.iter().map(|s| (*s).to_owned()).collect(),
+            record: "[]".to_owned(),
+        }
+    }
+
+    #[test]
+    fn snapshots_come_back_newest_first_and_one_the_same_as_the_newest_is_not_kept_twice() {
+        let history = History::open_in_memory(YEAR).unwrap();
+        let first = history
+            .record_snapshot(&snapshot(Ph, "after:mid", &["AAAA", "BB"], 1))
+            .unwrap()
+            .expect("stored");
+        assert_eq!(
+            history
+                .record_snapshot(&snapshot(Ph, "before:clear", &["AAAA", "BB"], 2))
+                .unwrap(),
+            None,
+            "the same export as the newest"
+        );
+        // Another sensor's newest doesn't count, and an older state can come back.
+        history
+            .record_snapshot(&snapshot(Ec, "after:high", &["AAAA", "BB"], 3))
+            .unwrap()
+            .expect("stored");
+        history
+            .record_snapshot(&snapshot(Ph, "after:low", &["CCCC"], 4))
+            .unwrap();
+        let again = history
+            .record_snapshot(&snapshot(Ph, "restored", &["AAAA", "BB"], 5))
+            .unwrap()
+            .expect("stored");
+
+        let ph = history.snapshots(Ph).unwrap();
+        assert_eq!(
+            ph.iter().map(|s| s.why.as_str()).collect::<Vec<_>>(),
+            ["restored", "after:low", "after:mid"]
+        );
+        assert_eq!(ph[0].id, again);
+        assert_eq!(
+            ph[2],
+            Snapshot {
+                id: first,
+                ..snapshot(Ph, "after:mid", &["AAAA", "BB"], 1)
+            }
+        );
+        assert_eq!(history.snapshot(first).unwrap().unwrap().why, "after:mid");
+        assert_eq!(history.snapshot(9999).unwrap(), None);
+        assert_eq!(history.snapshots(Ec).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn only_the_newest_snapshots_of_a_sensor_are_kept() {
+        let history = History::open_in_memory(YEAR).unwrap();
+        history
+            .record_snapshot(&snapshot(Ec, "after:high", &["EC"], 0))
+            .unwrap();
+        for n in 0..SNAPSHOTS_KEPT as i64 + 5 {
+            history
+                .record_snapshot(&snapshot(Ph, "after:mid", &[&format!("S{n}")], n))
+                .unwrap();
+        }
+        let ph = history.snapshots(Ph).unwrap();
+        assert_eq!(ph.len(), SNAPSHOTS_KEPT);
+        assert_eq!(ph.last().unwrap().strings, ["S5"], "the oldest five went");
+        assert_eq!(
+            history.snapshots(Ec).unwrap().len(),
+            1,
+            "another sensor's are left alone"
+        );
+        assert_eq!(synchronous(&history), 1, "NORMAL again for readings");
     }
 
     #[test]
