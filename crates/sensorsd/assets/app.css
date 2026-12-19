@@ -204,6 +204,8 @@ noscript .notice { display: block; max-width: 1100px; margin: 0 auto 16px; }
 .head-side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: 100%; }
 .next { display: flex; align-items: center; gap: 10px; font-size: 11px; color: var(--lp-fg-2); }
 .next-bar { flex: none; width: 72px; height: 3px; border-radius: 2px; background: var(--lp-line-2); overflow: hidden; position: relative; }
+.next button.link { color: var(--lp-fg-2); }
+.next button.link:disabled { text-decoration: none; cursor: default; }
 .next-bar::after {
   content: ""; position: absolute; inset: 0; background: var(--lp-fg-3); transform-origin: left;
   transform: scaleX(var(--left, 0)); transition: transform 1s linear;

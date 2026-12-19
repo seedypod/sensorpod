@@ -65,9 +65,13 @@ pub(super) struct CurrentAll {
     now: DateTime<Utc>,
     /// What the owner calls the box, if they have said.
     name: Option<String>,
+    /// Seconds between readings as they are being taken now: the interval,
+    /// or less while the box has been asked to read faster.
     interval_s: u64,
     stale_after_s: u64,
     clock_synchronized: bool,
+    /// Why the box is reading faster than its interval and until when; `null` when it isn't.
+    boost: Option<crate::boost::View>,
     readings: Vec<Current>,
 }
 
@@ -145,12 +149,14 @@ impl ApiState {
 }
 
 pub(super) async fn current(State(state): State<ApiState>) -> Json<CurrentAll> {
+    let boost = state.boost.view();
     Json(CurrentAll {
         now: state.now(),
         name: state.settings.name(),
-        interval_s: state.settings.interval().get(),
+        interval_s: boost.interval_s,
         stale_after_s: state.stale_after_s(),
         clock_synchronized: state.clock_synchronized(),
+        boost: boost.active.then_some(boost),
         readings: state.current(),
     })
 }

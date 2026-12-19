@@ -30,6 +30,7 @@
 //! can be long run on the blocking pool.
 
 mod backup;
+mod boost;
 mod calibration;
 mod error;
 mod events;
@@ -62,6 +63,7 @@ use axum::Router;
 use chrono::{DateTime, Utc};
 use tokio::sync::{watch, Mutex, MutexGuard};
 
+use crate::boost::Boost;
 use crate::config::{Config, ProbeConfig};
 use crate::events::Events;
 use crate::history::History;
@@ -138,6 +140,8 @@ pub struct ApiState {
     configured: Arc<[ProbeConfig]>,
     /// The name, the reading interval and the targets, as they are now.
     settings: Settings,
+    /// Whether the box is reading faster than that for a while, and why.
+    boost: Boost,
     /// What the config file holds that the page may only look at.
     file_only: Arc<serde_json::Value>,
     /// How many points each circuit held when it was last asked, so the
@@ -161,12 +165,14 @@ impl ApiState {
         latest: watch::Receiver<Latest>,
         probes: ProbeHandle,
     ) -> Self {
+        let settings = Settings::detached(config);
         Self {
             history,
             latest,
             probes,
             configured: config.probes.as_slice().into(),
-            settings: Settings::detached(config),
+            boost: Boost::new(settings.interval(), config.min_interval_s()),
+            settings,
             file_only: Arc::new(settings::file_only(config)),
             cal_points: Arc::default(),
             live: Arc::default(),
@@ -190,6 +196,12 @@ impl ApiState {
     /// and reaches the reading loop.
     pub fn with_settings(mut self, settings: Settings) -> Self {
         self.settings = settings;
+        self
+    }
+
+    /// Run on the requests for fast readings the reading loop follows.
+    pub fn with_boost(mut self, boost: Boost) -> Self {
+        self.boost = boost;
         self
     }
 
@@ -312,6 +324,7 @@ pub fn router(state: ApiState) -> Router {
             post(backup::restore).layer(DefaultBodyLimit::max(backup::MAX_BODY)),
         )
         .route("/events", get(events::events))
+        .route("/boost", get(boost::show).post(boost::ask))
         .route("/settings", get(settings::show).put(settings::change))
         .route("/health", get(health::health))
         .route("/login-summary", get(login::summary))
@@ -333,7 +346,7 @@ pub fn router(state: ApiState) -> Router {
 
 async fn no_such_endpoint() -> ApiError {
     ApiError::not_found(
-        "no such endpoint; the API is under /api/: readings, history, calibration, backup, events, settings, health, update",
+        "no such endpoint; the API is under /api/: readings, history, calibration, backup, events, boost, settings, health, update",
     )
 }
 

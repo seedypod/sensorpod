@@ -93,6 +93,11 @@ A box with history sends it all on first contact, oldest first, so the
   publisher backs off and retries, and when the tower is back it catches
   up from where it stopped; the readings carry the time they were taken.
   Charts are drawn without shading meanwhile.
+- **The pump runs.** The tower tells the box, and the box reads every ten
+  seconds until ten minutes after the pump stops, so a watering can be
+  followed on both charts. Nothing needs setting up: the box says with its
+  readings where it can be told, and the tower uses the address they came
+  from. A tower too old to know about this simply doesn't.
 - **The box is off.** The tower receives nothing, and nothing is made up
   for the gap.
 - **Doubted readings stay on the box.** Readings flagged while a probe is

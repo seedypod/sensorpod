@@ -3,7 +3,7 @@
 // No build step, nothing loaded from anywhere but this box.
 
 import { Chart, loadThree } from "./chart.js";
-import { $, el, sv, icon, api, meta, fmt, ago, span, day, clock, why, TABS, LIMITS, state, on } from "./util.js";
+import { $, el, sv, icon, api, post, meta, fmt, ago, span, day, clock, why, TABS, LIMITS, state, on } from "./util.js";
 import { loadCalibration } from "./calibrate.js";
 import { showSettings, buildSettings, leaveSettings } from "./settings.js";
 import { loadUpdate, updating, watching } from "./update.js";
@@ -311,8 +311,21 @@ function showNext() {
   const left = (newest + data.interval_s * 1000 - now) / 1000;
   const n = data.readings.length;
   $("next-text").textContent = left > 0.5 ? "next reading in " + span(left) : left > -data.interval_s ? "reading now…" : "no reading lately";
-  $("next").title = n + (n === 1 ? " probe" : " probes") + ", read every " + span(data.interval_s);
+  $("next").title = n + (n === 1 ? " probe" : " probes") + ", read every " + span(data.interval_s) + (data.boost ? " until " + clock(Date.parse(data.boost.until)) + ", then at the regular interval" : "");
   $("next-bar").style.setProperty("--left", Math.max(0, Math.min(1, left / data.interval_s)).toFixed(3));
+  // Asked for from here, it can be ended from here; the pump's or a top-off's run their course.
+  const mine = !!data.boost && data.boost.reasons.some((r) => r.reason === "manual");
+  $("faster").textContent = mine ? "Stop reading faster" : data.boost ? "Faster until " + clock(Date.parse(data.boost.until)) : "Read faster";
+  $("faster").disabled = !!data.boost && !mine;
+  $("faster").dataset.mine = mine ? "1" : "";
+}
+
+// Ten minutes of fast readings, or the end of them.
+async function readFaster() {
+  try {
+    await post("/api/boost", { reason: "manual", for_s: $("faster").dataset.mine ? 0 : 600 });
+  } catch (e) { /* the line keeps saying what the box is doing */ }
+  state.nextAsk = 0;
 }
 
 async function loadReadings() {
@@ -552,6 +565,7 @@ async function go() {
   on("restored", () => { loadReadings(); loadCalibration(); });
   buildSettings();
   buildRanges();
+  $("faster").addEventListener("click", readFaster);
   buildApi();
   $("host").textContent = location.host;
   showTab();

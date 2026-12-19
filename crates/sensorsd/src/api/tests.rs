@@ -166,6 +166,7 @@ async fn current_readings_say_how_old_and_how_good_each_one_is() {
             "interval_s": 60,
             "stale_after_s": 180,
             "clock_synchronized": true,
+            "boost": null,
             "readings": [
                 {"sensor": "ph", "unit": "pH", "value": 6.21, "ts": "2026-12-17T08:59:47Z",
                  "quality": "good", "flag": null, "age_s": 13, "status": "good", "error": null,
@@ -2864,4 +2865,79 @@ async fn saying_a_calibration_is_done_ends_the_watch_and_the_doubt() {
     );
     let (status, body) = b.post("/api/calibration/orp/done", "").await;
     assert_eq!((status, error(&body).0), (StatusCode::NOT_FOUND, "not_found"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn asked_to_read_faster_the_box_says_so_until_the_time_is_up() {
+    let b = the_box();
+    let (status, body) = b.get("/api/boost").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({"active": false, "interval_s": 60, "until": null, "reasons": []})
+    );
+
+    let (status, body) = b.post("/api/boost", r#"{"reason": "pump", "for_s": 900}"#).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let asked = json!({
+        "active": true, "interval_s": 10, "until": "2026-12-17T09:15:00Z",
+        "reasons": [{"reason": "pump", "until": "2026-12-17T09:15:00Z"}],
+    });
+    assert_eq!(body, asked);
+    assert_eq!(b.get("/api/boost").await.1, asked);
+
+    // Readings are due every ten seconds now; what counts as stale is still by the interval.
+    let (_, now) = b.get("/api/readings").await;
+    assert_eq!(
+        (&now["interval_s"], &now["stale_after_s"], &now["boost"]),
+        (&json!(10), &json!(180), &asked)
+    );
+    let (_, health) = b.get("/api/health").await;
+    assert_eq!((&health["interval_s"], &health["boost"]), (&json!(60), &asked));
+
+    // Nothing in the body is ten minutes for the page's own reason, beside the pump's.
+    let body = b.done("/api/boost").await;
+    assert_eq!(
+        body["reasons"],
+        json!([
+            {"reason": "manual", "until": "2026-12-17T09:10:00Z"},
+            {"reason": "pump", "until": "2026-12-17T09:15:00Z"},
+        ])
+    );
+
+    // The pump stopped: its request is replaced, and zero ends the page's.
+    b.post("/api/boost", r#"{"reason": "pump", "for_s": 600}"#).await;
+    let (_, body) = b.post("/api/boost", r#"{"reason": "manual", "for_s": 0}"#).await;
+    assert_eq!(
+        body["reasons"],
+        json!([{"reason": "pump", "until": "2026-12-17T09:10:00Z"}])
+    );
+
+    tokio::time::advance(Duration::from_secs(600)).await;
+    let (_, now) = b.get("/api/readings").await;
+    assert_eq!((&now["interval_s"], &now["boost"]), (&json!(60), &Value::Null));
+}
+
+#[tokio::test]
+async fn a_request_to_read_faster_that_cannot_be_used_is_refused_with_why() {
+    let b = the_box();
+    for (body, says) in [
+        (r#"{"for_s": 3601}"#, "between 0 and 3600"),
+        (r#"{"for_s": -1}"#, "must be JSON like"),
+        (r#"{"reason": "The Pump"}"#, "reason must be a short name"),
+        (r#"{"seconds": 60}"#, "must be JSON like"),
+        ("[]", "must be JSON like"),
+    ] {
+        let (status, answer) = b.post("/api/boost", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");
+        assert_eq!(error(&answer).0, "bad_request");
+        assert!(error(&answer).1.contains(says), "{body}: {answer}");
+    }
+    assert_eq!(b.get("/api/boost").await.1["active"], false);
+
+    for n in 0..crate::boost::MAX_REASONS {
+        b.post("/api/boost", &format!(r#"{{"reason": "r{n}"}}"#)).await;
+    }
+    let (status, answer) = b.post("/api/boost", r#"{"reason": "one-more"}"#).await;
+    assert_eq!((status, error(&answer).0), (StatusCode::CONFLICT, "busy"));
 }

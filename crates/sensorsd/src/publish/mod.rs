@@ -226,6 +226,7 @@ pub fn spawn_all(
     configs: &[PublisherConfig],
     history: History,
     interval_s: impl Into<Interval>,
+    boost_port: Option<u16>,
 ) -> (Status, Vec<JoinHandle<()>>) {
     let interval_s = interval_s.into();
     let status = Status::default();
@@ -234,7 +235,11 @@ pub fn spawn_all(
         match config {
             PublisherConfig::Seedypod(config) => {
                 let slot = status.add(&config.name, seedypod::KIND);
-                match seedypod::Seedypod::new(config) {
+                let publisher = seedypod::Seedypod::new(config).map(|p| match boost_port {
+                    Some(port) => p.told_on(port),
+                    None => p,
+                });
+                match publisher {
                     Ok(publisher) => tasks.push(spawn(
                         publisher,
                         history.clone(),
@@ -1158,7 +1163,7 @@ mod tests {
              [[publishers]]\nkind = \"seedypod\"\nname = \"kitchen\"\nurl = \"http://127.0.0.1:9\"\ntoken = \"t\"\n"
             .parse()
             .unwrap();
-        let (status, tasks) = spawn_all(&config.publishers, history(), config.interval_s);
+        let (status, tasks) = spawn_all(&config.publishers, history(), config.interval_s, None);
         assert_eq!(tasks.len(), 1);
         let all = status.snapshot();
         assert_eq!(

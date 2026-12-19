@@ -35,6 +35,13 @@ Every interval (60 seconds unless changed) the box asks each circuit for
 one reading. A read takes most of a second: the circuit is sent `R`, the
 box waits, then collects the answer.
 
+It can be asked to read every ten seconds for a while, when something is
+happening to the tank: by seedypod while the pump runs and for ten minutes
+after, or from the page
+([ADR 0014](adr/0014-reading-faster-for-a-while.md)). Those readings are
+kept and sent like any other, and the box goes back to its interval by
+itself.
+
 One thread owns the bus. Every command to a circuit, from the loop, the
 calibration wizard or a backup, goes through it one at a time and in
 order, so two things never talk to a circuit at once. The loop itself

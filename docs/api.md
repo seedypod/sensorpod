@@ -29,7 +29,8 @@ that endpoint. It sends no `POST`.
 
 There is no authentication. Anyone who can reach the box on the LAN can read
 it, calibrate it, change the three settings its page offers (its name,
-reading interval and target ranges), take a backup of both and put one
+reading interval and target ranges), have it read faster for up to an hour
+([Reading faster](#reading-faster)), take a backup of both and put one
 back ([Backup](#backup)), and have it install the official build
 for its configured update channel ([Update](#update)); nothing else can be
 installed that way. Don't expose the port beyond the LAN.
@@ -108,6 +109,8 @@ daemon starts.
 | `GET` | `/api/backup` | The settings changed from the page and each circuit's calibration, as one document |
 | `POST` | `/api/backup/restore` | Put such a document back |
 | `GET` | `/api/events` | When the light was on and the pump ran, pulled from the configured event sources |
+| `GET` | `/api/boost` | Whether the box is reading faster than its interval, why and until when |
+| `POST` | `/api/boost` | Read every 10 seconds for a while |
 | `GET` | `/api/settings` | The name, reading interval and targets in effect, and what only the config file decides |
 | `PUT` | `/api/settings` | Change the name, reading interval or targets |
 | `GET` | `/api/health` | Version, uptime, probes, history, publishers, event sources |
@@ -160,6 +163,7 @@ person:
   "interval_s": 60,
   "stale_after_s": 180,
   "clock_synchronized": true,
+  "boost": null,
   "readings": [
     {"sensor": "ph", "unit": "pH", "value": 6.0, "ts": "2026-12-18T07:19:00.892188Z",
      "quality": "good", "flag": null, "age_s": 3, "status": "good", "error": null,
@@ -174,8 +178,14 @@ person:
 `name` is the box's name from the config, or `null`. `clock_synchronized` is
 as in [health](#health).
 
+`interval_s` is how far apart readings are being taken now: the reading
+interval, or 10 while the box has been asked to read faster, and then
+`boost` says why and until when, as [`GET /api/boost`](#reading-faster)
+does. `boost` is `null` otherwise.
+
 One entry per configured probe, in the config's order. `stale_after_s` is
-three intervals. `value`, `ts`, `quality` and `age_s` are `null` until the
+three regular intervals, whatever `boost` says. `value`, `ts`, `quality`
+and `age_s` are `null` until the
 probe has a reading; before the first round after a start, the newest
 reading in the history stands in.
 
@@ -728,6 +738,50 @@ tokens are never in any reply.
 
 Errors: `400` (a span that can't be used, or longer than 400 days).
 
+## Reading faster
+
+For when something is happening to the tank and a reading a minute hides
+it: the pump is running, water has just gone in
+([ADR 0014](adr/0014-reading-faster-for-a-while.md)). The readings taken
+meanwhile are ordinary ones: stored, charted and published.
+
+### `GET /api/boost`
+
+```json
+{"active": true, "interval_s": 10, "until": "2026-12-18T10:20:00Z",
+ "reasons": [{"reason": "pump", "until": "2026-12-18T10:20:00Z"}]}
+```
+
+`interval_s` is how far apart readings are due now. With nothing asked for
+it is the reading interval, `active` is `false`, `until` is `null` and
+`reasons` is empty. `reasons` is in the order they end; `until` is the last
+of them.
+
+### `POST /api/boost`
+
+```json
+{"reason": "pump", "for_s": 900}
+```
+
+Reads every 10 seconds for the next `for_s` seconds, and answers as the
+`GET` does. Both fields may be left out, and so may the body.
+
+| Field | |
+|---|---|
+| `reason` | Who is asking, as a short name in lower-case letters, digits, `-` and `_`: `pump`, `top_off`. `manual` when left out. A request replaces the earlier one with the same reason and leaves the others alone |
+| `for_s` | Seconds from now, 0 to 3600; 600 when left out. `0` ends this reason at once. To carry on past an hour, ask again |
+
+The box reads fast while any reason holds and goes back to its interval by
+itself. It never reads faster than one round of its probes takes, nor
+slower than its interval already is. Nothing is kept across a restart.
+
+Errors: `400 bad_request` (a `for_s` over 3600, a `reason` that isn't a
+plain name, a body that isn't this), `409 busy` (eight reasons are held
+already).
+
+seedypod sends this when the pump starts and stops
+([Connecting to seedypod](seedypod.md)).
+
 ## Settings
 
 The page may change three things: the box's name, how often it reads, and
@@ -828,6 +882,7 @@ Always `200` while the daemon answers.
   "uptime_s": 17,
   "clock_synchronized": true,
   "interval_s": 60,
+  "boost": {"active": false, "interval_s": 60, "until": null, "reasons": []},
   "probes": [
     {"sensor": "ph", "address": 99, "ok": true, "error": null},
     {"sensor": "ec", "address": 100, "ok": true, "error": null}
@@ -843,6 +898,8 @@ Always `200` while the daemon answers.
 |---|---|
 | `status` | `ok`, or `degraded` when a probe failed its last round or the history can't be read. Publisher state doesn't change it |
 | `clock_synchronized` | `false` until systemd-timesyncd has set the clock since boot (the Pi has no clock of its own); readings taken before that are `suspect`. Also `false` if the kernel can't be asked (the log says so once); always `true` on a system that isn't Linux |
+| `interval_s` | The reading interval from the settings, also while the box is reading faster |
+| `boost` | Whether it is, as [`GET /api/boost`](#reading-faster) answers |
 | `probes[].ok` | Whether the last round got a reading from it; `error` says why not |
 | `history` | Row count, oldest and newest timestamps, the highest reading id ever given, and the database file's size. `{"error": …}` if it can't be read |
 | `publishers` | One entry per configured publisher, below |

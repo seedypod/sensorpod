@@ -53,6 +53,11 @@ impl Interval {
     pub fn duration(&self) -> Duration {
         Duration::from_secs(self.get())
     }
+
+    #[cfg(test)]
+    pub(crate) fn set(&self, seconds: u64) {
+        self.0.store(seconds, Ordering::Relaxed);
+    }
 }
 
 impl From<u64> for Interval {
