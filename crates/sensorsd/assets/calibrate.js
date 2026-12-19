@@ -1,5 +1,5 @@
 // Calibration: the record of what each circuit holds, the wizard that stores a
-// point, and clearing. The wizard is a small state machine per probe:
+// point, clearing, and putting back a calibration the box kept. The wizard is a small state machine per probe:
 //
 //   intro → settling ⇄ steady → (right cup?) → saving → saved → the next point … → done
 //                │                               └→ not saved → settling
@@ -126,6 +126,7 @@ function showCalibration(data) {
         el("tbody", null, rows))),
       facts.map((text) => el("p", { class: "hint fact", text })),
       s.earlier.length ? el("p", { class: "hint fact", text: "Earlier calibrations: " + [...new Set(s.earlier.map(date))].join(", ") + "." }) : null,
+      earlierStates(s, plan),
       el("p", { class: "nudge " + tone }, el("span", { class: "dot" }), el("span", { text: words }))));
   }
   // What was read before a calibration is on the old scale, and can be dropped here.
@@ -152,42 +153,103 @@ export async function loadCalibration() {
   }
 }
 
-// ---- clearing --------------------------------------------------------------
+// ---- asking first, clearing, and putting an earlier state back ---------------
 
-let clearing = null;
-function askClear(sensor, name, opener) {
-  clearing = { path: "/api/calibration/" + sensor + "/clear", opener };
-  $("confirm-yes").textContent = "Clear calibration";
-  $("confirm-title").textContent = "Clear the " + name.toLowerCase() + "'s calibration?";
-  $("confirm-text").textContent = "The circuit forgets every stored point, and readings are uncalibrated until you calibrate again. This can't be undone.";
+// A probe's name inside a sentence: "pH probe" keeps its capital H.
+const midSentence = (name) => name.replace(/^C/, "c");
+
+// What the confirm dialog is about: { opener, run, working }. `run` does it and returns the box's warnings, if any.
+let asking = null;
+function ask(opener, title, text, yes, run, working) {
+  asking = { opener, run, working };
+  $("confirm-title").textContent = title;
+  $("confirm-text").textContent = text;
   $("confirm-msg").textContent = ""; $("confirm-msg").className = "";
-  $("confirm-yes").disabled = false;
+  $("confirm-yes").textContent = yes;
+  $("confirm-yes").disabled = false; $("confirm-yes").hidden = false;
+  $("confirm-no").textContent = "Cancel"; $("confirm-no").disabled = false;
   $("confirm").showModal();
+}
+function askClear(sensor, name, opener) {
+  ask(opener, "Clear the " + midSentence(name) + "'s calibration?",
+    "The circuit forgets every stored point, and readings are uncalibrated until you calibrate again. The box keeps what the circuit holds now under Earlier states, so it can be put back.",
+    "Clear calibration", async () => (await post("/api/calibration/" + sensor + "/clear", null, 40)).warnings);
 }
 function askForget(path, title, opener) {
-  clearing = { path, opener, readings: true };
-  $("confirm-yes").textContent = "Delete readings";
-  $("confirm-title").textContent = title;
-  $("confirm-text").textContent = "They go from this box's charts, history and API for good, along with any that seedypod hasn't been sent yet. What seedypod already has stays there. This can't be undone.";
-  $("confirm-msg").textContent = ""; $("confirm-msg").className = "";
-  $("confirm-yes").disabled = false;
-  $("confirm").showModal();
+  ask(opener, title,
+    "They go from this box's charts, history and API for good, along with any that seedypod hasn't been sent yet. What seedypod already has stays there. This can't be undone.",
+    "Delete readings", async () => { await post(path); emit("forgotten"); });
 }
 $("confirm-no").addEventListener("click", () => $("confirm").close());
-$("confirm").addEventListener("close", () => { if (clearing && clearing.opener.isConnected) clearing.opener.focus(); });
+$("confirm").addEventListener("cancel", (event) => { if ($("confirm-no").disabled) event.preventDefault(); });
+$("confirm").addEventListener("close", () => { if (asking && asking.opener.isConnected) asking.opener.focus(); });
 $("confirm-yes").addEventListener("click", async () => {
-  $("confirm-yes").disabled = true;
+  const yes = $("confirm-yes"), no = $("confirm-no"), msg = $("confirm-msg");
+  yes.disabled = true;
+  if (asking.working) { no.disabled = true; msg.className = "hint"; msg.textContent = asking.working; }
   try {
-    await post(clearing.path);
-    $("confirm").close();
+    const warnings = await asking.run();
     loadCalibration();
-    emit(clearing.readings ? "forgotten" : "recalibrated");
+    emit("recalibrated");
+    if (!warnings || !warnings.length) return $("confirm").close();
+    // Done, with something the box wants said: it stays up until it has been read.
+    msg.className = "notice"; msg.textContent = warnings.join(" ");
+    yes.hidden = true; no.disabled = false; no.textContent = "Close";
   } catch (e) {
-    $("confirm-msg").className = "alert";
-    $("confirm-msg").textContent = e.message;
-    $("confirm-yes").disabled = false;
+    msg.className = "alert";
+    msg.textContent = e.message;
+    yes.disabled = false; no.disabled = false;
   }
 });
+
+// Sensors whose earlier states are showing, so a redrawn record keeps them open.
+const showing = new Set();
+
+function whyKept(why) {
+  const [when, what] = why.split(":");
+  const point = POINT[what] ? "the " + POINT[what].toLowerCase() + " point" : what;
+  if (why === "restored") return "put back from an earlier state or a backup";
+  if (when === "after") return "after " + point + " was saved";
+  if (what === "clear") return "before it was cleared";
+  if (what === "restore") return "before a restore replaced it";
+  return when === "before" ? "before a new " + (POINT[what] || what).toLowerCase() + " point replaced it" : why;
+}
+
+// The calibrations the box has kept for this probe (ADR 0013), asked for when the list is opened.
+function earlierStates(s, plan) {
+  const list = el("div", { class: "states" });
+  const box = el("details", { class: "earlier" }, el("summary", { text: "Earlier states" }),
+    el("p", { class: "hint", text: "The box keeps what the circuit holds after each saved point, and before a clear or a new first point replaces it. Restoring one replaces the calibration on the circuit." }), list);
+  let asked = false;
+  const load = async () => {
+    asked = true;
+    list.replaceChildren(el("p", { class: "hint", text: "Loading…" }));
+    try {
+      const data = await api("/api/calibration/" + s.sensor + "/snapshots");
+      if (!data.snapshots.length) return list.replaceChildren(el("p", { class: "hint", text: "None yet. The first is kept when a point is next saved." }));
+      list.replaceChildren(...data.snapshots.map((kept) => {
+        const points = kept.record.map((p) => solution(s.sensor, p.reference != null ? p.reference : (plan.steps.find((step) => step.point === p.point) || {}).ref)).join(", ");
+        const count = kept.points + (kept.points === 1 ? " point" : " points") + " on the circuit";
+        const restore = el("button", { type: "button", class: "btn quiet", text: "Restore…", disabled: !!wiz, "aria-label": "Restore the calibration of " + moment(kept.at),
+          onclick: () => ask(restore, "Restore the " + midSentence(plan.name) + "'s calibration of " + moment(kept.at) + "?",
+            "The calibration on the circuit is replaced by the one it held then: " + count + (points ? " (" + points + ")" : "") + ". What it holds now is kept here first. Readings are marked as doubted for the next five minutes.",
+            "Restore it", async () => (await post("/api/calibration/" + s.sensor + "/snapshots/" + kept.id + "/restore", null, 90)).warnings,
+            "Restoring. This takes up to half a minute; leave the page open.") });
+        return el("div", { class: "state" },
+          el("div", null, el("p", { text: moment(kept.at) }), el("p", { class: "hint", text: count + ", " + whyKept(kept.why) + (points ? ". " + points + "." : ".") })),
+          restore);
+      }));
+    } catch (e) {
+      asked = false;
+      list.replaceChildren(el("p", { class: "alert", text: e.network ? e.message : "The earlier states couldn't be loaded: " + e.message }));
+    }
+  };
+  box.addEventListener("toggle", () => {
+    if (box.open) { showing.add(s.sensor); if (!asked) load(); } else showing.delete(s.sensor);
+  });
+  if (showing.has(s.sensor)) { box.open = true; load(); }
+  return box;
+}
 
 // ---- the steady rule ---------------------------------------------------------
 

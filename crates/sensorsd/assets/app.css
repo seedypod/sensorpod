@@ -380,6 +380,14 @@ body.saving-bar main { padding-bottom: 180px; }
 .record tbody th { font-weight: 500; }
 .record .empty td, .record .empty th { color: var(--lp-fg-3); font-weight: 400; }
 .fact { padding-top: 10px; }
+/* The calibrations the box has kept, under each probe's record. */
+.earlier { padding: 10px 0 2px; }
+.earlier summary { cursor: pointer; font-size: 13px; font-weight: 500; min-height: 32px; display: flex; align-items: center; gap: 8px; list-style: none; }
+.earlier summary::-webkit-details-marker { display: none; }
+.earlier summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform .15s; }
+.earlier[open] summary::before { transform: rotate(45deg); }
+.state { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--lp-line-row); font-size: 13px; }
+.states { margin-top: 8px; }
 .wizard { padding: 20px; display: flex; flex-direction: column; gap: 10px; position: sticky; top: 20px; }
 .wizard h2 { font-size: 20px; font-weight: 600; line-height: 1.25; }
 .wizard h2:focus-visible { outline-offset: 4px; }
