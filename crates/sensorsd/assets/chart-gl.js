@@ -6,7 +6,7 @@
 
 import * as THREE from "./vendor/three/three.module.min.js";
 
-const LINE = 1.75, DASH = [6, 4], EDGE_DASH = [4, 4];
+const LINE = 1.75, DASH = [6, 4], EDGE_DASH = [4, 4], SPAN_DASH = [2, 3];
 
 // Any CSS colour, oklch included, as three.js wants it.
 const inkpot = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
@@ -140,12 +140,13 @@ export class GlPlot {
     this.camera.right = W; this.camera.bottom = H;
     this.camera.updateProjectionMatrix();
     this.empty(g);
-    const series = colour(look.series), grid = colour(look.grid), doubt = colour(look.doubt), quiet = colour(look.quiet);
-    for (const kind of ["light", "pump"]) {
-      const tone = colour(look[kind]);
-      for (const e of plot.events.filter((e) => e.kind === kind)) {
-        if (kind === "light") this.add(g, quads([[e.x0, y0, e.x1, y1]]), tone, 0.14 * (0.35 + 0.65 * e.level), 0);
-        else this.add(g, quads([[e.x0, y1 - 5, e.x1, y1]]), tone, 0.9, 1);
+    const series = colour(look.series), grid = colour(look.grid), doubt = colour(look.doubt), quiet = colour(look.quiet), lane = colour(look.lane);
+    for (const e of plot.events) this.add(g, quads([[e.x0, e.y0, e.x1, e.y1]]), lane, e.kind === "light" ? 0.3 * (0.35 + 0.65 * e.level) : 1, 1);
+    for (const s of plot.spans) {
+      this.add(g, quads([[s.x0, y0, s.x1, y1]]), doubt, 0.1, 0);
+      for (const at of [s.x0, s.x1]) {
+        const x = Math.round(at) + 0.5;
+        this.add(g, quads(dashes([[x, y0], [x, y1]], SPAN_DASH).map((d) => [x - 0.5, d[0][1], x + 0.5, d[d.length - 1][1]])), doubt, 0.6, 1);
       }
     }
     if (plot.band) this.add(g, quads([[x0, plot.band.y0, x1, plot.band.y1]]), series, 0.1, 2);
@@ -162,7 +163,12 @@ export class GlPlot {
       const a = gap.x0 + 2, b = gap.x1 - 2, y = gap.y;
       this.add(g, quads([[a, y - 5, a + 1, y], [a, y - 1, b, y], [b - 1, y - 5, b, y]]), quiet, 1, 7);
     }
-    for (const p of plot.doubts) this.disc(g, p.x, p.y, 3.6, doubt, 1, 8, 2.4);
+    for (const p of plot.doubts) {
+      if (p.where === "on") { this.disc(g, p.x, p.y, 4.2, doubt, 1, 8, 2.8); continue; }
+      // An arrow at the edge the reading lies beyond: a triangle's outline, its point on the edge.
+      const d = p.where === "above" ? 7 : -7, tip = [p.x, p.y], right = [p.x + 4.5, p.y + d], left = [p.x - 4.5, p.y + d];
+      this.add(g, ribbon([tip, right, left, tip, right], 1.5), doubt, 1, 8);
+    }
     const at = plot.newest;
     if (at) {
       this.rule(g, at.y - 0.5, at.x + 6, x1 + 4, series, 0.6, 9);

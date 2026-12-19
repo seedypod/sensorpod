@@ -72,6 +72,10 @@ export function icon(status) {
     // A link with its middle missing: the page has lost the box.
     lost: ["M6.6 9.4L5.1 10.9a2.1 2.1 0 0 1-3-3L3.9 6.1", "M9.4 6.6l1.5-1.5a2.1 2.1 0 0 1 3 3L12.1 9.9", "M5.2 2.2v1.6", "M2.2 5.2h1.6", "M10.8 13.8v-1.6", "M13.8 10.8h-1.6"],
     check: ["M2.8 8.6l3.4 3.4l7-7.6"],
+    // Which way a reading is heading.
+    steady: ["M2 8h12", "M10 4l4 4-4 4"],
+    up: ["M3.5 12.5l9-9", "M6 3.5h6.5V10"],
+    down: ["M3.5 3.5l9 9", "M6 12.5h6.5V6"],
     cross: ["M3.5 3.5l9 9", "M12.5 3.5l-9 9"],
   };
   for (const d of shapes[status] || shapes.waiting) svg.append(sv("path", { d }));

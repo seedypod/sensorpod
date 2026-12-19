@@ -3,7 +3,7 @@
 // No build step, nothing loaded from anywhere but this box.
 
 import { Chart, loadThree } from "./chart.js";
-import { $, el, icon, api, meta, fmt, ago, span, day, clock, why, TABS, LIMITS, state, on } from "./util.js";
+import { $, el, sv, icon, api, meta, fmt, ago, span, day, clock, why, TABS, LIMITS, state, on } from "./util.js";
 import { loadCalibration } from "./calibrate.js";
 import { showSettings, buildSettings, leaveSettings } from "./settings.js";
 import { loadUpdate, updating, watching } from "./update.js";
@@ -79,21 +79,30 @@ function aside(r, s) {
 // "pH" keeps its small p, even at the start of a sentence.
 const sentence = (text) => (text.startsWith("pH") ? text : text.charAt(0).toUpperCase() + text.slice(1)) + ".";
 
+// The verdict in two words, for the sidebar and the phone's tab.
+const SHORT = { error: "Not answering", stale: "Stale", uncal: "Not calibrated", suspect: "Doubted" };
+
 // One line on the water: the first rule that matches wins and names its probe;
 // the rest of the sentence reports the others.
 function verdict() {
   const data = state.readings;
   if (state.online === false) {
     // sensorsd restarts in the middle of an update; that silence is expected.
-    if (updating()) return { tone: "quiet", icon: "waiting", title: "The box is restarting to finish an update", more: "This page carries on by itself when it answers." };
+    if (updating()) return { tone: "quiet", icon: "waiting", short: "Restarting", title: "The box is restarting to finish an update", more: "This page carries on by itself when it answers." };
     const last = state.answeredAt ? "The last answer was at " + clock(state.answeredAt) + ", " + ago((Date.now() - state.answeredAt) / 1000) + ". " : "";
-    return { tone: "quiet", icon: "lost", title: "Lost contact with the box", more: last + "Trying again every " + LIMITS.retryLostS + " seconds." };
+    return { tone: "quiet", icon: "lost", short: "No contact", title: "Lost contact with the box", more: last + "Trying again every " + LIMITS.retryLostS + " seconds." };
   }
-  if (!data) return { tone: "quiet", icon: "waiting", title: "Waiting for the box…", more: "" };
+  if (!data) return { tone: "quiet", icon: "waiting", short: "Waiting", title: "Waiting for the box…", more: "" };
   const all = data.readings.map((r) => ({ r, s: standing(r) }));
   const both = (hit) => hit.length > 1 && hit.length === all.length;
   const names = (hit, form) => hit.map(({ r }) => form(meta(r.sensor))).join(" and ");
   const rest = (hit) => all.filter((one) => !hit.includes(one)).map(({ r, s }) => sentence(aside(r, s))).join(" ");
+  // "above" or "below" when every probe is off the same way.
+  const side = (hit) => (hit.every(({ r }) => r.position === hit[0].r.position) ? hit[0].r.position : "off");
+  // A probe's trend as the verdict says it.
+  const heading = (c) => (c && trendOf(c)) || { words: "" };
+  // A calibration in the hour is named with when it ended: when the last of the probes was done.
+  const ended = (trends) => { const at = Math.max(0, ...trends.map((t) => t.ended || 0)); return at ? " ended at " + clock(at) : ""; };
   const rules = [
     ["error", "bad", "cross", (hit) => (both(hit) ? (hit.length === 2 ? "Neither probe is answering" : "None of the probes is answering")
       : "The " + names(hit, (m) => m.short) + (hit.length > 1 ? " probes aren't" : " probe isn't") + " answering"),
@@ -101,21 +110,27 @@ function verdict() {
     ["stale", "warn", "suspect", null, (hit) => (hit.length > 1 ? "Their last readings are" : "Its last reading is") + " " + span(ageOf(hit[0].r)) + " old."],
     ["uncal", "warn", "suspect", null, (hit) => (hit.length > 1 ? "They haven't" : "It hasn't") + " been calibrated, so the value could be anything.", true],
     ["suspect", "warn", "suspect", null, (hit) => "The box doubts the last reading because " + why(hit[0].r.flag) + "."],
-    ["off", "warn", "suspect", (hit) => (both(hit) ? "Both probes are off target" : hit.length > 1 ? names(hit, (m) => m.short) + " are off target"
+    ["off", "warn", "suspect", (hit) => (both(hit) ? "Both probes are " + side(hit) + " target" : hit.length > 1 ? names(hit, (m) => m.short) + " are " + side(hit) + " target"
       : meta(hit[0].r.sensor).short + " is " + hit[0].r.position + " target"),
-      (hit) => hit.map(({ r }) => {
-        const c = state.cards[r.sensor], trend = c && trendOf(c);
-        return sentence((hit.length > 1 ? meta(r.sensor).short + " is " : "It is ") + chip(valued(r), true) + " against a target of " + chip(range2(r.target)) + (trend ? ", " + trend.words.toLowerCase() : ""));
-      }).join(" ")],
+      // Each value against its target, then the trend: once, when the probes share it.
+      (hit) => {
+        const said = hit.map(({ r }) => [meta(r.sensor).short + " " + chip(valued(r), true) + " against " + chip(range2(r.target)), heading(state.cards[r.sensor])]);
+        if (said.every(([, trend]) => trend.words === said[0][1].words)) {
+          return sentence(said.slice(0, -1).map(([text]) => text).join(", ") + (said.length > 1 ? ", and " : "") + said[said.length - 1][0])
+            + (said[0][1].words ? " " + said[0][1].words + ended(said.map(([, trend]) => trend)) + "." : "");
+        }
+        return said.map(([text, trend]) => sentence(text + (trend.words ? ", " + trend.words.toLowerCase() + ended([trend]) : ""))).join(" ");
+      }],
   ];
   for (const [rule, tone, sign, title, more, calibrate] of rules) {
     const hit = all.filter((one) => one.s === rule);
     if (!hit.length) continue;
     const who = both(hit) ? (hit.length === 2 ? "either probe" : "any of the probes") : "the " + names(hit, (m) => m.short);
-    return { tone, icon: sign, title: title ? title(hit) : "Can't vouch for " + who, more: (more(hit) + " " + rest(hit)).trim(), calibrate };
+    const short = rule === "off" ? (side(hit) === "off" ? "Off target" : side(hit) === "above" ? "Above target" : "Below target") : SHORT[rule];
+    return { tone, icon: sign, short, title: title ? title(hit) : "Can't vouch for " + who, more: (more(hit) + " " + rest(hit)).trim(), calibrate };
   }
-  if (all.every((one) => one.s === "waiting")) return { tone: "quiet", icon: "waiting", title: "Waiting for the first reading", more: "" };
-  return { tone: "good", icon: "check", title: "The water is fine",
+  if (all.every((one) => one.s === "waiting")) return { tone: "quiet", icon: "waiting", short: "Waiting", title: "Waiting for the first reading", more: "" };
+  return { tone: "good", icon: "check", short: "In target", title: "The water is fine",
     more: all.filter((one) => one.s === "good").map(({ r }) => meta(r.sensor).short + " " + chip(valued(r))).join(" · ") + (all.length > 1 ? ", all inside target." : ", inside its target.") };
 }
 
@@ -128,6 +143,20 @@ function showVerdict() {
     $("verdict-icon").replaceChildren(icon(v.icon));
   }
   once($("verdict-more"), v.more + (v.calibrate ? "+" : ""), () => [...chips(v.more), ...(v.calibrate ? [" ", el("a", { href: "#calibration", text: "Calibrate" })] : [])]);
+  return v;
+}
+
+// The same verdict on every view: a block in the sidebar, and on a phone a dot on the Readings tab.
+function showOutside(v, rows) {
+  const dot = { good: "", warn: " warn", bad: " bad", quiet: " off" }[v.tone];
+  once($("glance"), v.tone + v.icon + v.short + rows.join(), () => [
+    el("span", { class: "glance-verdict s-" + v.tone }, icon(v.icon), v.short),
+    ...rows.map(([cls, name, value, way]) => el("span", { class: "glance-row " + cls }, el("span", { text: name }), el("span", { text: value }), way ? icon(way) : null))]);
+  $("glance").setAttribute("aria-label", v.title + ". " + rows.map(([, name, value, way]) => name + " " + value + (way ? ", " + (way === "steady" ? "steady" : "going " + way) : "")).join(". ") + ".");
+  $("glance").hidden = rows.length === 0;
+  $("tab-dot").className = "dot" + dot;
+  $("tab-dot").hidden = !state.readings && state.online !== false;
+  $("tab-dot-words").textContent = ": " + v.title;
 }
 
 // ---- trend ---------------------------------------------------------------------
@@ -137,6 +166,14 @@ function showVerdict() {
 function trendOf(c) {
   const newest = c.hour[c.hour.length - 1];
   if (!newest) return null;
+  // A calibration inside the hour: what was read before it is on another scale, so the
+  // trend starts where it ended and reads "steady" until there is enough since to say otherwise.
+  if (c.calEnd && newest.t > c.calEnd && newest.t - c.calEnd < HOUR) {
+    const first = c.hour.find((p) => p.t > c.calEnd), change = newest.v - first.v;
+    const settled = newest.t - first.t >= LIMITS.trendAfterMin * 60e3 && Math.abs(change) >= (LIMITS.trend[c.sensor] || 0);
+    if (!settled) return { change: 0, words: "Steady since calibration", ended: c.calEnd };
+    return { change, words: (change > 0 ? "Up " : "Down ") + fmt(c.sensor, Math.abs(change)) + " since calibration", ended: c.calEnd };
+  }
   const want = newest.t - HOUR;
   let then = null;
   for (const p of c.hour) {
@@ -163,15 +200,17 @@ function card(sensor, unit) {
   c.target = el("span");
   c.note = el("p", { class: "note" });
   c.box = el("div", { class: "chart" });
-  c.legend = el("p", { class: "legend", hidden: true });
+  c.since = el("p", { class: "since" });
   c.low = el("dd", { text: "–" }); c.avg = el("dd", { text: "–" }); c.high = el("dd", { text: "–" });
   c.readout = el("p", { class: "readout", "aria-live": "polite" });
   c.root = el("section", { class: "card reading", "aria-labelledby": "h-" + sensor, "data-sensor": sensor },
     el("div", { class: "reading-head" }, el("h2", { id: "h-" + sensor, text: m.name }), c.src),
     el("div", { class: "reading-now" }, c.value, c.status),
     el("p", { class: "facts" }, c.trend, c.target),
-    c.note, c.box, c.legend,
-    el("dl", { class: "stats" }, el("div", null, el("dt", { text: "min" }), c.low), el("div", null, el("dt", { text: "avg" }), c.avg), el("div", null, el("dt", { text: "max" }), c.high)),
+    c.note, c.box,
+    el("div", { class: "figures" },
+      el("dl", { class: "stats" }, el("div", null, el("dt", { text: "min" }), c.low), el("div", null, el("dt", { text: "avg" }), c.avg), el("div", null, el("dt", { text: "max" }), c.high)),
+      c.since),
     c.readout);
   $("cards").append(c.root);
   c.chart = new Chart(c.box, (text, plot) => {
@@ -180,15 +219,50 @@ function card(sensor, unit) {
     c.low.textContent = s ? fmt(sensor, s.low) : "–";
     c.avg.textContent = s ? fmt(sensor, s.avg) : "–";
     c.high.textContent = s ? fmt(sensor, s.high) : "–";
+    c.facts = plot.facts;
+    c.dated = !!(c.range && c.range.dated);
+    showSince(c);
+    showLegend();
   });
   drawChart(c, true);
   return c;
 }
 
+// Beside the figures: what they leave out, and how old the calibration is.
+function showSince(c) {
+  const f = c.facts, said = [];
+  if (f && f.calibrations) said.push(f.since ? "Since " + (c.dated ? day(f.since) + ", " : "") + clock(f.since) + ", calibration left out" : "Calibration left out");
+  else if (f && f.doubts) said.push("Doubted readings left out");
+  const held = state.calibration && state.calibration.sensors.find((s) => s.sensor === c.sensor);
+  if (held && held.last_calibrated) said.push("calibrated " + ago((Date.now() - Date.parse(held.last_calibrated)) / 1000));
+  const words = said.join(" · ");
+  if (c.since.textContent !== words) c.since.textContent = words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+// One legend under the charts, of what they are showing just now.
+function showLegend() {
+  const cards = Object.values(state.cards), any = (test) => cards.some(test);
+  const swatch = (w, ...shapes) => { const svg = sv("svg", { viewBox: "0 0 " + w + " 16", width: w, height: 16, "aria-hidden": "true" }); svg.append(...shapes); return svg; };
+  const light = any((c) => (c.events || []).some((e) => e.kind === "light")), pump = any((c) => (c.events || []).some((e) => e.kind === "pump"));
+  const items = [
+    [any((c) => c.facts && c.facts.calibrations), "Calibrating: readings are off the line, off the scale and out of the figures",
+      () => swatch(16, sv("rect", { class: "l-span", x: 1, y: 2, width: 14, height: 12 }), sv("path", { class: "l-edge", d: "M1 2v12M15 2v12" }))],
+    [any((c) => c.facts && c.facts.beyond), "Read above or below the axis",
+      () => swatch(26, sv("path", { class: "l-doubt", d: "M6 4l4.5 7h-9z" }), sv("path", { class: "l-doubt", d: "M20 12l4.5-7h-9z" }))],
+    [any((c) => c.facts && c.facts.doubts && !c.facts.calibrations), "A reading the box doubts", () => swatch(12, sv("circle", { class: "l-doubt", cx: 6, cy: 8, r: 3.5 }))],
+    [any((c) => c.facts && c.facts.gaps), "No data", () => swatch(16, sv("path", { class: "l-gap", d: "M2 11V6M14 11V6M2 8.5h12" }))],
+    [light || pump, [light && "light on", pump && "pump running"].filter(Boolean).join(", "),
+      () => swatch(light && pump ? 34 : 16, ...(light ? [sv("rect", { class: "l-light", x: 0, y: 6, width: 16, height: 4, rx: 2 })] : []),
+        ...(pump ? [sv("rect", { class: "l-pump", x: light ? 20 : 1, y: 3, width: 14, height: 10, rx: 2 })] : []))],
+  ].filter(([show]) => show);
+  once($("legend"), items.map(([, words]) => words).join(), () => items.map(([, words, draw]) => el("span", null, draw(), words.charAt(0).toUpperCase() + words.slice(1))));
+  $("legend").hidden = items.length === 0;
+}
+
 function showReadings() {
   const data = state.readings;
-  showVerdict();
-  if (!data) return;
+  const v = showVerdict();
+  if (!data) return showOutside(v, []);
   const glance = [];
   for (const r of data.readings) {
     const c = state.cards[r.sensor] || (state.cards[r.sensor] = card(r.sensor, r.unit));
@@ -196,28 +270,32 @@ function showReadings() {
     const [tone, sign, words] = CHIP[s];
     const live = s === "good" || s === "off" || s === "suspect" || s === "uncal";
     once(c.status, s + words(r), () => { c.status.className = "status s-" + tone; return [icon(sign), words(r)]; });
-    c.num.textContent = fmt(r.sensor, r.value);
-    c.value.classList.toggle("dim", !live);
+    // One current value: a reading the box doubts doesn't take the headline from the last it stands by.
+    const trusted = s === "suspect" ? c.hour[c.hour.length - 1] : null;
+    c.current = trusted ? trusted.v : s === "good" || s === "off" ? r.value : null;
+    c.num.textContent = fmt(r.sensor, trusted ? trusted.v : r.value);
+    c.value.classList.toggle("dim", !live || s === "suspect");
     c.root.dataset.state = s;
     const read = age == null ? "" : "Read " + ago(age) + ".";
     const trend = live ? trendOf(c) : null;
-    c.trend.textContent = trend ? trend.words : "";
+    once(c.trend, trend ? trend.words : "", () => (trend ? [icon(trend.change > 0 ? "up" : trend.change < 0 ? "down" : "steady"), trend.words] : []));
     c.target.textContent = "Target " + range2(r.target) + (r.sensor === "ph" ? "" : " " + r.unit);
     let note = read, link = null;
     if (s === "lost") note = "No word from the box. " + (read && "This was read " + ago(age) + ".");
     else if (s === "error") note = "The probe isn't answering: " + r.error + ". " + (read && "Last value " + ago(age) + ".");
     else if (s === "stale") note = "No new reading for " + span(age) + ". Showing the last one.";
     else if (s === "uncal") { note = read + " Not calibrated, so don't rely on the value."; link = el("a", { href: "#calibration", text: "Calibrate" }); }
-    else if (s === "suspect") note = read + " The box doubts it because " + why(r.flag) + ".";
+    // The verdict says why; the card only says what it is showing.
+    else if (s === "suspect") note = trusted ? "Showing the last reading the box stands by, from " + ago(Math.max(0, (Date.parse(data.now) - trusted.t) / 1000 + (performance.now() - state.fetchedAt) / 1000)) + "." : read;
     else if (s === "waiting") note = "Waiting for the first reading.";
     once(c.note, note + (link ? "+" : ""), () => [note, ...(link ? [" ", link] : [])]);
     const look = live + "/" + r.calibrated + "/" + range2(r.target);
     c.r = r;
     if (c.look !== look) { const fresh = c.look != null && c.look.split("/")[2] !== range2(r.target); c.look = look; c.isLive = live; drawChart(c, fresh); }
-    glance.push([live ? "" : "old", meta(r.sensor).short, valued(r)]);
+    showSince(c);
+    glance.push([live && s !== "suspect" ? "" : "old", meta(r.sensor).short, fmt(r.sensor, trusted ? trusted.v : r.value), trend ? (trend.change > 0 ? "up" : trend.change < 0 ? "down" : "steady") : ""]);
   }
-  once($("glance"), glance.join(), () => glance.map(([cls, name, value]) => el("div", { class: cls }, el("span", { text: name }), el("span", { text: value }))));
-  $("glance").hidden = glance.length === 0;
+  showOutside(v, glance);
   $("clock-note").hidden = data.clock_synchronized !== false;
   $("host").textContent = (data.name ? data.name + " · " : "") + location.host;
   showNext();
@@ -232,8 +310,8 @@ function showNext() {
   const now = Date.parse(data.now) + (performance.now() - state.fetchedAt);
   const left = (newest + data.interval_s * 1000 - now) / 1000;
   const n = data.readings.length;
-  $("next-text").textContent = n + (n === 1 ? " probe" : " probes") + " · read every " + span(data.interval_s) + " · " +
-    (left > 0.5 ? "next reading in " + span(left) : left > -data.interval_s ? "reading now…" : "no reading lately");
+  $("next-text").textContent = left > 0.5 ? "next reading in " + span(left) : left > -data.interval_s ? "reading now…" : "no reading lately";
+  $("next").title = n + (n === 1 ? " probe" : " probes") + ", read every " + span(data.interval_s);
   $("next-bar").style.setProperty("--left", Math.max(0, Math.min(1, left / data.interval_s)).toFixed(3));
 }
 
@@ -308,6 +386,7 @@ function arrived(c, r, now) {
   const newest = c.live.length ? c.live[c.live.length - 1].t : c.series ? c.series.to - 1 : null;
   let isNew = false;
   if (t != null && newest != null && t > newest) { c.live.push(rawPoint(r)); isNew = true; }
+  if (t != null && r.status === "suspect" && r.flag === "calibration" && c.hourLoaded && !(c.calEnd > t)) c.calEnd = t;
   const held = c.hour[c.hour.length - 1];
   if (t != null && r.quality === "good" && c.hourLoaded && (!held || t > held.t)) {
     c.hour.push({ t, v: r.value });
@@ -327,7 +406,7 @@ function drawChart(c, fresh) {
     name: m.name, unit: c.unit, range, from: to - spanOf(range), to, pending: !data,
     pts: data ? data.pts.concat(c.live) : [], bucketMs: data ? data.bucketMs : 0, intervals: data ? data.intervals : [],
     interval: state.interval, target: r ? r.target : null, calibrated: r ? r.calibrated : null, minSpan: m.minSpan, floor: 0,
-    live: !!c.isLive, events: c.events || [],
+    live: !!c.isLive, events: c.events || [], current: c.current,
     series: getComputedStyle(c.box).getPropertyValue(c.isLive === false ? "--lp-fg-3" : m.series).trim(),
     format: (v) => fmt(c.sensor, v), why, day, clock,
   }, fresh);
@@ -363,11 +442,8 @@ async function loadEvents(range, asked) {
     events = reply.events.filter((e) => EVENTS[e.kind]).map((e) => ({ kind: e.kind, start: Date.parse(e.start), end: e.end == null ? null : Date.parse(e.end), level: e.level }));
   } catch (e) { /* no shading */ }
   if (asked !== state.trends) return;
-  const kinds = Object.keys(EVENTS).filter((kind) => events.some((e) => e.kind === kind));
   for (const c of Object.values(state.cards)) {
     c.events = events;
-    c.legend.hidden = kinds.length === 0;
-    c.legend.replaceChildren(...kinds.map((kind) => el("span", null, el("i", { class: kind }), EVENTS[kind])));
     drawChart(c);
   }
 }
@@ -399,6 +475,8 @@ async function loadHours() {
     try {
       const raw = await api("/api/history/" + c.sensor + "?last=65m&limit=1000");
       c.hour = raw.readings.filter((r) => r.quality === "good").map((r) => ({ t: Date.parse(r.ts), v: r.value }));
+      // When the calibration the hour holds ended: the newest reading taken during one.
+      c.calEnd = Math.max(0, ...raw.readings.filter((r) => r.flag === "calibration").map((r) => Date.parse(r.ts))) || null;
       c.hourLoaded = true;
     } catch (e) { /* the trend stays hidden */ }
   }));

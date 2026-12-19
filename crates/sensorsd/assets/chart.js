@@ -27,6 +27,12 @@ export async function loadThree() {
 // Room kept beside and under the plot: the scale and the newest value on the
 // right, the times below.
 const GUTTER = 54, FOOT = 30, HEAD = 12, LEFT = 4;
+// What other systems did (the light, the pump) has a lane of its own under the
+// baseline, so it never competes with the target band. Only when there is something to show.
+const LANE = 14;
+// Readings the box doubts are marked one per this many pixels, and a calibration's
+// span says "calibrating" when it is at least this wide.
+const DOUBT_EVERY_PX = 8, SPAN_PAD_PX = 6, SPAN_WORDS_PX = 64;
 const HEIGHT_MIN = 140;
 // Labels in the gutter closer than this would overprint each other.
 const LABEL_ROOM = 13;
@@ -84,23 +90,27 @@ function gapAfter(model, t) {
 // Where everything goes, in CSS pixels from the top left.
 //   model: { from, to (ms), pts [{ t, v, lo, hi, n, doubt, flag, of }] oldest first, target { low, high },
 //            interval (s), intervals [{ from (ms), interval_s }], bucketMs, minSpan, floor,
-//            calibrated, events [{ kind, start, end, level }], scale (from scaleFor) }
+//            calibrated, events [{ kind, start, end, level }], scale (from scaleFor),
+//            current (the value the newest tag says, when it isn't the last point's own) }
 export function layout(model, W, H) {
-  const x0 = LEFT, x1 = W - GUTTER, y0 = HEAD, y1 = H - FOOT;
+  const lane = (model.events || []).length > 0;
+  const x0 = LEFT, x1 = W - GUTTER, y0 = HEAD, y1 = H - FOOT - (lane ? LANE : 0);
   const pts = model.pts.filter((p) => p.t >= model.from && p.t <= model.to);
   const scale = model.scale;
   const plot = { W, H, x0, x1, y0, y1, scale, pts: [], band: null, rules: [], envelopes: [], lines: [], singles: [],
-    doubts: [], gaps: [], events: [], newest: null, labels: [], stats: null, facts: { gaps: 0, doubts: 0, inside: null } };
+    doubts: [], spans: [], gaps: [], events: [], newest: null, labels: [], stats: null,
+    facts: { gaps: 0, doubts: 0, inside: null, calibrations: 0, since: null, beyond: false } };
   const x = plot.x = (t) => x0 + ((t - model.from) / (model.to - model.from)) * (x1 - x0);
   plot.t = (px) => model.from + ((px - x0) / (x1 - x0)) * (model.to - model.from);
 
-  // What happened around the box (the light, the pump), behind everything else.
+  // What happened around the box, in the lane: a faint bar while the light was on, a block for each pump run.
   for (const kind of new Set((model.events || []).map((e) => e.kind))) {
     let last = null;
+    const thin = kind === "light";
     for (const e of model.events.filter((e) => e.kind === kind)) {
       const a = Math.max(x0, x(e.start)), b = Math.min(x1, x(e.end == null ? model.to : e.end));
       if (b <= x0 || a >= x1 || b < a) continue;
-      const mark = { kind, x0: a, x1: Math.max(b, a + EVENT_MIN_PX), level: e.level == null ? 1 : e.level };
+      const mark = { kind, x0: a, x1: Math.max(b, a + EVENT_MIN_PX), level: e.level == null ? 1 : e.level, y0: y1 + (thin ? 8 : 5), y1: y1 + (thin ? 12 : 15) };
       if (last && mark.x0 - last.x1 < EVENT_MIN_PX) {
         last.level = Math.max(last.level, mark.level); last.x1 = Math.max(last.x1, mark.x1);
       } else plot.events.push(last = mark);
@@ -139,11 +149,30 @@ export function layout(model, W, H) {
     }
     plot.envelopes = plot.envelopes.filter((b) => b.length > 1).map((b) => b.map((p) => ({ x: p.x, top: y(p.hi), bottom: y(p.lo) })));
   }
-  plot.doubts = plot.pts.filter((p) => p.doubt).map((p) => ({ x: p.x, y: p.y }));
-  // A gap is where the box has nothing at all, doubted readings included.
+  // A calibration is one shaded span, from its first doubted reading to its last, so the marks inside it explain themselves.
+  let span = null;
+  for (const p of plot.pts) {
+    if (p.doubt && p.flag === "calibration") {
+      if (span) span.to = p; else plot.spans.push(span = { from: p, to: p });
+    } else if (!p.doubt) span = null;
+  }
+  plot.spans = plot.spans.map((s) => ({ x0: Math.max(x0, s.from.x - SPAN_PAD_PX), x1: Math.min(x1, s.to.x + SPAN_PAD_PX), from: s.from.t, to: s.to.t }));
+  // A reading the box doubts stands apart from the line: where it read if that is on the scale,
+  // an arrow at the edge it lies beyond if not. A run of them is thinned to one mark every few pixels.
+  const edge = (p) => (p.v > scale.hi ? "above" : p.v < scale.lo ? "below" : "on");
+  const kept = {};
+  for (const p of plot.pts.filter((p) => p.doubt)) {
+    const where = edge(p);
+    if (kept[where] != null && p.x - kept[where] < DOUBT_EVERY_PX) continue;
+    kept[where] = p.x;
+    plot.doubts.push({ x: p.x, y: where === "above" ? y0 + 3 : where === "below" ? y1 - 3 : y(p.v), where });
+  }
+  // A gap is where the box has nothing at all, doubted readings included. Inside a
+  // calibration the span already says what was going on.
+  const calibrating = (p) => p.doubt && p.flag === "calibration";
   plot.pts.forEach((p, i) => {
     const next = plot.pts[i + 1];
-    if (next && next.t - p.t > gapAfter(model, p.t)) plot.gaps.push({ x0: p.x, x1: next.x, y: y1 });
+    if (next && next.t - p.t > gapAfter(model, p.t) && !(calibrating(p) && calibrating(next))) plot.gaps.push({ x0: p.x, x1: next.x, y: y1 });
   });
 
   const last = good[good.length - 1];
@@ -156,17 +185,24 @@ export function layout(model, W, H) {
     taken.push(at);
     plot.labels.push({ kind, value, y: at });
   };
-  if (plot.newest) gutter("now", last.v, plot.newest.y);
+  if (plot.newest) gutter("now", model.current == null ? last.v : model.current, plot.newest.y);
   if (model.target) { gutter("target", model.target.high, plot.band.y0); gutter("target", model.target.low, plot.band.y1); }
   for (const v of scale.ticks) gutter("y", v, y(v));
-  for (const gap of plot.gaps) if (gap.x1 - gap.x0 >= GAP_WORDS_PX) plot.labels.push({ kind: "gap", x: (gap.x0 + gap.x1) / 2 });
+  for (const gap of plot.gaps) if (gap.x1 - gap.x0 >= GAP_WORDS_PX) plot.labels.push({ kind: "gap", x: (gap.x0 + gap.x1) / 2, y: y1 - 13 });
+  for (const s of plot.spans) if (s.x1 - s.x0 >= SPAN_WORDS_PX) plot.labels.push({ kind: "span", x: (s.x0 + s.x1) / 2, y: (y0 + y1) / 2 });
 
+  // The figures are of the readings the box stands by, and of those since the last calibration
+  // in the range if there was one: what came before it was read on another scale.
+  const ended = plot.spans.length ? plot.spans[plot.spans.length - 1].to : null;
+  const counted = ended == null ? good : good.filter((p) => p.t > ended);
   let sum = 0, count = 0, low = Infinity, high = -Infinity;
-  for (const p of good) { sum += p.v * p.n; count += p.n; low = Math.min(low, p.lo); high = Math.max(high, p.hi); }
+  for (const p of counted) { sum += p.v * p.n; count += p.n; low = Math.min(low, p.lo); high = Math.max(high, p.hi); }
   if (count) plot.stats = { low, high, avg: sum / count };
   plot.facts = {
     gaps: plot.gaps.length, doubts: plot.pts.reduce((n, p) => n + (p.doubts || 0), 0),
     inside: !count || !model.target ? null : low >= model.target.low && high <= model.target.high,
+    calibrations: plot.spans.length, since: ended != null && counted.length ? counted[0].t : null,
+    beyond: plot.doubts.some((d) => d.where !== "on"),
   };
   return plot;
 }
@@ -233,7 +269,7 @@ export class Chart {
     const css = getComputedStyle(this.host), token = (name) => css.getPropertyValue(name).trim();
     return {
       series: this.model.series, grid: token("--lp-line-grid"), cross: token("--lp-fg-3"), surface: token("--lp-ink-1"),
-      doubt: token("--lp-amber"), quiet: token("--lp-fg-3"), light: token("--event-light"), pump: token("--event-pump"),
+      doubt: token("--lp-amber"), quiet: token("--lp-fg-3"), lane: token("--lp-fg-2"),
       picked: this.picked,
     };
   }
@@ -267,9 +303,10 @@ export class Chart {
     const digits = plot.scale ? plot.scale.digits : 0;
     for (const l of plot.labels) {
       if (l.kind === "y") text("y", l.value.toFixed(digits), { "--y": l.y });
-      else if (l.kind === "target") text("y target", model.format(l.value).replace(/\.?0+$/, ""), { "--y": l.y });
+      else if (l.kind === "target") text("y aim", model.format(l.value).replace(/\.?0+$/, ""), { "--y": l.y });
       else if (l.kind === "now") text("y now", model.format(l.value), { "--y": l.y });
-      else if (l.kind === "gap") text("gap", "no data", { "--x": l.x });
+      else if (l.kind === "gap") text("gap", "no data", { "--x": l.x, "--y": l.y });
+      else if (l.kind === "span") text("span", "calibrating", { "--x": l.x, "--y": l.y });
       else if (plot.pts.length || !model.pending) text(l.kind, (model.range.dated ? model.day : model.clock)(l.t), { "--x": l.x });
     }
     this.labels.replaceChildren(...made);
@@ -299,10 +336,12 @@ export class Chart {
     }
     const { gaps, doubts } = plot.facts;
     if (gaps) words += gaps + (gaps === 1 ? " gap" : " gaps") + " with no data. ";
+    const spans = plot.facts.calibrations;
+    if (spans) words += (spans === 1 ? "A calibration is shaded" : spans + " calibrations are shaded") + ", the readings taken in it marked apart and left off the scale. ";
     if (doubts) words += doubts + (doubts === 1 ? " reading" : " readings") + " the box doubts, left out of the figures. ";
     if (model.calibrated === false) words += "The probe isn't calibrated. ";
     const events = new Set((model.events || []).map((e) => e.kind));
-    if (events.size) words += "Shaded where " + [...events].map((k) => (k === "light" ? "the light was on" : k === "pump" ? "the pump ran" : k)).join(" and ") + ". ";
+    if (events.size) words += "Under the axis, marked where " + [...events].map((k) => (k === "light" ? "the light was on" : k === "pump" ? "the pump ran" : k)).join(" and ") + ". ";
     if (plot.pts.length) words += "The left and right arrow keys step through it.";
     this.host.setAttribute("aria-label", words.trim());
     this.say();
