@@ -124,6 +124,7 @@ impl Seedypod {
         let client = reqwest::Client::builder()
             .connect_timeout(connect)
             .timeout(request)
+            .dns_resolver(crate::addresses::resolver())
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
             .build()?;
