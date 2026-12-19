@@ -2,6 +2,8 @@
 
 ## 2026-12-18
 
+- **Creation**: [Using the page](using-the-page.md): a tour of the four views for the person looking after a tank, what each verdict, chip, nudge and warning means and what to do, the wizard step by step, and a first calibration. [How it works](how-it-works.md): the box from probe to chart, and what survives a power cut. [Connecting to seedypod](seedypod.md): the steps on the tower and the box, what to expect, troubleshooting.
+- **Update**: [Local API](api.md) no longer says nothing has run on hardware, and its Backup section records that the export has been read from the real circuits while the import hasn't. [Configuration](configuration.md): the seedypod token comes from the tower's Sensors page. [Index](index.md) lists the three guides.
 - **Update**: [Local API](api.md): `POST /api/history/{sensor}/clear` and `POST /api/history/clear` delete stored readings, for the ones taken before a calibration; the Calibration view's Stored readings card asks first.
 - **Creation**: [ADR 0013](adr/0013-calibration-snapshots.md) (proposed): the box exports and keeps a circuit's calibration after every point and before a clear, a new first point or a restore replaces it (history schema 4, fifty per sensor), and can put one back by the restore path of ADR 0012. A snapshot that fails never stops a step.
 - **Update**: [Local API](api.md): `GET /api/calibration/{sensor}/snapshots` and `POST /api/calibration/{sensor}/snapshots/{id}/restore`, `restore_failed`, the snapshot warning on a calibration step, and the Calibration view's Earlier states. The ADR index and [Index](index.md) list ADR 0013.

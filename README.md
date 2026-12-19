@@ -6,11 +6,26 @@ page and history. It works on its own, and it can post its readings to
 [seedypod](https://github.com/seedypod/core) or to anything else that accepts
 them.
 
-**Status:** the software is written and tested against a simulated I²C bus.
-It hasn't run on the hardware yet, and seedypod's ingest endpoint isn't built
-yet, so nothing has been posted to a real seedypod. What's done and what's
-open is in the [implementation plan](docs/implementation-plan.md); the
-decisions are in [docs/adr](docs/adr/index.md).
+**Status:** the first box is running: it reads, has been calibrated from
+its page, updates itself, and posts to a seedypod tower. There is no stable
+release yet, so boxes follow the `dev` channel. Not yet checked on real
+circuits: restoring a calibration (from a backup or an earlier state), the
+display, and a long unattended run. What's done and what's open is in the
+[implementation plan](docs/implementation-plan.md); the decisions are in
+[docs/adr](docs/adr/index.md).
+
+## Start here
+
+1. **[Install](#install)** on the Pi, then open `http://<the Pi>/`.
+2. **Calibrate** the probes from the page:
+   [Your first calibration](docs/using-the-page.md#your-first-calibration).
+3. **Read the water**: [Using the page](docs/using-the-page.md) explains
+   every view, word and warning.
+4. **Join a seedypod tower**, if you have one:
+   [Connecting to seedypod](docs/seedypod.md).
+
+[How it works](docs/how-it-works.md) is the box from probe to chart on one
+page.
 
 ## Hardware
 
@@ -74,6 +89,8 @@ simulated readings. The `hardware` feature
 (the Pi's I²C bus and the display) builds only on Linux; CI cross-builds it
 for `aarch64`.
 
+- [Using the page](docs/using-the-page.md), [How it works](docs/how-it-works.md)
+  and [Connecting to seedypod](docs/seedypod.md): the guides.
 - [Configuration](docs/configuration.md): every config key, the command-line
   flags and the paths on the Pi.
 - [Local API](docs/api.md): the JSON API the box serves on the LAN, and the
@@ -90,6 +107,9 @@ seedypod's core doesn't drive this box. The box reads and calibrates its own
 probes, and seedypod takes its readings through a documented ingest endpoint
 ([core ADR 0033](https://github.com/seedypod/core/blob/dev/docs/adr/0033-external-readings.md)).
 Anything that speaks that endpoint can feed seedypod the same way.
+In the other direction the box asks seedypod when the light was on and the
+pump ran, to shade its charts. Setting both up is in
+[Connecting to seedypod](docs/seedypod.md).
 
 ## Docs
 
