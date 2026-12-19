@@ -79,6 +79,14 @@ neighbours that would then touch are drawn as one, so thirty days of pump
 runs stay legible. A legend appears under a chart only when it has
 something to explain.
 
+**Amended 2026-12-18: the events moved to a lane under the axis.** Inside
+the plot the light's tint and the pump's strip competed with the target
+band, most of all in an hour that also held a calibration. They are now
+drawn in a 10 px lane under the baseline, present only when there are
+events: a faint bar while the light was on, a block for each pump run. The
+merging of narrow intervals is unchanged, and the legend is one row under
+all the charts.
+
 ## Consequences
 
 - With no `[[events]]` configured nothing changes: no requests, no legend.

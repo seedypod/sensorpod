@@ -1042,7 +1042,9 @@ the first time. A path that isn't one of the files is `404 not_found`, as
 JSON. The `Host` guard above applies to them as well.
 
 `chart.js` turns a series into a list of marks in pixels (target band, line,
-gap brackets, doubted points, newest point, labels) and both renderers draw
+gap brackets, calibration spans, doubted readings as rings or edge arrows,
+the light and pump lane under the axis, newest point, labels) and both
+renderers draw
 that list, so they can't differ in where anything goes. three.js and
 `chart-gl.js` are fetched only when the Readings view is first shown and the
 browser has WebGL. Without WebGL, if three.js can't be loaded, or when a
