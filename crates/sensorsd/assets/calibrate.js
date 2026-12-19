@@ -3,10 +3,13 @@
 //
 //   intro → settling ⇄ steady → (right cup?) → saving → saved → the next point … → done
 //                │                               └→ not saved → settling
+//                ├→ still moving? (asked for, once ten seconds have been watched) → saving
 //                └→ won't settle (two minutes without a steady reading) → settling
 //
-// The save button only works on a steady reading, a point is only ever saved by a
-// tap, and Cancel is there in every state.
+// The save button only works on a steady reading. A reading that keeps moving can
+// be saved too, by asking for it and confirming: a probe that drifts a little may
+// never hold still. A point is only ever saved by a tap, and Cancel is there in
+// every state.
 
 import { $, el, sv, icon, api, post, fmt, date, moment, state, LIMITS, emit } from "./util.js";
 
@@ -179,7 +182,9 @@ export function judge(sensor, step, samples) {
   const limit = sensor === "ph" ? rule.ph : Math.max(Math.abs(mean) * rule.ecFraction, rule.ecFloor);
   // Zero is right in air and nowhere else: in a solution it means the probe isn't measuring it.
   const dead = sensor === "ec" && step.ref != null && mean <= 0;
-  return { steady: !dead && have >= rule.windowS - 1.5 && recent.length >= 4 && spread < limit, have, spread, mean, dead, value: values[values.length - 1] };
+  const watched = have >= rule.windowS - 1.5 && recent.length >= 4;
+  return { steady: !dead && watched && spread < limit, watched, have, spread, limit, mid: (Math.max(...values) + Math.min(...values)) / 2,
+    since: at(recent[0]), mean, dead, value: values[values.length - 1] };
 }
 
 // Whether a steady reading is so far from the solution's value that the probe may be in the wrong cup.
@@ -272,10 +277,12 @@ function show(screen, detail) {
     wiz.words = el("p", { class: "wiz-words", text: "Settling…" });
     wiz.note = el("p", { class: "hint" });
     wiz.trace = sv("polyline", { class: "trace" });
+    wiz.band = [sv("line", { class: "band" }), sv("line", { class: "band" })];
     body.append(el("div", { class: "live", role: "group", "aria-label": "Live reading" },
       el("div", { class: "live-now" }, wiz.sign,
         el("div", null, el("p", { class: "value" }, wiz.num, " ", el("span", { class: "of", text: state.unitOf[sensor] || "" })), wiz.words)),
-      (() => { const svg = sv("svg", { class: "tracebox", viewBox: "0 0 300 44", preserveAspectRatio: "none", "aria-hidden": "true" }); svg.append(wiz.trace); return svg; })(),
+      (() => { const svg = sv("svg", { class: "tracebox", viewBox: "0 0 300 44", preserveAspectRatio: "none", "aria-hidden": "true" }); svg.append(...wiz.band, wiz.trace); return svg; })(),
+      el("p", { class: "hint", text: "The dashed lines are how far apart the last ten seconds may be and still count as steady." }),
       wiz.note));
     wiz.input = null;
     if (step.ref != null) {
@@ -289,6 +296,8 @@ function show(screen, detail) {
     go.textContent = "Save this point";
     go.disabled = true;
     wiz.go = () => save(false);
+    back.textContent = "Save anyway…";
+    wiz.back = () => save(false, true);
     wiz.samples = [];
     wiz.steady = false;
     wiz.since = performance.now();
@@ -301,6 +310,16 @@ function show(screen, detail) {
       : "The probe reads " + reading(sensor, detail.value) + ", a long way from " + solution(sensor, detail.ref) + ". Check the label on the bottle before saving."));
     if (sensor === "ec" && step.ref != null) body.append(para("A conductivity probe that has never been calibrated can read some way off. If the bottle is right, save.", "hint gap"));
     go.textContent = "Yes, save it";
+    wiz.go = () => save(true);
+    back.hidden = false; back.textContent = "Go back";
+    wiz.back = () => show("step");
+  } else if (screen === "moving") {
+    title = "Save a reading that's still moving?";
+    body.append(para("The probe reads " + reading(sensor, detail.value) + ", and the last ten seconds differ by " + fmt(sensor, detail.spread) + ". Steady is under " + fmt(sensor, detail.limit) + "."));
+    body.append(para("A probe that drifts a little may never hold still. The circuit stores whatever it reads at the moment you save, so a point saved while the reading moves is that much less exact."));
+    if (detail.cup) body.append(para(step.ref == null ? "In air it should also read close to zero: check the probe is dry and touching nothing."
+      : "It is also a long way from " + solution(sensor, detail.ref) + ": check the label on the bottle.", "notice gap"));
+    go.textContent = "Save anyway";
     wiz.go = () => save(true);
     back.hidden = false; back.textContent = "Go back";
     wiz.back = () => show("step");
@@ -326,6 +345,7 @@ function show(screen, detail) {
     title = "The reading won't settle";
     body.append(para("It has moved for two minutes" + (detail && detail.spread != null ? " (the last ten seconds differ by " + fmt(sensor, detail.spread) + ")" : "") + ". Nothing was saved, and the calibration is as it was before this step."));
     body.append(el("ul", null, plan.stuck.map((text) => el("li", { text }))));
+    body.append(para("If it only drifts slowly, try again and use Save anyway once it's close to holding.", "hint gap"));
     go.textContent = "Try again";
     wiz.go = () => show("step");
   } else if (screen === "unsaved") {
@@ -358,24 +378,34 @@ function tick() {
   if (j.value != null) wiz.num.textContent = fmt(sensor, j.value);
   const values = wiz.samples.map((s) => s.value);
   if (values.length > 1) {
-    const lo = Math.min(...values), hi = Math.max(...values), room = Math.max(hi - lo, sensor === "ph" ? 0.1 : Math.max(Math.abs(hi) * 0.05, 0.02));
+    // Room for the trace and for the band the last ten seconds must fit between.
+    const lo = Math.min(...values, j.mid - j.limit / 2), hi = Math.max(...values, j.mid + j.limit / 2);
+    const room = Math.max(hi - lo, sensor === "ph" ? 0.1 : Math.max(Math.abs(hi) * 0.05, 0.02));
     const t0 = Date.parse(wiz.samples[0].ts), t1 = Date.parse(wiz.samples[values.length - 1].ts);
-    wiz.trace.setAttribute("points", wiz.samples.map((s) => {
-      const x = 300 - ((t1 - Date.parse(s.ts)) / (LIMITS.steady.keepS * 1000)) * 300;
-      return x.toFixed(1) + "," + (40 - ((s.value - (hi + lo) / 2) / room + 0.5) * 36).toFixed(1);
-    }).join(" "));
+    const x = (t) => 300 - ((t1 - t) / (LIMITS.steady.keepS * 1000)) * 300, y = (v) => 40 - ((v - (hi + lo) / 2) / room + 0.5) * 36;
+    wiz.trace.setAttribute("points", wiz.samples.map((s) => x(Date.parse(s.ts)).toFixed(1) + "," + y(s.value).toFixed(1)).join(" "));
     wiz.trace.dataset.from = String(t0);
-  } else wiz.trace.setAttribute("points", "");
+    wiz.band.forEach((line, i) => {
+      const at = y(j.mid + (i ? -1 : 1) * j.limit / 2).toFixed(1);
+      for (const [name, value] of [["x1", x(j.since).toFixed(1)], ["x2", "300"], ["y1", at], ["y2", at]]) line.setAttribute(name, value);
+      line.removeAttribute("visibility");
+    });
+  } else {
+    wiz.trace.setAttribute("points", "");
+    for (const line of wiz.band) line.setAttribute("visibility", "hidden");
+  }
   let words, note, sign = "waiting";
   if (wiz.liveError) { words = "Not reading"; note = wiz.liveError; sign = "error"; }
   else if (j.dead) { words = "No signal"; note = "The probe reads zero, so it isn't measuring the solution. Check that it's plugged in, that the sensing area is under the surface, and that no air is caught between the plates."; sign = "error"; }
   else if (wiz.steady) { words = "Steady. Save now."; note = "The last ten seconds agree to within " + fmt(sensor, j.spread) + "."; sign = "check"; }
   else if (j.have < LIMITS.steady.windowS - 1.5) { words = "Settling…"; note = "Watching the reading: " + Math.round(j.have) + " of " + LIMITS.steady.windowS + " seconds so far."; }
-  else { words = "Settling…"; note = "Still moving: the last ten seconds differ by " + fmt(sensor, j.spread) + ". Give it a moment."; }
+  else { words = "Settling…"; note = "Still moving: the last ten seconds differ by " + fmt(sensor, j.spread) + ", and steady is under " + fmt(sensor, j.limit) + ". Give it a moment."; }
   if (wiz.words.textContent !== words) { wiz.words.textContent = words; wiz.sign.replaceChildren(icon(sign)); }
   wiz.note.textContent = note;
   root().dataset.state = wiz.steady ? "steady" : "step";
   go.disabled = !wiz.steady;
+  // A reading that has been watched long enough to judge, and moves, can be saved by asking.
+  $("wiz-back").hidden = wiz.steady || !!wiz.liveError || j.dead || !j.watched;
   if (wiz.steady && !was) $("wiz-say").textContent = "Steady. Save now.";
   if (!wiz.steady && was) { $("wiz-say").textContent = ""; wiz.since = performance.now(); }
   // Two minutes without a steady reading ends the step with advice, not a spinner.
@@ -406,10 +436,10 @@ async function watch(mine) {
   }
 }
 
-async function save(sure) {
+async function save(sure, moving) {
   // This wizard and its step, held from here on: by the time the box answers, `wiz` may be another probe's.
   const mine = wiz, sensor = mine.sensor, step = mine.plan.steps[mine.at];
-  if (!sure && !mine.steady) return;
+  if (!sure && !moving && !mine.steady) return;
   let body = {}, ref = step.ref;
   if (mine.input) {
     const typed = Number(mine.input.value);
@@ -426,6 +456,7 @@ async function save(sure) {
     ref = value;
   }
   const value = mine.judged ? mine.judged.value : null;
+  if (moving) return show("moving", { ...mine.judged, ref, cup: value != null && wrongCup(sensor, step, value, ref) });
   if (!sure && value != null && wrongCup(sensor, step, value, ref)) { mine.asked = { value, ref }; return show("cup", { value, ref }); }
   mine.busy = true;
   show("saving");

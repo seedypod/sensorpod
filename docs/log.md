@@ -2,6 +2,7 @@
 
 ## 2026-12-18
 
+- **Update**: [ADR 0008](adr/0008-watching-a-probe.md) amended: a reading that keeps moving can be saved by asking and confirming, after the pH probe drifted by 0.04 in the 4.00 buffer and the point couldn't be stored; the wizard's trace draws the steady threshold as two dashed lines.
 - **Update**: [SSH login banner](login-banner.md): the installer now opens with the logo and colours its lines on a terminal; `generate.py` writes its copy of the logo into `scripts/install`.
 - **Update**: [SSH login banner](login-banner.md) and [Local API](api.md): the logo slot is now `logo.png`, the sensors icon, in place of the placeholder SVG; the page's name is the logo's wordmark, and regenerating the banner no longer needs `rsvg-convert`.
 - **Creation**: [ADR 0011](adr/0011-self-update.md) (proposed): the box updates itself from its page. The unprivileged daemon leaves a request file, a root helper started by a systemd path unit installs the configured channel's official build (`stable`, or the rolling `dev-latest` prerelease), checks every file against the release's manifest, and rolls back if the new build doesn't answer its health check; who on the LAN can cause what.

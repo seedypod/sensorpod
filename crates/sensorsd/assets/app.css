@@ -357,6 +357,8 @@ select, .field input {
 .tracebox { width: 100%; height: 44px; display: block; }
 .trace { fill: none; stroke: var(--lp-fg-2); stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
 .wizard[data-state="steady"] .trace { stroke: var(--lp-green); }
+.band { stroke: var(--lp-fg-3); stroke-width: 1; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+.wizard[data-state="steady"] .band { stroke: var(--status-good-border); }
 .wiz-done { display: flex; align-items: center; gap: 10px; color: var(--lp-green); font-weight: 500; margin: 6px 0; }
 .wiz-done svg { width: 20px; height: 20px; stroke-width: 2; }
 .wiz-actions { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
