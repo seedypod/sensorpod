@@ -20,9 +20,11 @@
 //!   closed tab or a phone that fell asleep costs nothing.
 //!
 //! The samples are never stored or published. Reading a probe this way marks
-//! it as being handled (`probes::HANDLED_FOR`), so the rounds stored
-//! meanwhile, and for five minutes after, are `suspect` with the flag
-//! `calibration`. That is also why this is a `POST`: a page from elsewhere
+//! it as being handled, so the rounds stored meanwhile are `suspect` with
+//! the flag `calibration`. That is a session, and it ends when the page says
+//! so ([`done`]: the last point saved, Cancel, "Finish later") or, for a
+//! page that was closed or a phone that slept, `probes::HANDLED_FOR` after
+//! the watcher's last read. That is also why this is a `POST`: a page from elsewhere
 //! can't make a browser send it (the JSON rule in the module doc), so it
 //! can't keep a box's readings marked as doubted from afar.
 
@@ -133,6 +135,39 @@ pub(super) async fn watch(
         samples,
         error,
     }))
+}
+
+#[derive(Serialize)]
+pub(super) struct Done {
+    sensor: SensorKind,
+    /// Whether a watch of this probe was still running and was ended.
+    watching: bool,
+}
+
+/// The person is done with this probe: end the watch of it, and stop
+/// doubting its readings for having been handled. Harmless when no session
+/// was open.
+pub(super) async fn done(
+    State(state): State<ApiState>,
+    Path(sensor): Path<String>,
+) -> Result<Json<Done>, ApiError> {
+    let sensor = state.sensor(&sensor)?;
+    // With the API's turn on the bus, so the watcher can't slip one more read in behind this.
+    let _turn = state.bus().await?;
+    let watching = {
+        let mut live = state.live.lock().unwrap_or_else(|e| e.into_inner());
+        let watching = live.watch.as_ref().is_some_and(|watch| watch.sensor == sensor);
+        if watching {
+            live.watch = None;
+        }
+        watching
+    };
+    state
+        .probes
+        .release(sensor)
+        .await
+        .map_err(|e| ApiError::probe(&e))?;
+    Ok(Json(Done { sensor, watching }))
 }
 
 /// A sample older than this says nothing about where the probe is now.

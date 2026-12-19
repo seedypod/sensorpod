@@ -24,7 +24,9 @@ page, the API and every publisher agree.
 What the box already had: a `status` per probe (`good`, `suspect`, `stale`,
 `error`, `waiting`), a `quality` on every stored reading, and readings marked
 `suspect` for five minutes after a person reads or calibrates a probe on its
-own (`HANDLED_FOR`), which the seedypod publisher doesn't send.
+own (`HANDLED_FOR`), which the seedypod publisher doesn't send. (Since
+2026-12-18 that mark lasts for the calibration session and no longer; see
+ADR 0008's amendment.)
 
 ## Decision
 

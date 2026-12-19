@@ -33,11 +33,13 @@
 //!   temperature read failed or was out of range, or the circuit refused it;
 //! - the system clock isn't synchronised yet, so the timestamp can't be
 //!   trusted (the Pi has no RTC and the daemon doesn't wait for the network);
-//! - a person read or calibrated that probe on its own within the last
-//!   [`HANDLED_FOR`]: it is likely sitting in a buffer or drying on the
-//!   bench, not in the reservoir. Such readings stay in the box's history
-//!   and are kept from consumers that act on them. A temperature probe
-//!   being handled isn't used for compensation either.
+//! - a person is reading or calibrating that probe on its own: it is likely
+//!   sitting in a buffer or drying on the bench, not in the reservoir. That
+//!   lasts until they say they are done ([`ProbeHandle::release`]) or, if
+//!   they never do, [`HANDLED_FOR`] after the last such read. Such readings
+//!   stay in the box's history and are kept from consumers that act on
+//!   them. A temperature probe being handled isn't used for compensation
+//!   either.
 
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -55,9 +57,11 @@ use crate::reading::{Flag, Quality, Reading, SensorKind};
 const EC_MAX: f64 = 200.0;
 /// The EZO-RTD's range, in °C.
 const RTD_RANGE: std::ops::RangeInclusive<f64> = -126.0..=1254.0;
-/// How long after a live read or a calibration a probe's readings stay
-/// `suspect`: time to finish the step, rinse the probe and put it back.
-pub const HANDLED_FOR: Duration = Duration::from_secs(300);
+/// How long after the last live read or calibration step a probe's readings
+/// stay `suspect` when nobody says the session is over: a wizard whose page
+/// was closed, or whose phone fell asleep, ends by itself this long after
+/// its last look at the probe.
+pub const HANDLED_FOR: Duration = Duration::from_secs(120);
 
 /// Where timestamps come from; tests pass a closure.
 pub trait Clock: Send {
@@ -214,6 +218,7 @@ enum Command {
     Export(SensorKind, Reply<Result<Exported, ProbeError>>),
     Import(SensorKind, Vec<String>, Reply<Result<CalStatus, ProbeError>>),
     Check(Reply<Vec<(SensorKind, Result<String, ProbeError>)>>),
+    Release(SensorKind, Reply<Result<(), ProbeError>>),
 }
 
 /// The way to the probes. Clones share the one bus thread, which ends when
@@ -298,6 +303,15 @@ impl ProbeHandle {
     /// reading's quality says whether that round's compensation went through.
     pub async fn read_one(&self, sensor: SensorKind) -> Result<Reading, ProbeError> {
         self.request(|reply| Command::ReadOne(sensor, reply))
+            .await
+            .unwrap_or(Err(ProbeError::Stopped(sensor)))
+    }
+
+    /// The person is done with `sensor`'s probe and it is back in the water:
+    /// its readings are no longer doubted for having been handled. Nothing
+    /// goes to the bus.
+    pub async fn release(&self, sensor: SensorKind) -> Result<(), ProbeError> {
+        self.request(|reply| Command::Release(sensor, reply))
             .await
             .unwrap_or(Err(ProbeError::Stopped(sensor)))
     }
@@ -390,6 +404,7 @@ impl<B: I2cBus, D: Delay, C: Clock, T: TimeSync> Worker<B, D, C, T> {
         match command {
             Command::Calibrate(sensor, point, reply) => drop(reply.send(self.calibrate(sensor, point))),
             Command::Import(sensor, strings, reply) => drop(reply.send(self.import(sensor, &strings))),
+            Command::Release(sensor, reply) => drop(reply.send(self.release(sensor))),
             Command::Export(sensor, reply) if !reply.is_closed() => drop(reply.send(self.export(sensor))),
             Command::ReadAll(reply) if !reply.is_closed() => drop(reply.send(self.read_all())),
             Command::ReadOne(sensor, reply) if !reply.is_closed() => drop(reply.send(self.read_one(sensor))),
@@ -531,6 +546,12 @@ impl<B: I2cBus, D: Delay, C: Clock, T: TimeSync> Worker<B, D, C, T> {
             && self.circuit(sensor).compensated != Some(true);
         self.circuit(sensor).handled = Some(self.clock.now());
         self.read(probe, doubt(false, !uncompensated, clock_synced))
+    }
+
+    fn release(&mut self, sensor: SensorKind) -> Result<(), ProbeError> {
+        self.configured(sensor)?;
+        self.circuit(sensor).handled = None;
+        Ok(())
     }
 
     /// One `R`. `doubt` is what, other than the value, keeps a reading from being good.
@@ -1187,6 +1208,27 @@ mod tests {
         assert_eq!(qualities(&probes.read_all().await), [Some(Quality::Suspect); 2]);
         bus.delay().sleep(margin);
         assert_eq!(qualities(&probes.read_all().await), [Some(Quality::Good); 2]);
+    }
+
+    #[tokio::test]
+    async fn a_released_probe_is_trusted_again_at_once() {
+        let bus = fake_bus(&BOX);
+        let probes = settled(&bus, &BOX).await;
+        probes.read_one(Ph).await.unwrap();
+        probes.calibrate(Ec, CalPoint::EcDry).await.unwrap();
+        assert_eq!(qualities(&probes.read_all().await), [Some(Quality::Suspect); 2]);
+
+        // The person says they are done with one of them; the other is still out of the water.
+        probes.release(Ph).await.unwrap();
+        assert_eq!(
+            qualities(&probes.read_all().await),
+            [Some(Quality::Good), Some(Quality::Suspect)]
+        );
+        // A probe the box doesn't have can't be released.
+        assert!(matches!(
+            probes.release(WaterTemp).await,
+            Err(ProbeError::NotConfigured(WaterTemp))
+        ));
     }
 
     #[tokio::test]

@@ -45,6 +45,17 @@ rest of the sentence reports the other probe.
 Being off target is the last thing checked on purpose: a reading the box
 can't vouch for shouldn't send anyone to adjust a tank.
 
+When every probe is off the same way it says so once: "Both probes are
+above target", then each value against its target ("pH 7.67 against 5.5 to
+6.5, and EC 3.07 mS/cm against 1 to 2"), then the trend once if the probes
+share it. The reason a reading is doubted is said here and nowhere else;
+the cards carry only the status word.
+
+The same verdict shows on every view. On a wide screen it is a block in the
+sidebar: the verdict in two words, then each probe's value with an arrow
+for its trend; it links to Readings. On a phone it is a dot on the Readings
+tab, in the verdict's colour.
+
 ### The cards
 
 Each probe has a card: the value, a status chip, a line of facts, and a
@@ -57,17 +68,19 @@ chart.
 - **The trend** compares the newest good reading with the one an hour
   before: "Up 0.12 over the last hour", or "Steady" when the change is
   under 0.05 pH or 0.025 mS/cm. It shows nothing until the box has a
-  quarter of an hour of good readings. After a calibration the trend can
-  report a jump that is only the change of scale; see
-  [Stored readings](#stored-readings).
+  quarter of an hour of good readings. In the hour after a calibration it
+  compares only what was read since, and says "Steady since calibration"
+  until there is a quarter of an hour of that and a change worth the name.
 - **The target** is the range from Settings. It draws the band on the chart
   and decides "above" and "below". It never changes what is recorded or
   sent anywhere.
-- **The note** under the value says when it was read, and why if it is
-  doubted.
+- **The note** under the value says when it was read.
+- **One current value.** The headline, the tag at the end of the chart's
+  line and the sidebar always show the same number. When the newest
+  reading is doubted, that number is the last reading the box stands by,
+  dimmed, and the note says when it was taken.
 
-Under the range picker a line counts down: "2 probes · read every 60 s ·
-next reading in 36 s". The page asks the box once per reading, just after
+Under the range picker a line counts down: "next reading in 36 s". The page asks the box once per reading, just after
 it is due, so the value on screen is at most a second or two behind the
 box.
 
@@ -78,7 +91,7 @@ reading ([ADR 0007](adr/0007-what-the-page-is-told.md)).
 
 | Reason shown | Why |
 |---|---|
-| it was taken while the probe was being calibrated or handled | Someone watched or calibrated this probe in the last five minutes, so it is probably in a buffer or in the air |
+| it was taken while the probe was being calibrated or handled | Someone is watching or calibrating this probe, so it is probably in a buffer or in the air. It ends when the wizard is finished or cancelled, or two minutes after it was last open |
 | the value is outside what the probe can measure | The circuit returned a value beyond the probe's range |
 | it was read without the water temperature | A temperature probe is configured and this read went without its value |
 | the box's clock wasn't set yet | The box had not had the time from the network since it started, so the reading's time may be wrong |
@@ -94,20 +107,32 @@ applies to every card.
 - A short range is drawn reading by reading. A long one is drawn as
   averages with their lowest and highest, so a spike still shows.
 - The shaded band is the target range.
+- The scale fits the target and the readings the box stands by. A doubted
+  reading never sets it: one that lies beyond it is a small arrow pinned to
+  the top or bottom edge, one inside it a hollow ring, and a run of them is
+  thinned to one mark every few pixels. None is joined to the line.
+- A calibration is one shaded span labelled "calibrating", from its first
+  doubted reading to its last.
 - **min, avg, max** under the chart cover the range shown, good readings
-  only.
+  only. If the range holds a calibration they cover what was read since
+  it, and the line beside them says so: "Since 07:32, calibration left out
+  · calibrated 43 min ago".
 - A gap in the line is a time the box took no reading (it was off, or the
   probe wasn't answering).
 - Move over the chart, or use the arrow keys on it, to read a single
   point.
 - A new reading joins the end of the line as it is taken.
 
-**Light and pump shading.** If the box is given an event source
-([Connecting to seedypod](seedypod.md)), the charts shade when the grow
-light was on and mark when the pump ran, with a legend under the chart.
-That makes a dip explainable: pH and conductivity often move when the pump
-stirs the tank. No source, or a source that is down, only means no shading;
-it is never an error.
+**The light and pump lane.** If the box is given an event source
+([Connecting to seedypod](seedypod.md)), a lane under each chart's axis
+shows a faint bar while the grow light was on and a block for each pump
+run. They are kept out of the plot so they never compete with the target
+band. That makes a dip explainable: pH and conductivity often move when the
+pump stirs the tank. No source, or a source that is down, only means no
+lane; it is never an error.
+
+One legend under the cards names whatever the charts are showing just now:
+a calibration, readings beyond the axis, a gap, the lane.
 
 ## Calibration
 
@@ -198,8 +223,11 @@ Things that can happen on the way:
 | EC | 12,880 µS/cm (low) | Stored, but **readings don't change yet** |
 | EC | 80,000 µS/cm (high) | Low and high take effect together |
 
-Readings taken while a wizard is open, and for five minutes after, are
-marked as doubted. Put the probes back in the tank when you finish.
+Readings taken while a wizard is open are marked as doubted. That ends
+when the last point is saved, when you cancel or finish later, or two
+minutes after the page last looked at the probe if it was simply closed.
+Put the probe back in the tank as soon as you finish: from then on its
+readings count.
 
 ### The response figures
 
