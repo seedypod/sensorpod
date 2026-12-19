@@ -34,6 +34,15 @@ jobs:
       - run: shellcheck -S warning scripts/install scripts/build-release scripts/login-logo/login-logo scripts/login-logo/login-stats
       - run: shellcheck -S warning -s sh scripts/login-logo/sensorsd-login.sh
       - run: python3 -m unittest discover -s tests/login -v
+      # The demo (demo/): its made-up box tested, then asked what this build is asked on its
+      # simulated bus, so an answer whose fields change here fails until the demo follows.
+      - run: node --test demo/tests/sim.test.mjs demo/tests/build.test.mjs
+      - name: Compare the demo's answers with sensorsd's
+        run: |
+          sed -e "s#/var/lib/sensorsd/history.db#$RUNNER_TEMP/history.db#" -e 's#^listen = .*#listen = "127.0.0.1:8080"#' packaging/config.example.toml > "$RUNNER_TEMP/config.toml"
+          cargo run --locked --all-features -p sensorsd -- --fake-bus --config "$RUNNER_TEMP/config.toml" &
+          for _ in $(seq 180); do curl -fsS http://127.0.0.1:8080/api/health > /dev/null 2>&1 && break; sleep 1; done
+          SENSORSD_URL=http://127.0.0.1:8080 node --test demo/tests/contract.test.mjs
 
   cross:
     name: build aarch64-unknown-linux-gnu
