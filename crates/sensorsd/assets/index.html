@@ -13,6 +13,20 @@
 <script type="module" src="/assets/app.js"></script>
 </head>
 <body>
+<!-- Shown until the box's first answer: the logo's three layers, with readings rising from the water through the sensor to the plant. -->
+<div class="splash" id="splash" role="status" aria-label="Loading">
+  <div class="splash-mark">
+    <img src="/assets/splash.png" alt="" width="128" height="128">
+    <svg viewBox="0 0 256 256" aria-hidden="true">
+      <defs>
+        <linearGradient id="beam-low" gradientUnits="userSpaceOnUse" x1="0" y1="220" x2="0" y2="154"><stop offset="0" stop-color="#9ff3ff" stop-opacity="0"/><stop offset=".3" stop-color="#9ff3ff"/><stop offset=".8" stop-color="#b9c8ff"/><stop offset="1" stop-color="#b9c8ff" stop-opacity="0"/></linearGradient>
+        <linearGradient id="beam-high" gradientUnits="userSpaceOnUse" x1="0" y1="168" x2="0" y2="106"><stop offset="0" stop-color="#b9c8ff" stop-opacity="0"/><stop offset=".3" stop-color="#b9c8ff"/><stop offset=".8" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+      </defs>
+      <g class="beams" stroke="url(#beam-low)"><path d="M58 206V154"/><path d="M93 214V162"/><path d="M128 220V168"/><path d="M163 214V162"/><path d="M198 206V154"/></g>
+      <g class="beams high" stroke="url(#beam-high)"><path d="M58 154V106"/><path d="M93 162V114"/><path d="M128 168V120"/><path d="M163 162V114"/><path d="M198 154V106"/></g>
+    </svg>
+  </div>
+</div>
 <div class="shell">
   <aside class="side">
     <a class="brand" href="#readings">

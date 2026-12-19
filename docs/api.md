@@ -662,12 +662,16 @@ The page is static files built into the binary: `index.html`, a stylesheet,
 one script per view (`app.js` for the shell and Readings, `calibrate.js`,
 `settings.js`, `update.js`, `api.js`, with what they share in `util.js`), the charts
 (`chart.js` lays a chart out, `chart-gl.js` and `chart-svg.js` draw it),
-`logo.png`, three font files and three.js, which draws the charts.
+`logo.png`, `splash.png`, three font files and three.js, which draws the charts.
 `logo.png` is the page's whole logo slot: the mark beside the wordmark (the
 sidebar on a wide screen, the top line on a phone) and the tab icon all load
 that one file, so replacing it replaces the logo everywhere; the
 [SSH login banner](login-banner.md#the-logo)'s frames are made from it too,
-by one command. There is
+by one command. `splash.png` is the same icon at 256 px for the loading
+screen, which covers the page until the box's first answer (700 ms at
+least, so it never only flickers): dots of light climb between the icon's
+three layers, drawn by an inline SVG over the picture, and stand still under
+reduced motion. A new logo needs both files replaced. There is
 no build step, and nothing is fetched from anywhere but the box
 ([ADR 0004](adr/0004-software-stack.md)); what isn't ours is listed in
 [Third-party material](third-party.md).
