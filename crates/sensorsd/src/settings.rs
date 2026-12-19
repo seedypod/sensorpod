@@ -69,20 +69,26 @@ pub struct Values {
     pub targets: Targets,
 }
 
-/// What the page has changed; `None` keeps the config file's value.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+/// What the page has changed; `None` keeps the config file's value. As JSON
+/// it is the settings part of a backup, with only the changed values in it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
-struct Overrides {
+pub struct Overrides {
+    #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     interval_s: Option<u64>,
     targets: TargetOverrides,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 struct TargetOverrides {
+    #[serde(skip_serializing_if = "Option::is_none")]
     ph: Option<Target>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     ec: Option<Target>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     water_temp: Option<Target>,
 }
 
@@ -464,6 +470,43 @@ impl Settings {
                 *overrides.targets.slot(sensor) = target.filter(|t| *t != file.targets.of(sensor));
             }
         }
+        self.keep(overrides)
+    }
+
+    /// What the page has changed, for a backup.
+    pub fn saved(&self) -> Overrides {
+        self.overrides()
+    }
+
+    /// A backup's settings as this box would keep them: a value its config
+    /// file already has is no change.
+    fn tidy(&self, mut saved: Overrides) -> Overrides {
+        let file = &self.0.file;
+        saved.name = saved.name.map(|n| n.trim().to_owned());
+        saved.name = saved.name.filter(|n| Some(n) != file.name.as_ref());
+        saved.interval_s = saved.interval_s.filter(|s| *s != file.interval_s);
+        for sensor in SENSORS {
+            let slot = saved.targets.slot(sensor);
+            *slot = slot.filter(|t| *t != file.targets.of(sensor));
+        }
+        saved
+    }
+
+    /// What keeps a backup's settings from being restored on this box, by
+    /// field; nothing when they can be.
+    pub fn check(&self, saved: &Overrides) -> BTreeMap<String, String> {
+        self.problems(&self.tidy(saved.clone()))
+    }
+
+    /// Put a backup's settings in place of everything the page has changed;
+    /// all of it or none.
+    pub fn restore(&self, saved: Overrides) -> Result<View, SaveError> {
+        let _one_at_a_time = self.0.saving.lock().unwrap_or_else(|e| e.into_inner());
+        self.keep(self.tidy(saved))
+    }
+
+    /// Check the overrides, write them and put them into effect. The caller holds `saving`.
+    fn keep(&self, overrides: Overrides) -> Result<View, SaveError> {
         let problems = self.problems(&overrides);
         if !problems.is_empty() {
             return Err(SaveError::Invalid(problems));
@@ -627,6 +670,57 @@ mod tests {
             .save(change(serde_json::json!({"version": v.version, "name": "Shelf"})))
             .unwrap();
         assert_eq!(v.from_page, ["name", "interval_s"]);
+    }
+
+    #[test]
+    fn what_the_page_changed_goes_into_a_backup_and_comes_back_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings::open(&box_in(dir.path(), "interval_s = 60\n"));
+        let version = settings.view().version;
+        settings
+            .save(change(serde_json::json!({
+                "version": version, "name": "Lettuce tank", "targets": {"ph": {"low": 5.8, "high": 6.2}},
+            })))
+            .unwrap();
+        let saved = settings.saved();
+        assert_eq!(
+            serde_json::to_value(&saved).unwrap(),
+            serde_json::json!({"name": "Lettuce tank", "targets": {"ph": {"low": 5.8, "high": 6.2}}})
+        );
+
+        // Another box, with other changes of its own and the backup's interval already in its file.
+        let other = tempfile::tempdir().unwrap();
+        let settings = Settings::open(&box_in(other.path(), "interval_s = 300\n"));
+        let version = settings.view().version;
+        settings
+            .save(change(serde_json::json!({"version": version, "interval_s": 900})))
+            .unwrap();
+        let backup: Overrides = serde_json::from_value(serde_json::json!({
+            "name": " Lettuce tank ", "interval_s": 300, "targets": {"ph": {"low": 5.8, "high": 6.2}},
+        }))
+        .unwrap();
+        assert!(settings.check(&backup).is_empty());
+        let view = settings.restore(backup).unwrap();
+        assert_eq!(view.values.name.as_deref(), Some("Lettuce tank"));
+        assert_eq!(
+            view.from_page,
+            ["name", "targets.ph"],
+            "the file's own interval is no change"
+        );
+        assert_eq!(settings.interval().get(), 300);
+        let kept = std::fs::read_to_string(other.path().join("settings.toml")).unwrap();
+        assert!(
+            kept.contains("Lettuce tank") && !kept.contains("interval_s"),
+            "{kept}"
+        );
+
+        // One that doesn't hold here is refused whole.
+        let bad: Overrides =
+            serde_json::from_value(serde_json::json!({"name": "Basil", "interval_s": 7})).unwrap();
+        assert_eq!(settings.check(&bad).keys().collect::<Vec<_>>(), ["interval_s"]);
+        assert!(invalid(settings.restore(bad)).contains_key("interval_s"));
+        assert_eq!(settings.name().as_deref(), Some("Lettuce tank"));
+        assert!(serde_json::from_value::<Overrides>(serde_json::json!({"listen": "0.0.0.0:80"})).is_err());
     }
 
     #[test]

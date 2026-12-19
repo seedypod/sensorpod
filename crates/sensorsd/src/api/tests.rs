@@ -2246,3 +2246,332 @@ async fn a_write_from_another_sites_page_is_refused_whatever_the_method() {
         .unwrap();
     assert_eq!(b.send(request).await.0, StatusCode::OK);
 }
+
+/// A box with pH at two points and conductivity at all three, renamed, and its backup.
+async fn backed_up() -> (Box, Value) {
+    let b = the_box();
+    for step in ["ph/mid", "ph/low", "ec/dry", "ec/low", "ec/high"] {
+        b.done(&format!("/api/calibration/{step}")).await;
+    }
+    rename(&b, "Lettuce tank");
+    let (status, backup) = b.get("/api/backup").await;
+    assert_eq!(status, StatusCode::OK, "{backup}");
+    (b, backup)
+}
+
+fn imports(b: &Box) -> Vec<(u16, String)> {
+    let sent = b.bus.commands().into_iter();
+    sent.filter(|(_, c)| c.starts_with("Import")).collect()
+}
+
+#[tokio::test]
+async fn a_backup_holds_the_settings_the_page_changed_and_each_circuits_calibration() {
+    let (b, backup) = backed_up().await;
+    let strings = |i: usize| backup["calibration"][i]["strings"].as_array().unwrap().clone();
+    assert_eq!(
+        backup,
+        json!({
+            "format": 1,
+            "kind": "sensorsd-backup",
+            "made_at": "2026-12-17T09:00:00Z",
+            "build": crate::version::BUILD,
+            "name": "Lettuce tank",
+            "settings": {"name": "Lettuce tank", "targets": {}},
+            "calibration": [
+                {"sensor": "ph", "circuit": "pH", "firmware": "2.14", "points": 2, "strings": strings(0),
+                 "record": [
+                    {"point": "mid", "at": "2026-12-17T09:00:00Z", "reference": 7.0, "reading": null},
+                    {"point": "low", "at": "2026-12-17T09:00:00Z", "reference": 4.0, "reading": null},
+                 ]},
+                {"sensor": "ec", "circuit": "EC", "firmware": "2.16", "points": 2, "strings": strings(1),
+                 "record": [
+                    {"point": "dry", "at": "2026-12-17T09:00:00Z", "reference": null, "reading": null},
+                    {"point": "low", "at": "2026-12-17T09:00:00Z", "reference": 12.88, "reading": null},
+                    {"point": "high", "at": "2026-12-17T09:00:00Z", "reference": 80.0, "reading": null},
+                 ]},
+            ],
+        })
+    );
+    assert!(strings(0).len() > 1 && strings(0) != strings(1));
+    // Reading a calibration off a circuit changes nothing on it, and nothing was imported.
+    assert!(imports(&b).is_empty());
+    assert_eq!(b.bus.calibration_points(PH), 2);
+}
+
+#[tokio::test]
+async fn a_restore_puts_back_settings_circuits_and_the_record_with_its_own_times() {
+    let (mut b, backup) = backed_up().await;
+    // Three days on, the box is calibrated afresh and called something else.
+    b.state.clock = Arc::new(|| now() + TimeDelta::days(3));
+    b.done("/api/calibration/ph/mid").await;
+    b.done("/api/calibration/ec/clear").await;
+    rename(&b, "Basil");
+    assert_eq!(
+        (b.bus.calibration_points(PH), b.bus.calibration_points(EC)),
+        (1, 0)
+    );
+
+    let (status, body) = b.post("/api/backup/restore", &backup.to_string()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({"parts": [
+            {"part": "settings", "restored": true},
+            {"part": "calibration.ph", "restored": true, "points": 2},
+            {"part": "calibration.ec", "restored": true, "points": 2},
+        ]})
+    );
+    assert_eq!(
+        (b.bus.calibration_points(PH), b.bus.calibration_points(EC)),
+        (2, 2)
+    );
+    assert_eq!(b.state.settings.name().as_deref(), Some("Lettuce tank"));
+    let sent: Vec<_> = backup["calibration"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip([PH, EC])
+        .flat_map(|(probe, addr)| {
+            let strings = probe["strings"].as_array().unwrap().iter();
+            strings.map(move |s| (addr, format!("Import,{}", s.as_str().unwrap())))
+        })
+        .collect();
+    assert_eq!(imports(&b), sent);
+
+    // The record is the backup's, dated when it was made; the log says how it got here.
+    let (_, ph) = b.get("/api/calibration/ph").await;
+    assert_eq!(ph["record"], backup["calibration"][0]["record"]);
+    assert_eq!(ph["last_calibrated"], "2026-12-17T09:00:00Z");
+    assert_eq!(ph["age_days"], 3);
+    assert_eq!(
+        ph["earlier"],
+        json!(["2026-12-20T09:00:00Z", "2026-12-17T09:00:00Z"])
+    );
+    let log: Vec<_> = ph["log"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["point"].as_str().unwrap())
+        .collect();
+    assert_eq!(log[..3], ["low", "mid", "restore"]);
+    assert_eq!(ph["log"][2]["at"], "2026-12-20T09:00:00Z");
+    // The restored dry and low points stand, so the conductivity can go on from them.
+    b.done("/api/calibration/ec/high").await;
+
+    // Restoring it again changes nothing that shows.
+    let (status, _) = b.post("/api/backup/restore", &backup.to_string()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(b.get("/api/calibration/ph").await.1["record"], ph["record"]);
+}
+
+#[tokio::test]
+async fn a_restore_leaves_alone_what_the_document_leaves_out() {
+    let (b, mut backup) = backed_up().await;
+    b.done("/api/calibration/ph/clear").await;
+    rename(&b, "Basil");
+    let before = b.recorded();
+
+    // Only the conductivity entry, and it without its record.
+    backup.as_object_mut().unwrap().remove("settings");
+    let ec = json!({"sensor": "ec", "circuit": "EC", "strings": backup["calibration"][1]["strings"]});
+    backup["calibration"] = json!([ec]);
+    let (status, body) = b.post("/api/backup/restore", &backup.to_string()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({"parts": [{"part": "calibration.ec", "restored": true, "points": 2}]})
+    );
+    assert_eq!(b.state.settings.name().as_deref(), Some("Basil"));
+    assert_eq!(b.bus.calibration_points(PH), 0);
+    assert!(imports(&b).iter().all(|(addr, _)| *addr == EC));
+    // With no record in the document the box doesn't claim to know when it was calibrated.
+    let (_, ec) = b.get("/api/calibration/ec").await;
+    assert_eq!(
+        (&ec["points"], &ec["last_calibrated"], &ec["record"]),
+        (&json!(2), &json!(null), &json!([]))
+    );
+    assert_eq!(
+        b.recorded()[before.len()..],
+        [(Ec, "reset".into()), (Ec, "restore".into()), (Ec, "reset".into())]
+    );
+
+    // An empty settings part puts every setting back to the config file's.
+    let (status, _) = b
+        .post(
+            "/api/backup/restore",
+            r#"{"format": 1, "kind": "sensorsd-backup", "settings": {}}"#,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(b.state.settings.name(), None);
+}
+
+#[tokio::test]
+async fn a_backup_that_cannot_be_restored_whole_changes_nothing() {
+    let (b, backup) = backed_up().await;
+    b.done("/api/calibration/ph/clear").await;
+    rename(&b, "Basil");
+    let before = (b.recorded(), b.bus.commands().len());
+    let with = |change: &dyn Fn(&mut Value)| {
+        let mut document = backup.clone();
+        change(&mut document);
+        document.to_string()
+    };
+
+    for (document, says) in [
+        (with(&|d| d["format"] = json!(2)), "format 2"),
+        (with(&|d| d["kind"] = json!("something-else")), "something-else"),
+        (
+            with(&|d| d["settings"]["interval_s"] = json!(7)),
+            "settings.interval_s",
+        ),
+        (
+            with(&|d| d["settings"]["targets"]["ph"] = json!({"low": 9.0, "high": 3.0})),
+            "settings.targets.ph.high",
+        ),
+        (
+            with(&|d| d["calibration"][0]["sensor"] = json!("water_temp")),
+            "no water_temp probe",
+        ),
+        (
+            with(&|d| d["calibration"][1]["sensor"] = json!("ph")),
+            "two entries for ph",
+        ),
+        (
+            with(&|d| d["calibration"][1]["circuit"] = json!("pH")),
+            "an EZO-pH circuit, and ec is read by an EZO-EC",
+        ),
+        (
+            with(&|d| {
+                d["calibration"][1]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("circuit")
+                    .map_or((), drop)
+            }),
+            "an unnamed circuit",
+        ),
+        (
+            with(&|d| d["calibration"][0]["strings"] = json!([])),
+            "1 to 32 strings",
+        ),
+        (
+            with(&|d| d["calibration"][0]["strings"][0] = json!("R,1")),
+            "isn't an export string",
+        ),
+        (
+            with(&|d| d["calibration"][0]["record"][0]["point"] = json!("dry")),
+            "\"dry\" point",
+        ),
+        (
+            r#"{"format": 1, "kind": "sensorsd-backup", "calibration": [{"sensor": "ph", "strings": null}]}"#
+                .to_owned(),
+            "neither settings nor a calibration",
+        ),
+    ] {
+        let (status, body) = b.post("/api/backup/restore", &document).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{says}: {body}");
+        assert_eq!(error(&body).0, "invalid_backup");
+        assert!(error(&body).1.starts_with("Nothing was restored: "), "{body}");
+        assert!(error(&body).1.contains(says), "{says}: {body}");
+        assert!(body["problems"].as_array().is_some_and(|p| !p.is_empty()));
+    }
+    for body in ["", "[]", "{", r#"{"format": 1}"#] {
+        let (status, answer) = b.post("/api/backup/restore", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body:?}: {answer}");
+    }
+    assert_eq!((b.recorded(), b.bus.commands().len()), before);
+    assert_eq!(b.state.settings.name().as_deref(), Some("Basil"));
+}
+
+#[tokio::test]
+async fn a_circuit_that_does_not_answer_is_left_out_of_the_backup_and_of_the_restore() {
+    let (b, _) = backed_up().await;
+    b.bus.set_offline(EC, true);
+    let (status, backup) = b.get("/api/backup").await;
+    assert_eq!(status, StatusCode::OK, "{backup}");
+    let ec = &backup["calibration"][1];
+    assert_eq!((&ec["sensor"], &ec["strings"]), (&json!("ec"), &json!(null)));
+    assert!(ec["error"].as_str().unwrap().contains("isn't answering"), "{ec}");
+    assert_eq!(
+        ec["record"].as_array().unwrap().len(),
+        3,
+        "what the box knows is still kept"
+    );
+    assert!(backup["calibration"][0]["strings"].is_array());
+
+    b.bus.set_offline(EC, false);
+    let (status, body) = b.post("/api/backup/restore", &backup.to_string()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let parts: Vec<_> = body["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["part"].as_str().unwrap())
+        .collect();
+    assert_eq!(parts, ["settings", "calibration.ph"]);
+    assert!(imports(&b).iter().all(|(addr, _)| *addr == PH));
+}
+
+#[tokio::test]
+async fn a_restore_that_fails_part_way_says_which_parts_went_in() {
+    let (b, backup) = backed_up().await;
+    b.done("/api/calibration/ph/clear").await;
+    rename(&b, "Basil");
+    b.bus.set_offline(EC, true);
+
+    let (status, body) = b.post("/api/backup/restore", &backup.to_string()).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    assert_eq!(error(&body).0, "restore_incomplete");
+    assert!(error(&body).1.contains("calibration.ec failed"), "{body}");
+    assert_eq!(body["parts"][0], json!({"part": "settings", "restored": true}));
+    assert_eq!(
+        body["parts"][1],
+        json!({"part": "calibration.ph", "restored": true, "points": 2})
+    );
+    let ec = &body["parts"][2];
+    assert_eq!(
+        (&ec["part"], &ec["restored"]),
+        (&json!("calibration.ec"), &json!(false))
+    );
+    let why = ec["error"].as_str().unwrap();
+    assert!(
+        why.contains("isn't answering") && why.contains("can't tell what the circuit now holds"),
+        "{why}"
+    );
+    assert_eq!(b.state.settings.name().as_deref(), Some("Lettuce tank"));
+    assert_eq!(b.bus.calibration_points(PH), 2);
+    // Its earlier points authorise nothing now.
+    assert_eq!(b.recorded().last().unwrap(), &(Ec, "reset".to_owned()));
+    b.bus.set_offline(EC, false);
+    b.refused("ec/high").await;
+
+    // A calibration the box can't record is not begun.
+    let dir = tempfile::tempdir().unwrap();
+    let b = box_on(&[Ph, Ec], history_refusing_calibrations(&dir, "0"), "");
+    let (status, body) = b.post("/api/backup/restore", &backup.to_string()).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    assert!(body["parts"][1]["error"]
+        .as_str()
+        .unwrap()
+        .contains("nothing was sent to the ph circuit"));
+    assert!(imports(&b).is_empty());
+}
+
+#[tokio::test]
+async fn a_backup_larger_than_a_calibration_body_is_still_taken() {
+    let (b, backup) = backed_up().await;
+    let padded = format!("{}{}", " ".repeat(3 * MAX_BODY), backup);
+    let (status, body) = b.post("/api/backup/restore", &padded).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = b
+        .post(
+            "/api/backup/restore",
+            &format!("{}{}", " ".repeat(backup::MAX_BODY), backup),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    // Every other write keeps the small limit.
+    let (status, _) = b.post("/api/calibration/ph/mid", &" ".repeat(2 * MAX_BODY)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

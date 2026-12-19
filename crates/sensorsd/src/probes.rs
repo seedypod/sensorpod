@@ -190,6 +190,20 @@ pub struct CalStatus {
     pub slope: Option<PhSlope>,
 }
 
+/// A circuit's calibration as it gives it for safekeeping.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Exported {
+    pub sensor: SensorKind,
+    /// How the circuit names itself: `pH`, `EC`.
+    pub circuit: String,
+    /// Its firmware version, as it gives it.
+    pub firmware: String,
+    /// Calibration points stored on the circuit (`Cal,?`).
+    pub points: u8,
+    /// The export, in the order an import takes it.
+    pub strings: Vec<String>,
+}
+
 type Reply<T> = oneshot::Sender<T>;
 
 enum Command {
@@ -197,6 +211,8 @@ enum Command {
     ReadOne(SensorKind, Reply<Result<Reading, ProbeError>>),
     Calibrate(SensorKind, CalPoint, Reply<Result<CalStatus, ProbeError>>),
     CalStatus(SensorKind, Reply<Result<CalStatus, ProbeError>>),
+    Export(SensorKind, Reply<Result<Exported, ProbeError>>),
+    Import(SensorKind, Vec<String>, Reply<Result<CalStatus, ProbeError>>),
     Check(Reply<Vec<(SensorKind, Result<String, ProbeError>)>>),
 }
 
@@ -301,6 +317,24 @@ impl ProbeHandle {
             .unwrap_or(Err(ProbeError::Stopped(sensor)))
     }
 
+    /// Read the calibration off the sensor's circuit as its export strings,
+    /// with what the circuit says it is. A dozen short commands, run back to
+    /// back: a round of readings queued behind them waits a few seconds.
+    pub async fn export(&self, sensor: SensorKind) -> Result<Exported, ProbeError> {
+        self.request(|reply| Command::Export(sensor, reply))
+            .await
+            .unwrap_or(Err(ProbeError::Stopped(sensor)))
+    }
+
+    /// Put an export back on the sensor's circuit, replacing its calibration,
+    /// and return what the circuit holds once it has restarted. Strings that
+    /// can't be an export are refused before anything is sent.
+    pub async fn import(&self, sensor: SensorKind, strings: Vec<String>) -> Result<CalStatus, ProbeError> {
+        self.request(|reply| Command::Import(sensor, strings, reply))
+            .await
+            .unwrap_or(Err(ProbeError::Stopped(sensor)))
+    }
+
     /// Ask each circuit what it is (`i`), without taking a reading: its
     /// reply, e.g. `?i,pH,2.14`, or why it isn't the circuit the config says.
     pub async fn check(&self) -> Vec<(SensorKind, Result<String, ProbeError>)> {
@@ -349,19 +383,25 @@ struct Worker<B, D, C, T> {
 impl<B: I2cBus, D: Delay, C: Clock, T: TimeSync> Worker<B, D, C, T> {
     /// A caller that has stopped waiting has dropped its end of the reply.
     /// Its command is skipped, so requests abandoned while the bus was busy
-    /// don't hold up the round queued behind them. A calibration is the
-    /// exception: it changes the circuit, its caller is told to expect it,
-    /// and it runs whoever is still listening.
+    /// don't hold up the round queued behind them. A calibration or an import
+    /// is the exception: it changes the circuit, its caller is told to expect
+    /// it, and it runs whoever is still listening.
     fn run(&mut self, command: Command) {
         match command {
             Command::Calibrate(sensor, point, reply) => drop(reply.send(self.calibrate(sensor, point))),
+            Command::Import(sensor, strings, reply) => drop(reply.send(self.import(sensor, &strings))),
+            Command::Export(sensor, reply) if !reply.is_closed() => drop(reply.send(self.export(sensor))),
             Command::ReadAll(reply) if !reply.is_closed() => drop(reply.send(self.read_all())),
             Command::ReadOne(sensor, reply) if !reply.is_closed() => drop(reply.send(self.read_one(sensor))),
             Command::CalStatus(sensor, reply) if !reply.is_closed() => {
                 drop(reply.send(self.cal_status(sensor)))
             }
             Command::Check(reply) if !reply.is_closed() => drop(reply.send(self.check())),
-            Command::ReadAll(_) | Command::ReadOne(..) | Command::CalStatus(..) | Command::Check(_) => {}
+            Command::ReadAll(_)
+            | Command::ReadOne(..)
+            | Command::CalStatus(..)
+            | Command::Export(..)
+            | Command::Check(_) => {}
         }
     }
 
@@ -545,6 +585,42 @@ impl<B: I2cBus, D: Delay, C: Clock, T: TimeSync> Worker<B, D, C, T> {
             points,
             slope,
         })
+    }
+
+    fn export(&mut self, sensor: SensorKind) -> Result<Exported, ProbeError> {
+        let probe = self.configured(sensor)?;
+        self.refused(sensor)?;
+        let failed = |source| ProbeError::Ezo { sensor, source };
+        let mut ezo = self.ezo(probe);
+        // `?i,pH,2.14`; the EC circuit puts a space before its version.
+        let info = ezo.probe().map_err(failed)?;
+        let mut fields = info.split(',').skip(1).map(|f| f.trim().to_owned());
+        let circuit = fields.next().unwrap_or_default();
+        let firmware = fields.next().unwrap_or_default();
+        let points = ezo.calibration_points().map_err(failed)?;
+        let strings = ezo.export().map_err(failed)?;
+        Ok(Exported {
+            sensor,
+            circuit,
+            firmware,
+            points,
+            strings,
+        })
+    }
+
+    /// The circuit restarts on what it was given, so it is met again from
+    /// first contact before it is asked what it now holds.
+    fn import(&mut self, sensor: SensorKind, strings: &[String]) -> Result<CalStatus, ProbeError> {
+        let probe = self.configured(sensor)?;
+        self.refused(sensor)?;
+        self.circuit(sensor).handled = Some(self.clock.now());
+        let imported = self.ezo(probe).import(strings);
+        if !matches!(imported, Err(EzoError::Import(_))) {
+            self.circuit(sensor).trust = Trust::Unknown;
+        }
+        imported.map_err(|source| ProbeError::Ezo { sensor, source })?;
+        self.make_sure_of(probe)?;
+        self.cal_status(sensor)
     }
 
     fn check(&mut self) -> Vec<(SensorKind, Result<String, ProbeError>)> {
@@ -1267,6 +1343,63 @@ mod tests {
         ));
         let none = handle(&bus, &BOX).read_one(WaterTemp).await;
         assert_eq!(none, Err(ProbeError::NotConfigured(WaterTemp)));
+    }
+
+    #[tokio::test]
+    async fn a_calibration_is_exported_and_put_back_through_the_handle() {
+        let bus = fake_bus(&BOX);
+        let probes = handle(&bus, &BOX);
+        probes.calibrate(Ec, CalPoint::EcDry).await.unwrap();
+        probes.calibrate(Ec, CalPoint::EcLow(12.88)).await.unwrap();
+        probes.calibrate(Ec, CalPoint::EcHigh(80.0)).await.unwrap();
+
+        let exported = probes.export(Ec).await.unwrap();
+        assert_eq!(
+            (
+                exported.circuit.as_str(),
+                exported.firmware.as_str(),
+                exported.points
+            ),
+            ("EC", "2.16", 2)
+        );
+        probes.calibrate(Ec, CalPoint::Clear).await.unwrap();
+        bus.advance(HANDLED_FOR);
+
+        let before = bus.commands().len();
+        let after = probes.import(Ec, exported.strings.clone()).await.unwrap();
+        assert_eq!(after.points, 2);
+        // The circuit restarted, so it is asked what it is and set up again before anything else.
+        let sent: Vec<_> = bus.commands()[before..].iter().map(|(_, c)| c.clone()).collect();
+        let n = exported.strings.len();
+        assert!(sent[..n].iter().all(|c| c.starts_with("Import,")), "{sent:?}");
+        assert_eq!(sent[n..], ["i", "O,EC,1", "K,?", "Cal,?"]);
+        // A probe whose calibration was just replaced is doubted like one just calibrated.
+        let read = probes.read_all().await;
+        assert_eq!(read[1].as_ref().unwrap().flag, Some(Flag::Calibration));
+
+        // Strings that can't be an export never reach the bus, and the pH circuit refuses the EC one's.
+        let before = bus.commands().len();
+        let refused = probes.import(Ec, vec!["Cal,clear".into()]).await.unwrap_err();
+        assert!(matches!(
+            refused,
+            ProbeError::Ezo {
+                source: EzoError::Import(_),
+                ..
+            }
+        ));
+        assert_eq!(bus.commands().len(), before);
+        let foreign = probes.import(Ph, exported.strings).await.unwrap_err();
+        assert!(matches!(
+            foreign,
+            ProbeError::Ezo {
+                source: EzoError::Syntax,
+                ..
+            }
+        ));
+        assert_eq!(
+            probes.export(WaterTemp).await,
+            Err(ProbeError::NotConfigured(WaterTemp))
+        );
     }
 
     #[tokio::test]

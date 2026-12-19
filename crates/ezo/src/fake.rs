@@ -45,7 +45,7 @@ pub enum Fault {
     Bus,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
 struct Calibration {
     mid: bool,
     low: bool,
@@ -72,6 +72,10 @@ struct Circuit {
     offline: bool,
     faults: VecDeque<Fault>,
     pending: Option<Pending>,
+    /// How far an export has been read.
+    exported: usize,
+    /// The strings of an import so far.
+    importing: String,
 }
 
 const SHORT: Duration = Duration::from_millis(300);
@@ -97,7 +101,64 @@ impl Circuit {
             offline: false,
             faults: VecDeque::new(),
             pending: None,
+            exported: 0,
+            importing: String::new(),
         }
+    }
+
+    /// The calibration as an export: made up, but shaped like the real thing,
+    /// capital hex digits in strings of twelve. It names the circuit, so
+    /// another kind's export can be told apart.
+    fn export(&self) -> Vec<String> {
+        let c = &self.calibration;
+        let plain = format!(
+            "{}:{}{}{}{};",
+            self.kind.circuit_name(),
+            c.mid as u8,
+            c.low as u8,
+            c.high as u8,
+            c.single as u8
+        );
+        let hex: String = plain.bytes().map(|b| format!("{b:02X}")).collect();
+        hex.as_bytes()
+            .chunks(12)
+            .map(|chunk| String::from_utf8_lossy(chunk).into_owned())
+            .collect()
+    }
+
+    /// Take the next string of an import. `Ok(true)` once the whole
+    /// calibration is in; an error when the strings aren't this circuit's.
+    fn import(&mut self, string: &str) -> Result<bool, ()> {
+        if string.is_empty() || string.len() > 12 || !string.len().is_multiple_of(2) {
+            return Err(());
+        }
+        self.importing.push_str(string);
+        let bytes: Option<Vec<u8>> = (0..self.importing.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&self.importing[i..i + 2], 16).ok())
+            .collect();
+        let plain = bytes.and_then(|b| String::from_utf8(b).ok());
+        let Some(plain) = plain else {
+            self.importing.clear();
+            return Err(());
+        };
+        let Some(whole) = plain.strip_suffix(';') else {
+            return Ok(false);
+        };
+        self.importing.clear();
+        let flags = whole
+            .strip_prefix(self.kind.circuit_name())
+            .and_then(|rest| rest.strip_prefix(':'))
+            .filter(|flags| flags.len() == 4 && flags.bytes().all(|b| b == b'0' || b == b'1'))
+            .ok_or(())?;
+        let on = |i: usize| flags.as_bytes()[i] == b'1';
+        self.calibration = Calibration {
+            mid: on(0),
+            low: on(1),
+            high: on(2),
+            single: on(3),
+        };
+        Ok(true)
     }
 
     /// Datasheet processing time for a reading or a calibration.
@@ -205,6 +266,26 @@ impl Circuit {
                 ok("?Slope,100,100,0".into(), SHORT)
             }
             (EzoKind::Ph, ["slope", "?"]) => ok("?Slope,99.7,100.3,-0.89".into(), SHORT),
+            // Asking how long the export is doesn't rewind one that is half read.
+            (_, ["export", "?"]) => {
+                let strings = self.export();
+                let chars: usize = strings.iter().map(String::len).sum();
+                ok(format!("?EXPORT,{},{chars}", strings.len()), SHORT)
+            }
+            (_, ["export"]) => match self.export().into_iter().nth(self.exported) {
+                Some(string) => {
+                    self.exported += 1;
+                    ok(string, SHORT)
+                }
+                None => {
+                    self.exported = 0;
+                    ok("*DONE".into(), SHORT)
+                }
+            },
+            (_, ["import", string]) => match self.import(string) {
+                Ok(_) => ok(String::new(), SHORT),
+                Err(()) => syntax,
+            },
             (EzoKind::Ph | EzoKind::Ec, ["t", "?"]) => ok(format!("?T,{:.2}", self.temperature), SHORT),
             (EzoKind::Ph | EzoKind::Ec, ["t", n]) => match number(n) {
                 Some(t) => {
@@ -599,6 +680,38 @@ mod tests {
         // Neither belongs to the pH circuit.
         assert_eq!(transfer(&mut bus, 0x63, "K,?").0, 2);
         assert_eq!(transfer(&mut bus, 0x63, "S,c").0, 2);
+    }
+
+    #[test]
+    fn an_export_is_read_string_by_string_and_an_import_puts_it_back() {
+        let mut bus = FakeBus::ph_and_ec();
+        bus.write(0x63, b"Cal,mid,7.00").unwrap();
+        bus.write(0x63, b"Cal,low,4.00").unwrap();
+        assert_eq!(transfer(&mut bus, 0x63, "Export,?"), (1, "?EXPORT,2,16".into()));
+        let first = transfer(&mut bus, 0x63, "Export");
+        let second = transfer(&mut bus, 0x63, "Export");
+        assert_eq!((first.1.len(), second.1.len()), (12, 4));
+        assert_eq!(transfer(&mut bus, 0x63, "Export"), (1, "*DONE".into()));
+        // After `*DONE` it starts over.
+        assert_eq!(transfer(&mut bus, 0x63, "Export"), first);
+
+        bus.write(0x63, b"Cal,clear").unwrap();
+        assert_eq!(transfer(&mut bus, 0x63, &format!("Import,{}", first.1)).0, 1);
+        assert_eq!(
+            bus.calibration_points(0x63),
+            0,
+            "nothing changes until the last string"
+        );
+        assert_eq!(transfer(&mut bus, 0x63, &format!("Import,{}", second.1)).0, 1);
+        assert_eq!(bus.calibration_points(0x63), 2);
+
+        // Another kind's export, and what isn't one at all.
+        assert_eq!(transfer(&mut bus, 0x64, &format!("Import,{}", first.1)).0, 1);
+        assert_eq!(transfer(&mut bus, 0x64, &format!("Import,{}", second.1)).0, 2);
+        for cmd in ["Import", "Import,", "Import,XYZ", "Import,0123456789ABCDEF"] {
+            assert_eq!(transfer(&mut bus, 0x64, cmd).0, 2, "{cmd}");
+        }
+        assert_eq!(bus.calibration_points(0x64), 0);
     }
 
     #[test]

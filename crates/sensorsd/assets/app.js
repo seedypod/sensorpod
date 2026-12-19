@@ -465,6 +465,7 @@ async function go() {
   on("calibration", showReadings);
   on("recalibrated", loadReadings);
   on("settings", loadReadings);
+  on("restored", () => { loadReadings(); loadCalibration(); });
   buildSettings();
   buildRanges();
   buildApi();

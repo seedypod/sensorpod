@@ -461,7 +461,11 @@ dialog h2 { font-size: 18px; font-weight: 600; margin-bottom: 6px; }
 dialog ol { padding-left: 1.25rem; margin: 12px 0; }
 dialog li { margin-bottom: 6px; }
 dialog p.gap { margin: 10px 0; }
-#confirm-text { margin-top: 8px; color: var(--lp-fg-2); }
+#confirm-text, #restore-text { margin-top: 8px; color: var(--lp-fg-2); }
+.part { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; min-height: 44px; font-weight: 500; border-top: 1px solid var(--lp-line-1); }
+#restore-parts { margin-top: 14px; }
+.part input { width: 20px; height: 20px; margin-top: 1px; flex: none; accent-color: var(--lp-green); }
+.part .hint { display: block; margin-top: 3px; font-weight: 400; }
 .field { margin: 12px 0; }
 .field label { display: block; font-size: 13px; font-weight: 500; }
 .field input { width: 9rem; min-height: 44px; margin-top: 6px; font-size: 14px; border-color: var(--lp-line-2); }

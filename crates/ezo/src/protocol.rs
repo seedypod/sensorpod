@@ -21,6 +21,12 @@ use crate::bus::{BusError, Delay, I2cBus};
 pub const READ_WAIT: Duration = Duration::from_millis(900);
 pub const SHORT_WAIT: Duration = Duration::from_millis(300);
 pub const RESPONSE_LEN: usize = 32;
+/// After the last string of an import the circuit restarts; nothing is asked of it for this long.
+pub const REBOOT_WAIT: Duration = Duration::from_secs(2);
+/// The longest string an export gives and an import takes.
+pub const EXPORT_STRING_LEN: usize = 12;
+/// More strings than any circuit exports (the pH and EC circuits give about ten).
+pub const MAX_EXPORT_STRINGS: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EzoKind {
@@ -79,6 +85,9 @@ pub enum EzoError {
     /// A calibration point refused before anything was sent.
     #[error("{0}")]
     Calibration(String),
+    /// Calibration strings that can't be an export, refused before anything was sent.
+    #[error("{0}")]
+    Import(String),
     /// The circuit wouldn't take a setting its readings depend on.
     #[error("EZO: `{command}` wasn't accepted ({reason}), so its readings can't be trusted")]
     Setup { command: &'static str, reason: String },
@@ -178,6 +187,41 @@ pub fn parse_cell_constant(text: &str) -> Result<f64, EzoError> {
         .ok()
         .filter(|k| k.is_finite())
         .ok_or_else(|| EzoError::Malformed(format!("unexpected K,? reply {text:?}")))
+}
+
+/// `?EXPORT,10,120` → how many strings the export is, and how many characters in all.
+pub fn parse_export_info(text: &str) -> Result<(usize, usize), EzoError> {
+    let bad = || EzoError::Malformed(format!("unexpected Export,? reply {text:?}"));
+    let mut fields = text.split(',').map(str::trim);
+    if !fields.next().is_some_and(|f| f.eq_ignore_ascii_case("?Export")) {
+        return Err(bad());
+    }
+    let mut number = || fields.next().and_then(|f| f.parse::<usize>().ok());
+    let strings = number()
+        .filter(|n| (1..=MAX_EXPORT_STRINGS).contains(n))
+        .ok_or_else(bad)?;
+    let chars = number().ok_or_else(bad)?;
+    Ok((strings, chars))
+}
+
+/// Whether `strings` could be a circuit's export: some, not too many, each
+/// one to twelve letters and digits. What they mean is the circuit's own.
+pub fn check_export(strings: &[String]) -> Result<(), EzoError> {
+    let bad = |why: String| Err(EzoError::Import(why));
+    if strings.is_empty() || strings.len() > MAX_EXPORT_STRINGS {
+        return bad(format!(
+            "an export is 1 to {MAX_EXPORT_STRINGS} strings, not {}",
+            strings.len()
+        ));
+    }
+    match strings.iter().find(|s| {
+        s.is_empty() || s.len() > EXPORT_STRING_LEN || !s.bytes().all(|b| b.is_ascii_alphanumeric())
+    }) {
+        Some(odd) => bad(format!(
+            "{odd:?} isn't an export string: each is 1 to {EXPORT_STRING_LEN} letters and digits"
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Turn a calibration point into the EZO `Cal,…` arguments, refusing points
@@ -329,6 +373,54 @@ impl<B: I2cBus, D: Delay> Ezo<B, D> {
     /// circuit has it; the others answer with a syntax error.
     pub fn slope(&mut self) -> Result<Slope, EzoError> {
         parse_slope(&self.command("Slope,?", SHORT_WAIT)?)
+    }
+
+    /// The circuit's calibration as it gives it for safekeeping: `Export,?`
+    /// says how many strings and characters, then each `Export` gives the
+    /// next string until `*DONE`. An export someone else left half read
+    /// starts in the middle, so one that doesn't add up is read once more,
+    /// from the start the `*DONE` put it back to.
+    pub fn export(&mut self) -> Result<Vec<String>, EzoError> {
+        let mut last = None;
+        for _ in 0..2 {
+            let (count, chars) = parse_export_info(&self.command("Export,?", SHORT_WAIT)?)?;
+            let mut strings = Vec::with_capacity(count);
+            let mut done = false;
+            while !done && strings.len() <= MAX_EXPORT_STRINGS {
+                let next = self.command("Export", SHORT_WAIT)?;
+                done = next.trim().eq_ignore_ascii_case("*DONE");
+                if !done {
+                    strings.push(next.trim().to_owned());
+                }
+            }
+            if done && strings.len() == count && strings.iter().map(String::len).sum::<usize>() == chars {
+                check_export(&strings).map_err(|e| EzoError::Malformed(e.to_string()))?;
+                return Ok(strings);
+            }
+            last = Some((count, chars, strings.len()));
+        }
+        Err(EzoError::Malformed(format!(
+            "the export didn't add up: (strings, characters, strings read) = {last:?}"
+        )))
+    }
+
+    /// Put an export back, string by string in its order (`Import,<string>`).
+    /// With the last one in, the circuit restarts on the calibration they
+    /// carry, and may do so before it answers; the wait after it is for that.
+    /// Strings that can't be an export are refused before anything is sent.
+    /// A failure part-way leaves the circuit waiting for the rest: what it
+    /// then holds isn't known until it is asked.
+    pub fn import(&mut self, strings: &[String]) -> Result<(), EzoError> {
+        check_export(strings)?;
+        for (i, string) in strings.iter().enumerate() {
+            match self.command(&format!("Import,{string}"), SHORT_WAIT) {
+                Ok(_) => {}
+                Err(EzoError::Bus(_) | EzoError::NoData) if i + 1 == strings.len() => {}
+                Err(e) => return Err(e),
+            }
+        }
+        self.delay.sleep(REBOOT_WAIT);
+        Ok(())
     }
 
     /// Temperature compensation (`T,<°C>`) for pH and EC.
@@ -631,6 +723,108 @@ mod tests {
         assert_eq!(ec.cell_constant().unwrap(), 10.0);
         let (_, mut ph) = circuit(EzoKind::Ph);
         assert_eq!(ph.cell_constant(), Err(EzoError::Syntax));
+    }
+
+    #[test]
+    fn the_export_reply_and_its_strings_are_checked() {
+        assert_eq!(parse_export_info("?EXPORT,10,120").unwrap(), (10, 120));
+        assert_eq!(parse_export_info("?Export, 2, 16").unwrap(), (2, 16));
+        for bad in [
+            "",
+            "?EXPORT",
+            "?EXPORT,10",
+            "?EXPORT,0,0",
+            "?EXPORT,99,1188",
+            "?EXPORT,a,b",
+            "?Cal,2",
+        ] {
+            assert!(
+                matches!(parse_export_info(bad), Err(EzoError::Malformed(_))),
+                "{bad:?}"
+            );
+        }
+        let strings = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert!(check_export(&strings(&["59 6F75206172"[..2].trim(), "0A"])).is_ok());
+        for bad in [
+            strings(&[]),
+            strings(&[""]),
+            strings(&["0123456789ABC"]),
+            strings(&["59,6F"]),
+            strings(&["59 6F"]),
+            strings(&["R\r"]),
+            vec!["00".to_owned(); MAX_EXPORT_STRINGS + 1],
+        ] {
+            assert!(matches!(check_export(&bad), Err(EzoError::Import(_))), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_calibration_is_exported_and_imported_whole() {
+        let (bus, mut ph) = circuit(EzoKind::Ph);
+        ph.calibrate(CalPoint::PhMid(7.0)).unwrap();
+        ph.calibrate(CalPoint::PhHigh(10.0)).unwrap();
+        let exported = ph.export().unwrap();
+        assert_eq!(exported.len(), 2);
+        assert!(exported.iter().all(|s| s.len() <= EXPORT_STRING_LEN));
+        assert_eq!(
+            commands(&bus)[2..],
+            ["Export,?", "Export", "Export", "Export"],
+            "asked how much, then read to *DONE"
+        );
+
+        ph.calibrate(CalPoint::Clear).unwrap();
+        let before = bus.sleeps().len();
+        ph.import(&exported).unwrap();
+        assert_eq!(ph.calibration_points().unwrap(), 2);
+        assert_eq!(
+            bus.sleeps()[before..],
+            [SHORT_WAIT, SHORT_WAIT, REBOOT_WAIT, SHORT_WAIT],
+            "the circuit is left alone while it restarts"
+        );
+    }
+
+    #[test]
+    fn an_export_left_half_read_is_read_again_from_the_start() {
+        let (bus, mut ph) = circuit(EzoKind::Ph);
+        let whole = ph.export().unwrap();
+        // Someone read one string and went away; the next read starts in the middle.
+        ph.command("Export", SHORT_WAIT).unwrap();
+        let before = bus.commands().len();
+        assert_eq!(ph.export().unwrap(), whole);
+        assert_eq!(
+            commands(&bus)[before..],
+            ["Export,?", "Export", "Export", "Export,?", "Export", "Export", "Export"]
+        );
+
+        bus.fail_next(0x63, Fault::Text("garbage".into()));
+        assert!(matches!(ph.export(), Err(EzoError::Malformed(_))));
+    }
+
+    #[test]
+    fn an_import_is_refused_before_the_bus_or_stops_at_the_first_refusal() {
+        let (bus, mut ec) = circuit(EzoKind::Ec);
+        assert!(matches!(ec.import(&[]), Err(EzoError::Import(_))));
+        assert!(matches!(ec.import(&["R,1".to_owned()]), Err(EzoError::Import(_))));
+        assert!(bus.commands().is_empty());
+
+        // The pH circuit's export isn't the EC circuit's.
+        let (_, mut ph) = circuit(EzoKind::Ph);
+        let foreign = ph.export().unwrap();
+        assert_eq!(ec.import(&foreign), Err(EzoError::Syntax));
+
+        // The circuit restarting before it answers the last string isn't a failure.
+        let own = ec.export().unwrap();
+        bus.fail_next(0x64, Fault::Busy);
+        assert_eq!(
+            ec.import(&own[..1]),
+            Ok(()),
+            "a string alone is taken, pending the rest"
+        );
+        let (bus, mut ec) = circuit(EzoKind::Ec);
+        let own = ec.export().unwrap();
+        ec.command(&format!("Import,{}", own[0]), SHORT_WAIT).unwrap();
+        bus.fail_next(0x64, Fault::NoData);
+        assert_eq!(ec.import(&own[1..]), Ok(()));
     }
 
     #[test]
