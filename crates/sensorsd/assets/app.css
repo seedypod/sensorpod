@@ -198,6 +198,8 @@ noscript .notice { display: block; max-width: 1100px; margin: 0 auto 16px; }
 .v-warn .verdict-icon { background: var(--status-warn-bg); border-color: var(--status-warn-border); color: var(--lp-amber); }
 .v-bad .verdict-icon { background: var(--status-danger-bg); border-color: var(--status-danger-border); color: var(--lp-red); }
 .verdict .sub a { white-space: nowrap; }
+.advice { margin: 8px 0 0; padding-left: 18px; color: var(--lp-fg-2); font-size: 13px; line-height: 1.45; max-width: 70ch; }
+.advice li + li { margin-top: 3px; }
 /* A figure in the verdict's sentence, set apart so the numbers can be found at a glance. */
 .figure { padding: 1px 6px; border: 1px solid var(--lp-line-1); border-radius: 6px; background: var(--lp-ink-glance); color: var(--lp-fg-1); white-space: nowrap; font-size: .92em; }
 .figure.off { border-color: var(--status-warn-border); background: var(--status-warn-bg); }

@@ -72,6 +72,9 @@ pub(super) struct Health {
     /// How each event source is doing. It never changes `status`: the box
     /// reads the same with or without them.
     events: Vec<crate::events::SourceStatus>,
+    /// How Slack is doing, on a box set up to send there. It never changes `status`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    slack: Option<crate::notify::Status>,
 }
 
 pub(super) async fn health(State(state): State<ApiState>) -> Json<Health> {
@@ -117,6 +120,7 @@ pub(super) async fn health(State(state): State<ApiState>) -> Json<Health> {
         history,
         publishers,
         events: state.events.status(),
+        slack: state.reporter.as_ref().map(|reporter| reporter.notifier.status()),
     })
 }
 

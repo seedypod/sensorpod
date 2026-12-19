@@ -168,6 +168,7 @@ async fn current_readings_say_how_old_and_how_good_each_one_is() {
             "clock_synchronized": true,
             "boost": null,
             "top_off": null,
+            "advice": [],
             "readings": [
                 {"sensor": "ph", "unit": "pH", "value": 6.21, "ts": "2026-12-17T08:59:47Z",
                  "quality": "good", "flag": null, "age_s": 13, "status": "good", "error": null,
@@ -2991,4 +2992,124 @@ async fn a_top_off_is_named_while_it_settles_and_for_a_day_after() {
     assert_eq!(b.get("/api/readings").await.1["top_off"]["state"], "settling");
     b.done("/api/history/ec/clear").await;
     assert_eq!(b.get("/api/readings").await.1["top_off"], Value::Null);
+}
+
+#[tokio::test]
+async fn the_box_says_what_to_do_about_water_it_stands_by_and_nothing_while_a_top_off_settles() {
+    use crate::water::{Levels, TopOff, Water};
+    let mut b = the_box();
+    let water = Water::default();
+    b.state = b.state.clone().with_water(water.clone());
+    b.show(
+        &[
+            reading(Ph, 7.2, TimeDelta::seconds(10)),
+            reading(Ec, 2.5, TimeDelta::seconds(9)),
+        ],
+        &[],
+    );
+    let (_, body) = b.get("/api/readings").await;
+    let about: Vec<&str> = body["advice"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["about"].as_str().unwrap())
+        .collect();
+    assert_eq!(about, ["ec", "ph"]);
+    assert!(body["advice"][0]["text"]
+        .as_str()
+        .unwrap()
+        .starts_with("EC is above target: add plain water"));
+
+    // A reading the box doubts is not advised on; the other still is.
+    let mut doubted = reading(Ec, 2.5, TimeDelta::seconds(9));
+    doubted.quality = Quality::Suspect;
+    b.show(&[reading(Ph, 7.2, TimeDelta::seconds(10)), doubted], &[]);
+    let (_, body) = b.get("/api/readings").await;
+    assert_eq!(body["advice"].as_array().unwrap().len(), 1);
+    assert_eq!(body["advice"][0]["about"], "ph");
+
+    water.show(TopOff {
+        at: now() - TimeDelta::minutes(3),
+        settled_at: None,
+        before: Levels {
+            ec: 3.07,
+            ph: Some(7.8),
+        },
+        after: None,
+    });
+    let (_, body) = b.get("/api/readings").await;
+    assert_eq!(body["advice"].as_array().unwrap().len(), 1);
+    assert_eq!(body["advice"][0]["about"], "top_off");
+
+    // A box that isn't for hydroponics advises nothing.
+    let mut other = the_box();
+    other.state.usage = Usage::Other;
+    other.show(
+        &[
+            reading(Ph, 9.0, TimeDelta::seconds(10)),
+            reading(Ec, 5.0, TimeDelta::seconds(9)),
+        ],
+        &[],
+    );
+    assert_eq!(other.get("/api/readings").await.1["advice"], json!([]));
+}
+
+#[tokio::test]
+async fn the_summary_is_served_as_text_and_sent_only_from_a_box_with_slack() {
+    let b = the_box();
+    b.history
+        .insert(&[
+            reading(Ph, 6.1, TimeDelta::hours(3)),
+            reading(Ph, 6.2, TimeDelta::minutes(1)),
+            reading(Ec, 1.5, TimeDelta::minutes(1)),
+        ])
+        .unwrap();
+    let (status, body) = b.get("/api/summary").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["to"], "2026-12-17T09:00:00Z");
+    assert_eq!(
+        body["text"],
+        "*Water sensors* · the last 24 hours\n\
+         • *pH* 6.20 · up 0.10 over 3 h · low 6.10, high 6.20 · inside its target of 5.5 to 6.5\n\
+         • *EC* 1.50 mS/cm · steady over 1 h · low 1.50, high 1.50 · inside its target of 1 to 2 mS/cm\n\
+         Nothing to do: the water is inside its targets."
+    );
+    let (_, health) = b.get("/api/health").await;
+    assert!(health.get("slack").is_none());
+
+    let (status, body) = b.post("/api/summary/send", "").await;
+    assert_eq!((status, error(&body).0), (StatusCode::NOT_FOUND, "not_found"));
+    assert!(error(&body).1.contains("[notify.slack]"));
+}
+
+#[tokio::test]
+async fn a_box_with_slack_sends_the_summary_when_asked_and_not_twice_in_a_minute() {
+    use crate::notify::{self, Reporter};
+    let mut b = the_box();
+    // Nobody listens there: the message is queued and the answer doesn't wait for Slack.
+    let slack = toml::from_str("webhook = \"http://127.0.0.1:9/services/T0/B0/s3cret\"\ndaily = \"08:00\"\n")
+        .unwrap();
+    let (notifier, _sending) = notify::spawn(&slack).unwrap();
+    let reporter = Reporter::new(
+        notifier,
+        b.history.clone(),
+        b.state.settings.clone(),
+        crate::config::Usage::Hydroponics,
+        &[Ph, Ec],
+        b.latest.subscribe(),
+    );
+    b.state = b.state.clone().with_reporter(Some(reporter));
+
+    assert_eq!(b.done("/api/summary/send").await, json!({"sent": true}));
+    let (status, body) = b.post("/api/summary/send", "").await;
+    assert_eq!(
+        (status, error(&body).0),
+        (StatusCode::TOO_MANY_REQUESTS, "too_soon")
+    );
+
+    let (_, health) = b.get("/api/health").await;
+    assert_eq!(health["slack"]["daily"], "08:00");
+    assert!(!health.to_string().contains("s3cret"));
+    let (_, settings) = b.get("/api/settings").await;
+    assert!(!settings.to_string().contains("s3cret"));
 }

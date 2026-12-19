@@ -38,6 +38,7 @@ mod health;
 mod history;
 mod live;
 mod login;
+mod notify;
 mod page;
 mod readings;
 mod settings;
@@ -64,9 +65,10 @@ use chrono::{DateTime, Utc};
 use tokio::sync::{watch, Mutex, MutexGuard};
 
 use crate::boost::Boost;
-use crate::config::{Config, ProbeConfig};
+use crate::config::{Config, ProbeConfig, Usage};
 use crate::events::Events;
 use crate::history::History;
+use crate::notify::Reporter;
 use crate::probes::{KernelTimeSync, ProbeHandle, TimeSync};
 use crate::reading::SensorKind;
 use crate::sampler::Latest;
@@ -145,6 +147,10 @@ pub struct ApiState {
     boost: Boost,
     /// The last top-off the box noticed.
     water: Water,
+    /// What the probes sit in.
+    usage: Usage,
+    /// Slack, when the config has a webhook.
+    reporter: Option<Reporter>,
     /// What the config file holds that the page may only look at.
     file_only: Arc<serde_json::Value>,
     /// How many points each circuit held when it was last asked, so the
@@ -177,6 +183,8 @@ impl ApiState {
             boost: Boost::new(settings.interval(), config.min_interval_s()),
             settings,
             water: Water::default(),
+            usage: config.usage,
+            reporter: None,
             file_only: Arc::new(settings::file_only(config)),
             cal_points: Arc::default(),
             live: Arc::default(),
@@ -212,6 +220,12 @@ impl ApiState {
     /// Report the top-offs the daemon's watch finds.
     pub fn with_water(mut self, water: Water) -> Self {
         self.water = water;
+        self
+    }
+
+    /// Send what is asked for to Slack, through the daemon's reporter.
+    pub fn with_reporter(mut self, reporter: Option<Reporter>) -> Self {
+        self.reporter = reporter;
         self
     }
 
@@ -335,6 +349,8 @@ pub fn router(state: ApiState) -> Router {
         )
         .route("/events", get(events::events))
         .route("/boost", get(boost::show).post(boost::ask))
+        .route("/summary", get(notify::summary))
+        .route("/summary/send", post(notify::send))
         .route("/settings", get(settings::show).put(settings::change))
         .route("/health", get(health::health))
         .route("/login-summary", get(login::summary))
@@ -356,7 +372,7 @@ pub fn router(state: ApiState) -> Router {
 
 async fn no_such_endpoint() -> ApiError {
     ApiError::not_found(
-        "no such endpoint; the API is under /api/: readings, history, calibration, backup, events, boost, settings, health, update",
+        "no such endpoint; the API is under /api/: readings, history, calibration, backup, events, boost, summary, settings, health, update",
     )
 }
 
