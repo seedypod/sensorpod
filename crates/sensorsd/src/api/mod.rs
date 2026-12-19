@@ -68,7 +68,7 @@ use crate::boost::Boost;
 use crate::config::{Config, ProbeConfig, Usage};
 use crate::events::Events;
 use crate::history::History;
-use crate::notify::Reporter;
+use crate::notify::Notify;
 use crate::probes::{KernelTimeSync, ProbeHandle, TimeSync};
 use crate::reading::SensorKind;
 use crate::sampler::Latest;
@@ -149,8 +149,8 @@ pub struct ApiState {
     water: Water,
     /// What the probes sit in.
     usage: Usage,
-    /// Slack, when the config has a webhook.
-    reporter: Option<Reporter>,
+    /// The webhook messages go to, if any.
+    notify: Notify,
     /// What the config file holds that the page may only look at.
     file_only: Arc<serde_json::Value>,
     /// How many points each circuit held when it was last asked, so the
@@ -184,7 +184,7 @@ impl ApiState {
             settings,
             water: Water::default(),
             usage: config.usage,
-            reporter: None,
+            notify: Notify::detached(config),
             file_only: Arc::new(settings::file_only(config)),
             cal_points: Arc::default(),
             live: Arc::default(),
@@ -223,9 +223,9 @@ impl ApiState {
         self
     }
 
-    /// Send what is asked for to Slack, through the daemon's reporter.
-    pub fn with_reporter(mut self, reporter: Option<Reporter>) -> Self {
-        self.reporter = reporter;
+    /// Send through the webhook the daemon keeps.
+    pub fn with_notify(mut self, notify: Notify) -> Self {
+        self.notify = notify;
         self
     }
 
@@ -349,6 +349,8 @@ pub fn router(state: ApiState) -> Router {
         )
         .route("/events", get(events::events))
         .route("/boost", get(boost::show).post(boost::ask))
+        .route("/notify", get(notify::show).put(notify::change))
+        .route("/notify/test", post(notify::test))
         .route("/summary", get(notify::summary))
         .route("/summary/send", post(notify::send))
         .route("/settings", get(settings::show).put(settings::change))
@@ -372,7 +374,7 @@ pub fn router(state: ApiState) -> Router {
 
 async fn no_such_endpoint() -> ApiError {
     ApiError::not_found(
-        "no such endpoint; the API is under /api/: readings, history, calibration, backup, events, boost, summary, settings, health, update",
+        "no such endpoint; the API is under /api/: readings, history, calibration, backup, events, boost, notify, summary, settings, health, update",
     )
 }
 

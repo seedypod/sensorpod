@@ -30,7 +30,8 @@ that endpoint. It sends no `POST`.
 There is no authentication. Anyone who can reach the box on the LAN can read
 it, calibrate it, change the three settings its page offers (its name,
 reading interval and target ranges), have it read faster for up to an hour
-([Reading faster](#reading-faster)), take a backup of both and put one
+([Reading faster](#reading-faster)), say where its messages go or turn
+them off ([Notifications](#notifications)), take a backup of both and put one
 back ([Backup](#backup)), and have it install the official build
 for its configured update channel ([Update](#update)); nothing else can be
 installed that way. Don't expose the port beyond the LAN.
@@ -111,8 +112,11 @@ daemon starts.
 | `GET` | `/api/events` | When the light was on and the pump ran, pulled from the configured event sources |
 | `GET` | `/api/boost` | Whether the box is reading faster than its interval, why and until when |
 | `POST` | `/api/boost` | Read every 10 seconds for a while |
-| `GET` | `/api/summary` | The last 24 hours in words, as the daily Slack message has them |
-| `POST` | `/api/summary/send` | Send that summary to Slack now |
+| `GET` | `/api/notify` | Where the box's messages go and how delivery is doing; never the webhook's address |
+| `PUT` | `/api/notify` | Choose Slack, Discord, a custom webhook, or none |
+| `POST` | `/api/notify/test` | Send one message now and report the webhook's answer |
+| `GET` | `/api/summary` | The last 24 hours in words, as the daily message has them |
+| `POST` | `/api/summary/send` | Send that summary to the webhook now |
 | `GET` | `/api/settings` | The name, reading interval and targets in effect, and what only the config file decides |
 | `PUT` | `/api/settings` | Change the name, reading interval or targets |
 | `GET` | `/api/health` | Version, uptime, probes, history, publishers, event sources |
@@ -816,17 +820,72 @@ already).
 seedypod sends this when the pump starts and stops
 ([Connecting to seedypod](seedypod.md)).
 
+## Notifications
+
+One webhook takes the box's messages: a top-off noticed, a top-off settled
+with what to do, and the daily summary
+([ADR 0016](adr/0016-advice-and-slack.md)). The address is a secret, so it
+can be set here and is never given back.
+
+### `GET /api/notify`
+
+```json
+{"kind": "slack", "host": "hooks.slack.com", "daily": "08:00", "from_page": true, "file": false,
+ "state": "ok", "last_success": "2026-12-19T16:00:01Z", "last_error": null}
+```
+
+| Field | |
+|---|---|
+| `kind` | `slack`, `discord` or `custom`; `null` when nothing is sent |
+| `host` | The host the webhook's address names, and nothing else of it |
+| `daily` | The time of the daily summary by the box's clock, `HH:MM`, or `null` |
+| `from_page` | Whether this was chosen here; `false` when it is `[notify]` in the config file |
+| `file` | Whether the config file has a webhook to go back to |
+| `state` | `off`; or `idle` until the first message, then `ok` or `failing` |
+| `last_success`, `last_error` | When a message was last taken, and why the last one wasn't, such as `it answered 404 no_service` |
+
+### `PUT /api/notify`
+
+```json
+{"kind": "discord", "url": "https://discord.com/api/webhooks/…", "daily": "08:00"}
+```
+
+Answers as the `GET` does, and applies at once.
+
+| Field | |
+|---|---|
+| `kind` | `slack`, `discord`, `custom`, `off`, or `file` to go back to the config file's |
+| `url` | The webhook's address: `https://`, and for `custom` `http://` too. Left out, the address already set for this kind is kept |
+| `daily` | `HH:MM`, 24-hour; left out or `null` for no daily summary |
+
+What each kind is sent: `slack` gets `{"text": …}` in Slack's markup;
+`discord` gets `{"content": …}` in Discord's, 2000 characters at most;
+`custom` gets `{"source": <the box's name>, "event": …, "text": …, "sent":
+<RFC 3339>}` with plain text, where `event` is `top_off_detected`,
+`top_off_settled`, `summary` or `test`.
+
+Errors: `400 bad_request` (a body that isn't this; it is never quoted
+back), `422 invalid_settings` with `fields` naming `kind`, `url` or
+`daily`.
+
+### `POST /api/notify/test`
+
+Sends one message and waits for the webhook's answer: `{"sent": true}`.
+
+Errors: `404 not_found` (no webhook), `429 too_soon` (one was sent less
+than 5 seconds ago), `502 not_delivered` with the webhook's answer or why
+there was none, never its address.
+
 ## Summary
 
 ### `GET /api/summary`
 
-The 24 hours up to now in words, as the daily Slack message has them
-([ADR 0016](adr/0016-advice-and-slack.md)). Any box answers this, with or
-without Slack.
+The 24 hours up to now in words, as the daily message has them. Any box
+answers this, with or without a webhook.
 
 ```json
 {"to": "2026-12-18T16:00:00Z",
- "text": "*Lettuce tank* · the last 24 hours\n• *pH* 7.20 · down 0.60 · low 7.20, high 7.80 · above its target of 5.5 to 6.5\n• *EC* 2.50 mS/cm · down 0.57 · low 2.50, high 3.07 · above its target of 1 to 2 mS/cm\n• 1 top-off at <!date^1797559200^{time}|02:00 UTC>\n*What to do*\n• EC is above target: …"}
+ "text": "Lettuce tank · the last 24 hours\n• pH 7.20 · down 0.60 · low 7.20, high 7.80 · above its target of 5.5 to 6.5\n• EC 2.50 mS/cm · down 0.57 · low 2.50, high 3.07 · above its target of 1 to 2 mS/cm\n• 1 top-off at 02:00 UTC\nWhat to do\n• EC is above target: …"}
 ```
 
 Per configured probe: the newest reading the box stands by, its change
@@ -834,17 +893,18 @@ against the mean of the first hour of the span ("steady" under 0.05 pH,
 0.025 mS/cm, 0.5 °C; "over 3 h" when the readings cover less than the
 day), the lowest and highest, and where the newest sits against its
 target. Then the top-offs, and on a hydroponic box the `advice`. The text
-is Slack's markup; `<!date^…>` is a time Slack shows in the reader's zone.
+here is plain; what is sent carries the webhook's own markup for bold and
+for times in the reader's zone.
 
 Errors: `500 history_failed`.
 
 ### `POST /api/summary/send`
 
-Sends the summary to Slack now and answers `{"sent": true}` once it is
-queued; whether Slack took it is under `slack` in [health](#health).
+Sends the summary to the webhook now and answers `{"sent": true}` once it
+is queued; whether it was taken is in [`GET /api/notify`](#notifications).
 
-Errors: `404 not_found` (the config has no `[notify.slack]`),
-`429 too_soon` (one was sent less than a minute ago).
+Errors: `404 not_found` (no webhook), `429 too_soon` (one was sent less
+than a minute ago).
 
 ## Settings
 
@@ -870,7 +930,7 @@ of the daemon's own and applies at once; see
   },
   "restart_pending": false,
   "file_only": {
-    "path": "/etc/sensorsd/config.toml", "listen": "0.0.0.0:80", "usage": "hydroponics", "slack": null,
+    "path": "/etc/sensorsd/config.toml", "listen": "0.0.0.0:80", "usage": "hydroponics",
     "probes": [{"sensor": "ph", "address": 99}, {"sensor": "ec", "address": 100}],
     "history": {"retention_days": 365},
     "publishers": [{"name": "seedypod", "kind": "seedypod", "url": "http://seedypod.local:3000"}],
@@ -955,7 +1015,8 @@ Always `200` while the daemon answers.
               "last_id": 8, "size_bytes": 24576},
   "publishers": [],
   "events": [],
-  "slack": {"state": "ok", "last_success": "2026-12-18T16:00:01Z", "last_error": null, "daily": "08:00"}
+  "notify": {"kind": null, "host": null, "daily": null, "from_page": false, "file": false,
+             "state": "off", "last_success": null, "last_error": null}
 }
 ```
 
@@ -969,7 +1030,7 @@ Always `200` while the daemon answers.
 | `history` | Row count, oldest and newest timestamps, the highest reading id ever given, and the database file's size. `{"error": …}` if it can't be read |
 | `publishers` | One entry per configured publisher, below |
 | `events` | One entry per configured event source: `name`; `state` (`idle` until a chart first asks, then `ok` or `failing`); `last_success`; `last_error`, such as `it answered 503` or `it refused the token (401); check the token`. Never the token or the url. Event sources don't change `status` |
-| `slack` | Only on a box with `[notify.slack]`: `state` (`idle` until the first message, then `ok` or `failing`), `last_success`, `last_error` such as `it answered 404 no_service`, and `daily`, the time of the daily summary or `null`. Never the webhook. Slack doesn't change `status` |
+| `notify` | Where the box's messages go and how delivery is doing, as [`GET /api/notify`](#notifications) answers. Never the webhook's address. It doesn't change `status` |
 
 A publisher entry:
 
@@ -1139,7 +1200,7 @@ curl -X POST -H 'Content-Type: application/json' http://sensors.local/api/update
 
 The page is static files built into the binary: `index.html`, a stylesheet,
 one script per view (`app.js` for the shell and Readings, `calibrate.js`,
-`settings.js`, `update.js`, `backup.js`, `api.js`, with what they share in `util.js`), the charts
+`settings.js`, `notify.js`, `update.js`, `backup.js`, `api.js`, with what they share in `util.js`), the charts
 (`chart.js` lays a chart out, `chart-gl.js` and `chart-svg.js` draw it),
 `logo.png`, `splash.png`, three font files and three.js, which draws the charts.
 `logo.png` is the page's whole logo slot: the mark beside the wordmark (the

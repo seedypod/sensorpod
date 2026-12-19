@@ -86,12 +86,15 @@ address = 100
 # token = "…"
 # kinds = ["light", "pump"]            # leave out for every kind the source has
 
-# Slack: a message when a top-off is noticed and when it has settled, with what to
-# do about the water, and a summary of the last 24 hours each day
-# (docs/adr/0016-advice-and-slack.md). The webhook is a secret: whoever has it can
-# post to the channel.
-# [notify.slack]
-# webhook = "https://hooks.slack.com/services/T000/B000/XXXX"
+# Notifications: a message when a top-off is noticed and when it has settled, with
+# what to do about the water, and a summary of the last 24 hours each day
+# (docs/adr/0016-advice-and-slack.md). They go to one webhook: Slack's, Discord's, or
+# any address that takes JSON ("custom"). Easier from the page: Settings,
+# Notifications, which takes the place of this block. The address is a secret:
+# whoever has it can post to the channel.
+# [notify]
+# kind = "slack"                       # "slack", "discord" or "custom"
+# url = "https://hooks.slack.com/services/T000/B000/XXXX"
 # daily = "08:00"                      # by the box's clock; leave out for no summary
 
 # The ST7789 display on SPI.

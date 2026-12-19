@@ -46,6 +46,7 @@ static ASSETS: &[Asset] = &[
     asset!("calibrate.js", "text/javascript; charset=utf-8"),
     asset!("settings.js", "text/javascript; charset=utf-8"),
     asset!("backup.js", "text/javascript; charset=utf-8"),
+    asset!("notify.js", "text/javascript; charset=utf-8"),
     asset!("update.js", "text/javascript; charset=utf-8"),
     asset!("api.js", "text/javascript; charset=utf-8"),
     asset!("logo.png", "image/png"),

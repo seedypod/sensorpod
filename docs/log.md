@@ -1,5 +1,9 @@
 # Docs update log
 
+## 2026-12-19
+
+- **Update**: [ADR 0016](adr/0016-advice-and-slack.md) amended: the box's messages go to a Slack, Discord or custom webhook chosen on the page's Settings, kept in `notify.toml` and never given back, after setting the Slack webhook took an SSH session and sudo. [Local API](api.md): `GET` and `PUT /api/notify`, `POST /api/notify/test`, `notify` in `/api/health` in place of `slack`, and `/api/summary` as plain text. [Configuration](configuration.md): `[notify]` with `kind`, `url` and `daily` in place of `[notify.slack]`. [Using the page](using-the-page.md) and [How it works](how-it-works.md): Notifications.
+
 ## 2026-12-18
 
 - **Update**: [Using the page](using-the-page.md): Live, a button beside the time ranges, in place of the Read faster link ([ADR 0014](adr/0014-reading-faster-for-a-while.md) amended); every number in the verdict and the advice as a chip; a pH chip's edge coloured for acid, neutral or base; the trend's arrow coloured by whether the reading is heading back to its target. [Third-party material](third-party.md): the icons are Lucide's.

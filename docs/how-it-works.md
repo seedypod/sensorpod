@@ -120,14 +120,16 @@ the box does everything else just the same.
 Anything that would rather ask than be told can use the
 [Local API](api.md) on the LAN instead.
 
-## Slack
+## Notifications
 
-With a webhook in the config, the box posts to a Slack channel: when it
-notices a top-off, when the top-off has settled with what to do about the
-water, and once a day a summary of the last 24 hours
-([ADR 0016](adr/0016-advice-and-slack.md)). It is the one thing the box
-sends beyond the LAN, and only when set up. A message Slack doesn't take
-is dropped after three tries; reading goes on regardless.
+Given a webhook, the box sends word to a Slack channel, a Discord channel
+or any address that takes JSON: when it notices a top-off, when the
+top-off has settled with what to do about the water, and once a day a
+summary of the last 24 hours
+([ADR 0016](adr/0016-advice-and-slack.md)). The webhook is chosen on the
+page's Settings and kept beside the history. It is the one thing the box
+sends beyond the LAN, and only when set up. A message that isn't taken is
+dropped after three tries; reading goes on regardless.
 
 ## Events from other systems
 
@@ -162,7 +164,7 @@ update interrupts reading for a few seconds.
 | Calibration | Kept. It is on the circuits, which hold it without power |
 | History | Kept, except possibly the last few seconds of readings. The database is never left half-written |
 | The calibration log | Kept; each entry is written through to the card before the step is reported done |
-| Settings changed from the page | Kept, in `settings.toml` beside the history |
+| Settings changed from the page | Kept, in `settings.toml` beside the history; the webhook for notifications in `notify.toml` there |
 | What publishers still owe | Kept: each publisher's place is in the database, and it catches up after the restart |
 | The clock | Lost until the network gives the time again. Readings taken before then are flagged `clock_unset` |
 | The watcher, an open wizard | Gone. Points already saved are on the circuit; open the wizard again and go straight to the next point |

@@ -59,6 +59,34 @@ conductivity with their trend.
    box. `POST /api/summary/send` sends it to Slack now, at most once a
    minute: the API has no login, and the channel is someone's.
 
+**Amended 2026-12-19: Slack, Discord or a custom webhook, chosen from the
+page.** The same day the Slack webhook shipped, setting it meant an SSH
+session and sudo for one line of config, and the owner asked for Discord
+and an address of their own as well.
+
+- **One outlet, three kinds.** `slack` posts `{"text"}` with Slack's bold
+  and date markup; `discord` posts `{"content"}` with Discord's (`**bold**`,
+  `<t:…:t>`), cut to its 2000 characters; `custom` posts
+  `{"source", "event", "text", "sent"}` to any address, with plain text and
+  `event` one of `top_off_detected`, `top_off_settled`, `summary`, `test`.
+  The messages are composed once and marked up for where they go.
+- **Set from the page.** Settings has a Notifications card: the kind, the
+  address, the daily time, Save, and Send a test, which posts one message
+  and reports the webhook's answer. `GET` and `PUT /api/notify` and
+  `POST /api/notify/test` are behind it. A change applies at once.
+- **Still a secret, now with a way in.** Decision 3 kept the address out of
+  the page altogether. It may now be *given* from the page and is never
+  given *back*: replies carry the kind and the host it names, nothing more.
+  It is kept in `notify.toml` beside the history, readable by the daemon
+  alone, and is in no backup. This widens what someone on the LAN can do:
+  they can point the box's messages at an address of their own, or turn
+  them off. They could already read everything those messages say.
+- **The config file** takes `[notify]` with `kind`, `url` and `daily`
+  (`[notify.slack]` is gone; it had been out for hours). The page's choice
+  takes its place, `off` included, until the page lets go of it.
+- `GET /api/summary` now gives plain text. `/api/health` reports `notify`
+  where it had `slack`, on every box.
+
 ## Consequences
 
 - This is the first thing the box sends beyond the LAN, and only when the

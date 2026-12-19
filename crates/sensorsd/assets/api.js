@@ -19,7 +19,8 @@ const ENDPOINTS = [
   { key: "events", path: (s, last) => "/api/events?last=" + last, says: "When the light was on and the pump ran", span: true,
     note: "Pulled from the event sources in the box's config; empty without any. The API also takes from, to and kinds." },
   { key: "boost", path: () => "/api/boost", says: "Whether the box is reading faster than its interval, and why" },
-  { key: "summary", path: () => "/api/summary", says: "The last 24 hours in words, as the daily Slack message has them" },
+  { key: "summary", path: () => "/api/summary", says: "The last 24 hours in words, as the daily message has them" },
+  { key: "notify", path: () => "/api/notify", says: "Where the box's messages go and how delivery is doing; never the webhook's address" },
   { key: "health", path: () => "/api/health", says: "Version, uptime, probes, history, publishers" },
 ];
 const view = { key: "readings", paused: false, asked: 0, at: 0, asking: false, text: "", shown: null, result: null };
