@@ -102,6 +102,7 @@ daemon starts.
 | `GET` | `/api/calibration` | Calibration state of every calibrated probe |
 | `GET` | `/api/calibration/{sensor}` | One probe's calibration state |
 | `POST` | `/api/calibration/{sensor}/{point}` | Store a calibration point, or clear the calibration |
+| `POST` | `/api/calibration/{sensor}/done` | Say the calibration session is over, so readings are trusted again |
 | `GET` | `/api/calibration/{sensor}/snapshots` | The calibrations the box has kept for this probe, newest first |
 | `POST` | `/api/calibration/{sensor}/snapshots/{id}/restore` | Put a kept calibration back on the circuit |
 | `GET` | `/api/backup` | The settings changed from the page and each circuit's calibration, as one document |
@@ -191,7 +192,7 @@ Status is decided here, on the box, and the page shows it as it is
 
 | Field | |
 |---|---|
-| `flag` | Why the reading is `suspect`, the first that holds: `calibration` (a person read or calibrated this probe on its own within the last five minutes, so it is probably in a buffer or on the bench), `out_of_range`, `uncompensated` (an RTD is configured and this read went without its temperature), `clock_unset`. `null` for a good reading, and for a suspect one stored before the box kept reasons |
+| `flag` | Why the reading is `suspect`, the first that holds: `calibration` (a person is reading or calibrating this probe on its own, in a session that [`done`](#post-apicalibrationsensordone) ends or that lapses two minutes after the last live read or step, so it is probably in a buffer or on the bench), `out_of_range`, `uncompensated` (an RTD is configured and this read went without its temperature), `clock_unset`. `null` for a good reading, and for a suspect one stored before the box kept reasons |
 | `calibrated` | Whether the circuit holds at least one calibration point: `true` for a partial calibration too. From the circuit's own count, asked at start, every ten minutes and after each calibration step; `null` until first asked and for `water_temp` |
 | `target` | The range the reading should sit in, from `[targets]` in the [configuration](configuration.md) |
 | `position` | `below`, `within` or `above` the target; `null` with no value |
@@ -451,6 +452,24 @@ JSON), `404` (no such sensor or point), `409 busy`, `409 out_of_order`,
 `500 history_failed` (EC `dry` and `clear` only), `502`/`503
 probe_unavailable`, `unconfirmed`.
 
+### `POST /api/calibration/{sensor}/done`
+
+Says the person is done with this probe and it is back in the water. The
+box ends its watch of the probe, if one is running, and stops flagging the
+probe's readings `calibration`: the next round's reading is trusted. No body.
+
+```json
+{ "sensor": "ph", "watching": true }
+```
+
+`watching` is whether a watch of this probe was running and was ended. It
+is harmless with no session open, and a later live read or calibration
+step opens a new one. The wizard sends it when the last point is saved and
+on Cancel, "Finish later" and Done; a session nobody ends lapses two
+minutes after the box's last look at the probe. `404 not_found` for a
+sensor the box doesn't have, `409 busy` while a calibration step holds the
+bus.
+
 ### Snapshots
 
 The box keeps each circuit's calibration as it changes
@@ -635,7 +654,8 @@ first string, as before an EC `dry`; after the import a `restore` entry,
 then the document's `record` with its own times. So `last_calibrated` and
 `age_days` are the backup's, not today's, and a document with no `record`
 leaves them `null`. The readings of a restored probe are `suspect` with
-`flag: "calibration"` for five minutes, as after a calibration step.
+`flag: "calibration"` for two minutes, as after a calibration step
+nobody said was done.
 
 ```json
 {"parts": [

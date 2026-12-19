@@ -42,8 +42,8 @@ probe was read). The request itself never touches the bus.
 - **It stops five seconds after the last request.** A closed tab or a
   sleeping phone costs nothing.
 - **Samples are never stored or published.** A live read already marks the
-  probe as handled, so the rounds stored meanwhile and for five minutes
-  after are `suspect` with `flag: "calibration"` (ADR 0007). That is where
+  probe as handled, so the rounds stored meanwhile (and, as first built,
+  for five minutes after; see the amendment below) are `suspect` with `flag: "calibration"` (ADR 0007). That is where
   "taken during calibration" is recorded.
 - **It is a `POST`**, although it reads. Watching has an effect (readings
   are marked as doubted and kept from seedypod), and a `GET` could be sent
@@ -85,6 +85,27 @@ force, point by point (`record`), and when each earlier one was begun
 (`earlier`).
 
 `POST /api/readings/{sensor}/read` stays for callers that want one reading.
+
+**Amended 2026-12-18: the doubt lasts for the session, not for five minutes
+after it.** Readings were `suspect` for a flat five minutes after the last
+live read or calibration step. On the first real calibration that kept the
+box saying "taken while calibrating" well after the probes were back in the
+tank, and an abandoned wizard and a finished one looked the same. Now a
+reading is flagged `calibration` only while a session is open:
+
+- A session opens with the first live read or calibration step of a probe.
+- It closes when the page says so: `POST /api/calibration/{sensor}/done`,
+  which the wizard sends when the last point is saved and on Cancel,
+  "Finish later" and Done. That ends the watch of the probe too, and the
+  next round's reading is trusted.
+- If the page never says so (it was closed, the phone slept), the session
+  closes two minutes after the box's last look at the probe
+  (`HANDLED_FOR`, was five minutes).
+
+What this gives up: the five minutes covered rinsing the probe and putting
+it back. A probe still in its last buffer when the session closes is read
+as trusted, and that reading goes to seedypod. The wizard's last screen says
+to put the probe back now.
 
 ## Consequences
 

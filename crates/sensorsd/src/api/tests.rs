@@ -2832,3 +2832,36 @@ async fn a_snapshot_is_restored_only_to_its_own_sensor_and_a_failure_says_what_t
     // As with any restore that didn't finish, the box stops vouching for the old points.
     assert_eq!(b.recorded().last().unwrap(), &(Ec, "reset".to_owned()));
 }
+
+#[tokio::test]
+async fn saying_a_calibration_is_done_ends_the_watch_and_the_doubt() {
+    let b = the_box();
+    let quality = |round: Vec<Result<Reading, crate::probes::ProbeError>>| -> Vec<Quality> {
+        round.into_iter().map(|r| r.unwrap().quality).collect()
+    };
+    watched(&b, "ph", 2).await;
+    assert_eq!(
+        quality(b.state.probes.read_all().await),
+        [Quality::Suspect, Quality::Good]
+    );
+
+    let body = b.done("/api/calibration/ph/done").await;
+    assert_eq!(body, json!({"sensor": "ph", "watching": true}));
+    assert!(!b.state.live.lock().unwrap().is_watching());
+    assert_eq!(
+        quality(b.state.probes.read_all().await),
+        [Quality::Good, Quality::Good]
+    );
+
+    // Said twice, or with no session open, it changes nothing and isn't an error.
+    let body = b.done("/api/calibration/ph/done").await;
+    assert_eq!(body["watching"], false);
+    // A point saved without the page saying so is doubted until the box gives up waiting.
+    b.done("/api/calibration/ph/mid").await;
+    assert_eq!(
+        quality(b.state.probes.read_all().await),
+        [Quality::Suspect, Quality::Good]
+    );
+    let (status, body) = b.post("/api/calibration/orp/done", "").await;
+    assert_eq!((status, error(&body).0), (StatusCode::NOT_FOUND, "not_found"));
+}

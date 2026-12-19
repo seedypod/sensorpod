@@ -78,7 +78,7 @@ reading ([ADR 0007](adr/0007-what-the-page-is-told.md)).
 
 | Reason shown | Why |
 |---|---|
-| it was taken while the probe was being calibrated or handled | Someone watched or calibrated this probe in the last five minutes, so it is probably in a buffer or in the air |
+| it was taken while the probe was being calibrated or handled | Someone is watching or calibrating this probe, so it is probably in a buffer or in the air. It ends when the wizard is finished or cancelled, or two minutes after it was last open |
 | the value is outside what the probe can measure | The circuit returned a value beyond the probe's range |
 | it was read without the water temperature | A temperature probe is configured and this read went without its value |
 | the box's clock wasn't set yet | The box had not had the time from the network since it started, so the reading's time may be wrong |
@@ -198,8 +198,11 @@ Things that can happen on the way:
 | EC | 12,880 µS/cm (low) | Stored, but **readings don't change yet** |
 | EC | 80,000 µS/cm (high) | Low and high take effect together |
 
-Readings taken while a wizard is open, and for five minutes after, are
-marked as doubted. Put the probes back in the tank when you finish.
+Readings taken while a wizard is open are marked as doubted. That ends
+when the last point is saved, when you cancel or finish later, or two
+minutes after the page last looked at the probe if it was simply closed.
+Put the probe back in the tank as soon as you finish: from then on its
+readings count.
 
 ### The response figures
 

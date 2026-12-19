@@ -242,7 +242,7 @@ function earlierStates(s, plan) {
         const count = kept.points + (kept.points === 1 ? " point" : " points") + " on the circuit";
         const restore = el("button", { type: "button", class: "btn quiet", text: "Restore…", disabled: !!wiz, "aria-label": "Restore the calibration of " + moment(kept.at),
           onclick: () => ask(restore, "Restore the " + midSentence(plan.name) + "'s calibration of " + moment(kept.at) + "?",
-            "The calibration on the circuit is replaced by the one it held then: " + count + (points ? " (" + points + ")" : "") + ". What it holds now is kept here first. Readings are marked as doubted for the next five minutes.",
+            "The calibration on the circuit is replaced by the one it held then: " + count + (points ? " (" + points + ")" : "") + ". What it holds now is kept here first. Readings are marked as doubted for the next two minutes.",
             "Restore it", async () => (await post("/api/calibration/" + s.sensor + "/snapshots/" + kept.id + "/restore", null, 90)).warnings,
             "Restoring. This takes up to half a minute; leave the page open.") });
         return el("div", { class: "state" },
@@ -317,12 +317,17 @@ function hush() {
 }
 phoneWide.addEventListener("change", hush);
 
+// The session is over: the box stops doubting this probe's readings for being handled. If the
+// word never arrives, the box ends the session itself two minutes after its last look at the probe.
+const endSession = (sensor) => post("/api/calibration/" + sensor + "/done").catch(() => {});
+
 function closeWizard() {
   if (!wiz || wiz.busy) return;
   turn++;
   const { sensor, lock } = wiz;
   if (lock) lock.release();
   wiz = null;
+  endSession(sensor).then(() => emit("recalibrated"));
   root().hidden = true;
   $("cal-layout").classList.remove("open");
   hush();
@@ -461,7 +466,7 @@ function show(screen, detail) {
     title = "Finished";
     body.append(el("p", { class: "wiz-done" }, icon("check"), el("span", { text: "Saved: " + wiz.saved.join(", ") + "." })));
     body.append(para(plan.done));
-    body.append(para("Readings taken in the last few minutes, and for five more, are marked as doubted and left out of the charts' figures.", "hint gap"));
+    body.append(para("Readings taken during this calibration are marked as doubted and left out of the charts' figures. From here on they count again, so put the probe back now.", "hint gap"));
     go.textContent = "Done";
     wiz.go = closeWizard;
   }
@@ -568,6 +573,8 @@ async function save(sure, moving) {
     mine.busy = false;
     if (wiz !== mine || turn !== now) return;
     mine.saved.push(step.label);
+    // The last point ends the session, whatever happens to this page next.
+    if (!mine.plan.steps[mine.at + 1]) endSession(sensor);
     show("saved", { read: result.recorded.reading, warnings: result.warnings });
   } catch (e) {
     mine.busy = false;

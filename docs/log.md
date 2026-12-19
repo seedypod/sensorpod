@@ -2,6 +2,7 @@
 
 ## 2026-12-18
 
+- **Update**: [ADR 0008](adr/0008-watching-a-probe.md) amended, with a note in [ADR 0007](adr/0007-what-the-page-is-told.md): readings are flagged `calibration` only while a session is open; `POST /api/calibration/{sensor}/done` closes it and an abandoned one lapses after two minutes, in place of a flat five minutes of doubt. [Local API](api.md) and [Using the page](using-the-page.md) say so.
 - **Creation**: [Using the page](using-the-page.md): a tour of the four views for the person looking after a tank, what each verdict, chip, nudge and warning means and what to do, the wizard step by step, and a first calibration. [How it works](how-it-works.md): the box from probe to chart, and what survives a power cut. [Connecting to seedypod](seedypod.md): the steps on the tower and the box, what to expect, troubleshooting.
 - **Update**: [Local API](api.md) no longer says nothing has run on hardware, and its Backup section records that the export has been read from the real circuits while the import hasn't. [Configuration](configuration.md): the seedypod token comes from the tower's Sensors page. [Index](index.md) lists the three guides.
 - **Update**: [Local API](api.md): `POST /api/history/{sensor}/clear` and `POST /api/history/clear` delete stored readings, for the ones taken before a calibration; the Calibration view's Stored readings card asks first.

@@ -45,7 +45,7 @@ pub enum Quality {
 #[serde(rename_all = "snake_case")]
 pub enum Flag {
     /// Taken while a person had the probe out for a live read or a
-    /// calibration, or just after (`probes::HANDLED_FOR`).
+    /// calibration, until the session ends (`probes::HANDLED_FOR` at the latest).
     Calibration,
     /// The value is outside what the probe can measure.
     OutOfRange,

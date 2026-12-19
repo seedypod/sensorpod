@@ -299,6 +299,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/history/{sensor}/clear", post(history::clear))
         .route("/calibration", get(calibration::all))
         .route("/calibration/{sensor}", get(calibration::one))
+        .route("/calibration/{sensor}/done", post(live::done))
         .route("/calibration/{sensor}/{point}", post(calibration::calibrate))
         .route("/calibration/{sensor}/snapshots", get(snapshots::list))
         .route(
