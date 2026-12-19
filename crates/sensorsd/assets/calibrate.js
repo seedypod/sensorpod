@@ -91,7 +91,7 @@ function offResponse(slope) {
 function nudge(s) {
   if (s.error) return ["bad", "The box can't ask the circuit right now: " + s.error];
   if (s.points === 0) return ["act", "Not calibrated. Don't rely on these readings until it is."];
-  if (s.slope && s.slope.health === "check") return ["act", offResponse(s.slope)];
+  if (s.slope && s.slope.health === "check") return ["info", offResponse(s.slope)];
   if (s.sensor === "ph" && s.points < s.max_points) return ["", PLANS.ph.partial(s.points)];
   if (s.sensor === "ec" && s.points < s.max_points) return ["", "Calibrated with a single solution: accurate near it, less so across the whole range."];
   if (s.last_calibrated == null) return ["", "Calibrated, but this box has no record of when. Calibrating again will start one."];
@@ -137,7 +137,7 @@ function showCalibration(data) {
       facts.map((text) => el("p", { class: "hint fact", text })),
       s.earlier.length ? el("p", { class: "hint fact", text: "Earlier calibrations: " + [...new Set(s.earlier.map(date))].join(", ") + "." }) : null,
       earlierStates(s, plan),
-      el("p", { class: "nudge " + tone }, el("span", { class: "dot" }), el("span", { text: words }))));
+      el("p", { class: "nudge " + tone }, tone === "info" ? icon("info") : el("span", { class: "dot" }), el("span", { text: words }))));
   }
   // What was read before a calibration is on the old scale, and can be dropped here.
   if (data.sensors.length) {

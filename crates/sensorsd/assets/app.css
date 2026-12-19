@@ -28,6 +28,7 @@
      differs from core's it is noted; the status tints and --lp-fg-3 were chosen for this
      page so labels reach 4.5:1 on cards. Never put --lp-fg-3 text on --lp-ink-2. */
   --lp-ink-0: #11100c;
+  --lp-blue: #8ab8ff;
   --lp-ink-1: #17150f;
   --lp-ink-2: #25221a;
   --lp-ink-hover: #1f1d16;
@@ -65,6 +66,7 @@
 @media (prefers-color-scheme: light) {
   :root {
     --lp-ink-0: #f5f1e8;
+    --lp-blue: #1f5fb8;
     --lp-ink-1: #fdfaf3;
     --lp-ink-2: #ebe5d8;
     --lp-ink-hover: #f0ebdf;
@@ -142,7 +144,8 @@ a.glance { text-decoration: none; color: inherit; }
 .glance-verdict { display: flex; align-items: center; gap: 8px; font: 500 12px var(--font-sans); }
 .glance-verdict svg { width: 14px; height: 14px; flex: none; }
 .glance-row { display: flex; align-items: center; gap: 6px; color: var(--lp-fg-2); }
-.glance-row span:first-child { flex: 1; }
+.glance-row span:first-child { flex: 1; display: flex; align-items: center; gap: 7px; }
+.glance-row span:first-child svg { color: var(--lp-fg-2); }
 .glance-row span:nth-child(2) { color: var(--lp-fg-1); }
 .glance-row.old span:nth-child(2) { color: var(--lp-fg-3); }
 .glance-row svg { width: 12px; height: 12px; flex: none; color: var(--lp-fg-1); }
@@ -330,6 +333,9 @@ select, .field input {
 .nudge.act { color: var(--lp-fg-1); }
 .nudge.act .dot { background: var(--lp-amber); }
 .nudge.bad .dot { background: var(--lp-red); }
+/* An explanation: what a figure means and what to try, not an alarm. */
+.nudge.info { color: var(--lp-fg-1); align-items: flex-start; }
+.nudge.info svg { width: 16px; height: 16px; flex: none; margin-top: 1px; color: var(--lp-blue); }
 .row { display: flex; flex-wrap: wrap; gap: 8px; }
 .rowline > p { flex: 1 1 100%; margin: 0; }
 .working { display: flex; align-items: center; gap: 10px; font-size: 13px; }

@@ -77,6 +77,12 @@ export function icon(status) {
     up: ["M3.5 12.5l9-9", "M6 3.5h6.5V10"],
     down: ["M3.5 3.5l9 9", "M6 12.5h6.5V6"],
     cross: ["M3.5 3.5l9 9", "M12.5 3.5l-9 9"],
+    // Something worth knowing, not a fault.
+    info: ["M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z", "M8 7.2v4", "M8 4.8v.2"],
+    // The measurements: a drop for pH, a bolt for conductivity, a thermometer for temperature.
+    ph: ["M8 1.8C6 4.6 3.8 7 3.8 9.8a4.2 4.2 0 0 0 8.4 0C12.2 7 10 4.6 8 1.8z", "M6.3 10.2a1.8 1.8 0 0 0 1.5 1.6"],
+    ec: ["M9.2 1.5L3.6 9h4l-.8 5.5L12.4 7h-4z"],
+    water_temp: ["M8 1.8a1.6 1.6 0 0 0-1.6 1.6v5.4a3 3 0 1 0 3.2 0V3.4A1.6 1.6 0 0 0 8 1.8z", "M8 6v5"],
   };
   for (const d of shapes[status] || shapes.waiting) svg.append(sv("path", { d }));
   return svg;

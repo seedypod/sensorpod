@@ -151,7 +151,7 @@ function showOutside(v, rows) {
   const dot = { good: "", warn: " warn", bad: " bad", quiet: " off" }[v.tone];
   once($("glance"), v.tone + v.icon + v.short + rows.join(), () => [
     el("span", { class: "glance-verdict s-" + v.tone }, icon(v.icon), v.short),
-    ...rows.map(([cls, name, value, way]) => el("span", { class: "glance-row " + cls }, el("span", { text: name }), el("span", { text: value }), way ? icon(way) : null))]);
+    ...rows.map(([cls, name, value, way, sensor]) => el("span", { class: "glance-row " + cls }, el("span", null, icon(sensor), name), el("span", { text: value }), way ? icon(way) : null))]);
   $("glance").setAttribute("aria-label", v.title + ". " + rows.map(([, name, value, way]) => name + " " + value + (way ? ", " + (way === "steady" ? "steady" : "going " + way) : "")).join(". ") + ".");
   $("glance").hidden = rows.length === 0;
   $("tab-dot").className = "dot" + dot;
@@ -293,7 +293,7 @@ function showReadings() {
     c.r = r;
     if (c.look !== look) { const fresh = c.look != null && c.look.split("/")[2] !== range2(r.target); c.look = look; c.isLive = live; drawChart(c, fresh); }
     showSince(c);
-    glance.push([live && s !== "suspect" ? "" : "old", meta(r.sensor).short, fmt(r.sensor, trusted ? trusted.v : r.value), trend ? (trend.change > 0 ? "up" : trend.change < 0 ? "down" : "steady") : ""]);
+    glance.push([live && s !== "suspect" ? "" : "old", meta(r.sensor).short, fmt(r.sensor, trusted ? trusted.v : r.value), trend ? (trend.change > 0 ? "up" : trend.change < 0 ? "down" : "steady") : "", r.sensor]);
   }
   showOutside(v, glance);
   $("clock-note").hidden = data.clock_synchronized !== false;
