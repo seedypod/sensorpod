@@ -464,6 +464,7 @@ function showTab() {
 async function go() {
   on("calibration", showReadings);
   on("recalibrated", loadReadings);
+  on("forgotten", () => { loadTrends(); loadHours(); });
   on("settings", loadReadings);
   on("restored", () => { loadReadings(); loadCalibration(); });
   buildSettings();

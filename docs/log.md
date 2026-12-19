@@ -2,6 +2,7 @@
 
 ## 2026-12-18
 
+- **Update**: [Local API](api.md): `POST /api/history/{sensor}/clear` and `POST /api/history/clear` delete stored readings, for the ones taken before a calibration; the Calibration view's Stored readings card asks first.
 - **Creation**: [ADR 0012](adr/0012-backup.md) (proposed): one JSON document holds the settings changed from the page and each probe's calibration as its EZO circuit exports it; restore checks the whole document first and writes the calibration log so earlier points authorise nothing and restored ones keep their dates. Built on the simulated bus; the list of what to check on the real circuits is in it.
 - **Update**: [Local API](api.md): `GET /api/backup` and `POST /api/backup/restore`, the document, the `restore` log entry, `invalid_backup` and `restore_incomplete`; the Settings view's Backup card and `backup.js`. [Index](index.md) and the ADR index list ADR 0012.
 - **Update**: [Local API](api.md): the page opens on a loading screen, the icon from `splash.png` with dots of light climbing between its layers, until the box's first answer.

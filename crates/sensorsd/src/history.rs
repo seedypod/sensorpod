@@ -460,6 +460,34 @@ impl History {
         Ok(pruned)
     }
 
+    /// Deletes every reading of one sensor, or of all of them, and returns how
+    /// many went. Cursors, the calibration log and the interval record stay, and
+    /// ids are never used again, so a publisher carries on from where it was:
+    /// what it hadn't delivered yet is gone with the rest.
+    pub fn clear(&self, sensor: Option<SensorKind>) -> Result<usize> {
+        let mut cleared = 0;
+        loop {
+            // One implicit transaction per chunk, as in `prune`.
+            let deleted = match sensor {
+                Some(sensor) => self
+                    .conn()
+                    .prepare_cached(
+                        "DELETE FROM readings WHERE id IN
+                         (SELECT id FROM readings WHERE sensor = ?1 LIMIT ?2)",
+                    )?
+                    .execute(params![sensor.as_str(), PRUNE_CHUNK as i64])?,
+                None => self
+                    .conn()
+                    .prepare_cached("DELETE FROM readings WHERE id IN (SELECT id FROM readings LIMIT ?1)")?
+                    .execute(params![PRUNE_CHUNK as i64])?,
+            };
+            cleared += deleted;
+            if deleted < PRUNE_CHUNK {
+                return Ok(cleared);
+            }
+        }
+    }
+
     /// Records one calibration event. `point` is the EZO point's name (`mid`,
     /// `low`, `high`, `dry`), `clear` or `reset`. Unlike a reading, the record
     /// is on the card when this returns (`synchronous=FULL` for this commit).
@@ -1047,6 +1075,26 @@ mod tests {
             old as usize
         );
         assert_eq!(history.stats().unwrap().rows, 5);
+    }
+
+    #[test]
+    fn clearing_one_sensor_leaves_the_others_and_the_calibration_log() {
+        let history = History::open_in_memory(DAY).unwrap();
+        let many = PRUNE_CHUNK as i64 + 10;
+        history
+            .insert(&(0..many).map(|m| reading(Ph, 6.0, m)).collect::<Vec<_>>())
+            .unwrap();
+        history.insert(&[reading(Ec, 1.5, 0)]).unwrap();
+        history.record_calibration(Ph, "mid", at(0)).unwrap();
+        assert_eq!(history.clear(Some(Ph)).unwrap(), many as usize);
+        assert_eq!(history.latest().unwrap(), vec![reading(Ec, 1.5, 0)]);
+        assert_eq!(history.calibrations(10).unwrap().len(), 1);
+        // A new reading takes an id after the cleared ones, so no publisher sees it as sent.
+        let last = history.last_id().unwrap();
+        history.insert(&[reading(Ph, 6.1, 1)]).unwrap();
+        assert!(history.last_id().unwrap() > last);
+        assert_eq!(history.clear(None).unwrap(), 2);
+        assert_eq!(history.stats().unwrap().rows, 0);
     }
 
     #[test]

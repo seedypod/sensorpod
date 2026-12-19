@@ -17,6 +17,7 @@ import { $, el, sv, icon, api, post, fmt, date, moment, state, LIMITS, emit } fr
 const PLANS = {
   ph: {
     name: "pH probe",
+    of: "pH",
     title: "Calibrate the pH probe",
     intro: [
       "You need pH 7.00, 4.00 and 10.00 buffers at about room temperature, a cup of clean water for rinsing, and about ten minutes.",
@@ -43,6 +44,7 @@ const PLANS = {
   },
   ec: {
     name: "Conductivity probe",
+    of: "conductivity",
     title: "Calibrate the conductivity probe",
     intro: [
       "You need the two calibration solutions, 12,880 and 80,000 µS/cm, at about room temperature, clean water, and a paper towel.",
@@ -126,6 +128,16 @@ function showCalibration(data) {
       s.earlier.length ? el("p", { class: "hint fact", text: "Earlier calibrations: " + [...new Set(s.earlier.map(date))].join(", ") + "." }) : null,
       el("p", { class: "nudge " + tone }, el("span", { class: "dot" }), el("span", { text: words }))));
   }
+  // What was read before a calibration is on the old scale, and can be dropped here.
+  if (data.sensors.length) {
+    const forget = (text, path, title) => { const b = el("button", { type: "button", class: "btn quiet", text, disabled: !!wiz, onclick: () => askForget(path, title, b) }); return b; };
+    root.append(el("section", { class: "card panel", "aria-labelledby": "cal-stored" },
+      el("div", { class: "panel-head" }, el("div", null, el("h2", { id: "cal-stored", text: "Stored readings" }),
+        el("p", { class: "hint", text: "Readings taken before a calibration are on the old scale, and stay in the charts and the trend until they age out. Clearing deletes them from this box. The calibration record stays." }))),
+      el("div", { class: "row" },
+        data.sensors.map((s) => forget("Clear " + PLANS[s.sensor].of + " readings…", "/api/history/" + s.sensor + "/clear", "Delete the stored " + PLANS[s.sensor].of + " readings?")),
+        forget("Clear all readings…", "/api/history/clear", "Delete every stored reading?"))));
+  }
   if (data.sensors.length === 0) root.append(el("p", { class: "hint", text: "This box has no probe that is calibrated here." }));
   $("cal-dot").hidden = !act;
   $("cal-dot").className = "dot warn";
@@ -144,9 +156,19 @@ export async function loadCalibration() {
 
 let clearing = null;
 function askClear(sensor, name, opener) {
-  clearing = { sensor, opener };
+  clearing = { path: "/api/calibration/" + sensor + "/clear", opener };
+  $("confirm-yes").textContent = "Clear calibration";
   $("confirm-title").textContent = "Clear the " + name.toLowerCase() + "'s calibration?";
   $("confirm-text").textContent = "The circuit forgets every stored point, and readings are uncalibrated until you calibrate again. This can't be undone.";
+  $("confirm-msg").textContent = ""; $("confirm-msg").className = "";
+  $("confirm-yes").disabled = false;
+  $("confirm").showModal();
+}
+function askForget(path, title, opener) {
+  clearing = { path, opener, readings: true };
+  $("confirm-yes").textContent = "Delete readings";
+  $("confirm-title").textContent = title;
+  $("confirm-text").textContent = "They go from this box's charts, history and API for good, along with any that seedypod hasn't been sent yet. What seedypod already has stays there. This can't be undone.";
   $("confirm-msg").textContent = ""; $("confirm-msg").className = "";
   $("confirm-yes").disabled = false;
   $("confirm").showModal();
@@ -156,10 +178,10 @@ $("confirm").addEventListener("close", () => { if (clearing && clearing.opener.i
 $("confirm-yes").addEventListener("click", async () => {
   $("confirm-yes").disabled = true;
   try {
-    await post("/api/calibration/" + clearing.sensor + "/clear");
+    await post(clearing.path);
     $("confirm").close();
     loadCalibration();
-    emit("recalibrated");
+    emit(clearing.readings ? "forgotten" : "recalibrated");
   } catch (e) {
     $("confirm-msg").className = "alert";
     $("confirm-msg").textContent = e.message;

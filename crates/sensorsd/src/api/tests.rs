@@ -2575,3 +2575,31 @@ async fn a_backup_larger_than_a_calibration_body_is_still_taken() {
     let (status, _) = b.post("/api/calibration/ph/mid", &" ".repeat(2 * MAX_BODY)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn clearing_history_deletes_one_sensors_readings_or_everyones() {
+    let b = the_box();
+    b.history
+        .insert(&[
+            reading(Ph, 6.0, TimeDelta::seconds(120)),
+            reading(Ph, 6.1, TimeDelta::seconds(60)),
+            reading(Ec, 1.5, TimeDelta::seconds(60)),
+        ])
+        .unwrap();
+    let body = b.done("/api/history/ph/clear").await;
+    assert_eq!(
+        (body["sensor"].as_str(), body["cleared"].as_u64()),
+        (Some("ph"), Some(2))
+    );
+    let (_, ph) = b.get("/api/history/ph?last=1h").await;
+    assert_eq!(ph["readings"].as_array().unwrap().len(), 0);
+    let (_, ec) = b.get("/api/history/ec?last=1h").await;
+    assert_eq!(ec["readings"].as_array().unwrap().len(), 1);
+    let body = b.done("/api/history/clear").await;
+    assert_eq!(
+        (body["sensor"].clone(), body["cleared"].as_u64()),
+        (Value::Null, Some(1))
+    );
+    let (status, body) = b.post("/api/history/orp/clear", "").await;
+    assert_eq!((status, error(&body).0), (StatusCode::NOT_FOUND, "not_found"));
+}

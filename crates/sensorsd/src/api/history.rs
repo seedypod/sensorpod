@@ -220,6 +220,41 @@ pub(super) async fn raw(
     }))
 }
 
+/// How many stored readings a clear deleted.
+#[derive(Serialize)]
+pub(super) struct Cleared {
+    /// The sensor cleared; `null` when it was all of them.
+    sensor: Option<SensorKind>,
+    cleared: usize,
+}
+
+/// Deletes one sensor's stored readings: after a calibration, what was read
+/// before it is on another scale. The calibration log stays.
+pub(super) async fn clear(
+    State(state): State<ApiState>,
+    Path(sensor): Path<String>,
+) -> Result<Json<Cleared>, ApiError> {
+    let sensor = state.sensor(&sensor)?;
+    let history = state.history.clone();
+    let cleared = blocking(move || history.clear(Some(sensor))).await?;
+    tracing::info!(sensor = sensor.as_str(), cleared, "history cleared from the page");
+    Ok(Json(Cleared {
+        sensor: Some(sensor),
+        cleared,
+    }))
+}
+
+/// Deletes every sensor's stored readings.
+pub(super) async fn clear_all(State(state): State<ApiState>) -> Result<Json<Cleared>, ApiError> {
+    let history = state.history.clone();
+    let cleared = blocking(move || history.clear(None)).await?;
+    tracing::info!(cleared, "all history cleared from the page");
+    Ok(Json(Cleared {
+        sensor: None,
+        cleared,
+    }))
+}
+
 pub(super) async fn buckets(
     State(state): State<ApiState>,
     Path(sensor): Path<String>,
