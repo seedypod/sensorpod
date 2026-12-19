@@ -72,7 +72,17 @@ pub(super) struct CurrentAll {
     clock_synchronized: bool,
     /// Why the box is reading faster than its interval and until when; `null` when it isn't.
     boost: Option<crate::boost::View>,
+    /// The last top-off the box noticed, for a day after it; `null` otherwise.
+    top_off: Option<TopOffView>,
     readings: Vec<Current>,
+}
+
+#[derive(Serialize)]
+struct TopOffView {
+    /// `settling` while the water is still mixing, then `settled`.
+    state: &'static str,
+    #[serde(flatten)]
+    top_off: crate::water::TopOff,
 }
 
 #[derive(Serialize)]
@@ -157,6 +167,14 @@ pub(super) async fn current(State(state): State<ApiState>) -> Json<CurrentAll> {
         stale_after_s: state.stale_after_s(),
         clock_synchronized: state.clock_synchronized(),
         boost: boost.active.then_some(boost),
+        top_off: state.water.top_off(state.now()).map(|top_off| TopOffView {
+            state: if top_off.settling(state.now()) {
+                "settling"
+            } else {
+                "settled"
+            },
+            top_off,
+        }),
         readings: state.current(),
     })
 }

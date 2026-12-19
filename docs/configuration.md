@@ -35,6 +35,7 @@ sudo systemctl start sensorsd
 |---|---|---|---|---|
 | `name` | string | none | not empty, at most 40 characters | What you call this box. Shown on the page beside "Water sensors"; the hostname stands in when there is none |
 | `interval_s` | integer | `60` | at least one round's worst case: 4 for pH and EC, 7 with an RTD as well | Seconds between rounds of readings |
+| `usage` | string | `"hydroponics"` | `"hydroponics"` or `"other"` | What the probes sit in. In a hydroponic tank a sudden fall in conductivity is read as a top-off ([ADR 0015](adr/0015-top-offs.md)); with `"other"` the box draws no conclusions from a change |
 
 The floor is 1.8 s per probe (a read is a 900 ms wait, and the driver waits
 once more on a circuit that's still processing), plus 600 ms for each pH or

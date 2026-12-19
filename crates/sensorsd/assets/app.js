@@ -122,14 +122,22 @@ function verdict() {
         return said.map(([text, trend]) => sentence(text + (trend.words ? ", " + trend.words.toLowerCase() + ended([trend]) : ""))).join(" ");
       }],
   ];
+  // Water has just gone in and is still mixing: where the readings sit against their targets
+  // says nothing yet, so nobody is sent to adjust the tank. A reading the page can't vouch for still comes first.
+  const mixing = data.top_off && data.top_off.state === "settling" ? data.top_off : null;
   for (const [rule, tone, sign, title, more, calibrate] of rules) {
     const hit = all.filter((one) => one.s === rule);
-    if (!hit.length) continue;
+    if (!hit.length || (mixing && rule === "off")) continue;
     const who = both(hit) ? (hit.length === 2 ? "either probe" : "any of the probes") : "the " + names(hit, (m) => m.short);
     const short = rule === "off" ? (side(hit) === "off" ? "Off target" : side(hit) === "above" ? "Above target" : "Below target") : SHORT[rule];
     return { tone, icon: sign, short, title: title ? title(hit) : "Can't vouch for " + who, more: (more(hit) + " " + rest(hit)).trim(), calibrate };
   }
   if (all.every((one) => one.s === "waiting")) return { tone: "quiet", icon: "waiting", short: "Waiting", title: "Waiting for the first reading", more: "" };
+  if (mixing) {
+    const now = all.filter((one) => one.s === "good" || one.s === "off").map(({ r, s }) => meta(r.sensor).short + " " + chip(valued(r), s === "off")).join(" · ");
+    return { tone: "quiet", icon: "waiting", short: "Settling", title: "Top-off detected, waiting for it to settle",
+      more: "EC fell from " + chip(fmt("ec", mixing.before.ec) + " mS/cm") + " at " + clock(Date.parse(mixing.at)) + ", so water went in." + (now ? " Now " + now + ", still mixing." : "") + " Wait for it to settle before adjusting anything." };
+  }
   return { tone: "good", icon: "check", short: "In target", title: "The water is fine",
     more: all.filter((one) => one.s === "good").map(({ r }) => meta(r.sensor).short + " " + chip(valued(r))).join(" · ") + (all.length > 1 ? ", all inside target." : ", inside its target.") };
 }
@@ -173,6 +181,19 @@ function trendOf(c) {
     const settled = newest.t - first.t >= LIMITS.trendAfterMin * 60e3 && Math.abs(change) >= (LIMITS.trend[c.sensor] || 0);
     if (!settled) return { change: 0, words: "Steady since calibration", ended: c.calEnd };
     return { change, words: (change > 0 ? "Up " : "Down ") + fmt(c.sensor, Math.abs(change)) + " since calibration", ended: c.calEnd };
+  }
+  // A top-off is a step, not a drift: nothing is said across it. While the water mixes the
+  // trend is that it is settling, and afterwards it counts from where it settled.
+  const topOff = state.readings && state.readings.top_off;
+  if (topOff && c.sensor !== "water_temp") {
+    if (topOff.state === "settling") return { change: 0, words: "Settling after a top-off" };
+    const rested = Date.parse(topOff.settled_at);
+    if (newest.t >= rested && newest.t - rested < HOUR) {
+      const first = c.hour.find((p) => p.t >= rested) || newest, change = newest.v - first.v;
+      const moved = newest.t - first.t >= LIMITS.trendAfterMin * 60e3 && Math.abs(change) >= (LIMITS.trend[c.sensor] || 0);
+      if (!moved) return { change: 0, words: "Steady since the top-off" };
+      return { change, words: (change > 0 ? "Up " : "Down ") + fmt(c.sensor, Math.abs(change)) + " since the top-off" };
+    }
   }
   const want = newest.t - HOUR;
   let then = null;

@@ -15,3 +15,4 @@ pub mod sampler;
 pub mod settings;
 pub mod update;
 pub mod version;
+pub mod water;

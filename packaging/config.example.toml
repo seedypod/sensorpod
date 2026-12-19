@@ -12,6 +12,11 @@
 # Seconds between readings.
 interval_s = 60
 
+# What the probes sit in. "hydroponics": a sudden fall in conductivity is read as
+# water going into the tank, not as drift (docs/adr/0015-top-offs.md). "other": the
+# box reports what it reads and draws no conclusions from a change.
+usage = "hydroponics"
+
 [history]
 # The service can only write under /var/lib/sensorsd: a path elsewhere passes
 # --check but needs ReadWritePaths= in a drop-in for sensorsd.service.

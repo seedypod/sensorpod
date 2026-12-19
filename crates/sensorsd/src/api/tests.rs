@@ -167,6 +167,7 @@ async fn current_readings_say_how_old_and_how_good_each_one_is() {
             "stale_after_s": 180,
             "clock_synchronized": true,
             "boost": null,
+            "top_off": null,
             "readings": [
                 {"sensor": "ph", "unit": "pH", "value": 6.21, "ts": "2026-12-17T08:59:47Z",
                  "quality": "good", "flag": null, "age_s": 13, "status": "good", "error": null,
@@ -2064,6 +2065,7 @@ async fn settings_show_what_is_in_effect_and_what_only_the_file_can_change_witho
     assert_eq!(body["restart_pending"], false);
     assert!(body["version"].as_str().unwrap().len() == 16);
     let file_only = &body["file_only"];
+    assert_eq!(file_only["usage"], "hydroponics");
     assert_eq!(
         file_only["probes"],
         json!([{"sensor": "ph", "address": 99}, {"sensor": "ec", "address": 100}])
@@ -2940,4 +2942,53 @@ async fn a_request_to_read_faster_that_cannot_be_used_is_refused_with_why() {
     }
     let (status, answer) = b.post("/api/boost", r#"{"reason": "one-more"}"#).await;
     assert_eq!((status, error(&answer).0), (StatusCode::CONFLICT, "busy"));
+}
+
+#[tokio::test]
+async fn a_top_off_is_named_while_it_settles_and_for_a_day_after() {
+    use crate::water::{Levels, TopOff, Water};
+    let mut b = the_box();
+    let water = Water::default();
+    b.state = b.state.clone().with_water(water.clone());
+    let top_off = TopOff {
+        at: now() - TimeDelta::minutes(5),
+        settled_at: None,
+        before: Levels {
+            ec: 3.07,
+            ph: Some(7.8),
+        },
+        after: None,
+    };
+    water.show(top_off);
+
+    let (_, body) = b.get("/api/readings").await;
+    assert_eq!(
+        body["top_off"],
+        json!({"state": "settling", "at": "2026-12-17T08:55:00Z", "settled_at": null,
+               "before": {"ec": 3.07, "ph": 7.8}, "after": null})
+    );
+
+    water.show(TopOff {
+        settled_at: Some(now() - TimeDelta::minutes(1)),
+        after: Some(Levels { ec: 2.5, ph: None }),
+        ..top_off
+    });
+    let (_, body) = b.get("/api/readings").await;
+    assert_eq!(
+        (&body["top_off"]["state"], &body["top_off"]["after"]),
+        (&json!("settled"), &json!({"ec": 2.5, "ph": null}))
+    );
+
+    // A day on it is history, and clearing the conductivity readings forgets it at once.
+    water.show(TopOff {
+        at: now() - TimeDelta::hours(25),
+        settled_at: Some(now() - TimeDelta::hours(24)),
+        ..top_off
+    });
+    assert_eq!(b.get("/api/readings").await.1["top_off"], Value::Null);
+    water.show(top_off);
+    b.done("/api/history/ph/clear").await;
+    assert_eq!(b.get("/api/readings").await.1["top_off"]["state"], "settling");
+    b.done("/api/history/ec/clear").await;
+    assert_eq!(b.get("/api/readings").await.1["top_off"], Value::Null);
 }

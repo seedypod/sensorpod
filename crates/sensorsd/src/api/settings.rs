@@ -43,6 +43,7 @@ pub(super) fn file_only(config: &Config) -> Value {
     json!({
         "path": config.origin.as_ref().map(|origin| origin.path.display().to_string()),
         "listen": config.api.listen.to_string(),
+        "usage": config.usage,
         "probes": config.probes.iter().map(|p| json!({"sensor": p.sensor, "address": p.address})).collect::<Vec<_>>(),
         "history": {"retention_days": config.history.retention_days},
         "publishers": config.publishers.iter().map(|p| match p {

@@ -246,7 +246,12 @@ function showStatus() {
       el("p", { class: "hint mono", text: meta(p.sensor).circuit + " · I²C 0x" + p.address.toString(16) }),
       p.error ? el("p", { class: "hint", text: p.error }) : null),
     el("div", { class: "rowval soft", text: reading(p.sensor) }),
-    flag(p.ok ? "" : "bad", p.ok ? "ready" : "not reading"), fileOnly())));
+    flag(p.ok ? "" : "bad", p.ok ? "ready" : "not reading"), fileOnly())),
+    el("div", { class: "rowline" },
+      el("div", { class: "rowtext" }, "Used for", el("p", { class: "hint", text: only.usage === "hydroponics"
+        ? "A nutrient tank: a sudden fall in conductivity is read as water going in, not as drift."
+        : "The box reports what it reads and draws no conclusions from a change." })),
+      el("div", { class: "rowval soft", text: only.usage === "hydroponics" ? "Hydroponics" : "Other" }), fileOnly()));
   const hist = h.history;
   const history = hist.rows == null
     ? panel("History", "Readings kept on the box.", rowline("State", flag("bad", "can't be read"), hist.error))

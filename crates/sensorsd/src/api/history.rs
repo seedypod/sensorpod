@@ -237,6 +237,9 @@ pub(super) async fn clear(
     let sensor = state.sensor(&sensor)?;
     let history = state.history.clone();
     let cleared = blocking(move || history.clear(Some(sensor))).await?;
+    if sensor == SensorKind::Ec {
+        state.water.forget();
+    }
     tracing::info!(sensor = sensor.as_str(), cleared, "history cleared from the page");
     Ok(Json(Cleared {
         sensor: Some(sensor),
@@ -248,6 +251,7 @@ pub(super) async fn clear(
 pub(super) async fn clear_all(State(state): State<ApiState>) -> Result<Json<Cleared>, ApiError> {
     let history = state.history.clone();
     let cleared = blocking(move || history.clear(None)).await?;
+    state.water.forget();
     tracing::info!(cleared, "all history cleared from the page");
     Ok(Json(Cleared {
         sensor: None,

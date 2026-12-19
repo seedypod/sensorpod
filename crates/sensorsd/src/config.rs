@@ -34,6 +34,9 @@ pub struct Config {
     /// Seconds between readings.
     #[serde(default = "default_interval_s")]
     pub interval_s: u64,
+    /// What the probes sit in, which decides what the box reads into a change.
+    #[serde(default)]
+    pub usage: Usage,
     #[serde(default)]
     pub history: HistoryConfig,
     #[serde(default)]
@@ -54,6 +57,18 @@ pub struct Config {
     /// The file this was loaded from; `None` for a config parsed from text.
     #[serde(skip)]
     pub origin: Option<crate::settings::Origin>,
+}
+
+/// What the water is for. The box measures the same either way; this only
+/// decides what it makes of a change.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Usage {
+    /// A nutrient tank: a sudden fall in conductivity is water going in (ADR 0015).
+    #[default]
+    Hydroponics,
+    /// Anything else: the box reports what it reads and draws no conclusions.
+    Other,
 }
 
 /// A system that knows what happened around the tank and serves it as
@@ -744,6 +759,16 @@ mod tests {
     }
 
     #[test]
+    fn usage_is_hydroponics_unless_the_file_says_other() {
+        let other: Config = format!("usage = \"other\"\n{TWO_PROBES}").parse().unwrap();
+        assert_eq!(other.usage, Usage::Other);
+        let err = format!("usage = \"pool\"\n{TWO_PROBES}")
+            .parse::<Config>()
+            .unwrap_err();
+        assert!(err.to_string().contains("hydroponics"), "{err}");
+    }
+
+    #[test]
     fn the_packaged_example_parses_to_the_defaults() {
         let example: Config = include_str!("../../../packaging/config.example.toml")
             .parse()
@@ -751,6 +776,7 @@ mod tests {
         let minimal: Config = TWO_PROBES.parse().unwrap();
         assert_eq!(example, minimal);
         assert_eq!(example.interval(), Duration::from_secs(60));
+        assert_eq!(example.usage, Usage::Hydroponics);
         assert_eq!(
             example.history.path,
             PathBuf::from("/var/lib/sensorsd/history.db")

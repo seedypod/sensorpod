@@ -66,6 +66,11 @@ Each reading is stored with the time the probe was read and a quality:
 - `clock_unset`: the box had not had the time from the network since it
   started. A Pi has no clock of its own.
 
+In a hydroponic tank the box also tells a top-off from drift: a sudden
+fall in conductivity is water going in. It says the water is settling,
+reads every ten seconds until ten minutes of readings agree, and counts
+the trend from there ([ADR 0015](adr/0015-top-offs.md)).
+
 The box also decides, and tells the page, whether a circuit is calibrated,
 where a reading sits against its target, and when it counts as stale
 (older than three intervals). The page only presents those.
@@ -75,8 +80,8 @@ where a reading sits against its target, and when it counts as stale
 Readings go into a SQLite database on the SD card,
 `/var/lib/sensorsd/history.db`, kept for 365 days by default at full
 resolution. The same database holds the calibration log, the record of
-when the interval changed, each circuit's calibration snapshots, and how
-far each publisher has got.
+when the interval changed, each circuit's calibration snapshots, the
+top-offs the box has noticed, and how far each publisher has got.
 
 The charts read it two ways: reading by reading for a short span, and as
 buckets (average, lowest, highest) for a long one.
