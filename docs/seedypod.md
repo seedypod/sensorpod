@@ -4,7 +4,7 @@ title: "Connecting to seedypod"
 description: "How to join the box to a seedypod tower so its pH and conductivity readings appear there and its charts are shaded with the light's hours and pump runs: the steps on both sides, what to expect afterwards, and troubleshooting."
 status: "draft"
 generated: {"by": "claude/fable-5.2", "at": "2026-12-19T04:30:00+00:00"}
-sources: [{"resource": "https://github.com/seedypod/core/blob/dev/docs/adr/0033-external-readings.md", "title": "seedypod core ADR 0033: external readings (POST /api/readings, external sources and their tokens)"}, {"resource": "https://github.com/seedypod/core/blob/dev/src/components/Sensors/ExternalSources.tsx", "title": "seedypod core: Sensors, External sources (adding a source, the token shown once, revoking)"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/packaging/config.example.toml", "title": "packaging/config.example.toml: the [[publishers]] and [[events]] blocks"}, {"resource": "./configuration.md", "title": "Configuration: [[publishers]] and [[events]]"}, {"resource": "./adr/0005-readings-and-publishing.md", "title": "ADR 0005: Readings, calibration and publishing"}, {"resource": "./adr/0009-events-from-other-systems.md", "title": "ADR 0009: Events from other systems"}]
+sources: [{"resource": "https://github.com/seedypod/core/blob/dev/docs/adr/0033-external-readings.md", "title": "seedypod core ADR 0033: external readings (POST /api/readings, external sources and their tokens)"}, {"resource": "https://github.com/seedypod/core/blob/dev/src/components/Sensors/ExternalSources.tsx", "title": "seedypod core: Sensors, External sources (adding a source, the token shown once, revoking)"}, {"resource": "https://github.com/seedypod/sensorpod/blob/dev/packaging/config.example.toml", "title": "packaging/config.example.toml: the [[publishers]] and [[events]] blocks"}, {"resource": "./configuration.md", "title": "Configuration: [[publishers]] and [[events]]"}, {"resource": "./adr/0005-readings-and-publishing.md", "title": "ADR 0005: Readings, calibration and publishing"}, {"resource": "./adr/0009-events-from-other-systems.md", "title": "ADR 0009: Events from other systems"}]
 ---
 
 # Connecting to seedypod
@@ -22,7 +22,7 @@ calibrate it, change it, or ask it for anything.
 
 ## What you need
 
-- The box installed and reading ([README](https://github.com/seedypod/sensors#install)), ideally
+- The box installed and reading ([README](https://github.com/seedypod/sensorpod#install)), ideally
   calibrated first: only readings the box vouches for are sent.
 - A seedypod tower on the same network, on a build with external sources
   (core ADR 0033).
@@ -33,7 +33,7 @@ calibrate it, change it, or ask it for anything.
 
 1. Open the tower's app and go to **Sensors**.
 2. Under **External sources**, choose **Add external source**.
-3. Name the device, for example "Water sensors box". The name is only so
+3. Name the device, for example "sensorpod box". The name is only so
    you can tell it from another.
 4. **Add and show token.** The token is shown **once**. Copy it now; if it
    is lost, revoke the source and add a new one.

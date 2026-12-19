@@ -96,7 +96,7 @@ function showForm() {
     return el("label", { for: "interval-" + s }, radio, el("span", { text: every(s) + (v.limits.interval_choices.includes(s) ? "" : " (config file)") }));
   }));
   const box = panel("This box", null,
-    field("name", "Name", name, "What you call this box, shown beside “Water sensors”. Leave it empty to show its address."),
+    field("name", "Name", name, "What you call this box, shown beside “sensorpod”. Leave it empty to show its address."),
     origin(["name"], "name", v.file.name ? "“" + v.file.name + "”" : "none"),
     el("div", { class: "setting", "data-field": "interval_s" },
       el("p", { class: "setting-label", id: "interval-label" }, "Reading interval", el("span", { class: "field-state" })), interval,

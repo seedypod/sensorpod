@@ -46,7 +46,7 @@ GAP = 3
 TEXT_ROW = 0
 # The installer prints one line under the word, so there the pair sits midway.
 INSTALLER_TEXT_ROW = ROWS // 2 - 1
-WORD = "Water sensors"
+WORD = "sensorpod"
 
 # The mark fills from the bottom like a tank, a sheen crosses it, and the word
 # is written letter by letter. Under half a second: every truecolor login waits

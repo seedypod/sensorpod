@@ -3069,7 +3069,7 @@ async fn the_summary_is_served_as_plain_text_and_sent_only_from_a_box_with_a_web
     assert_eq!(body["to"], "2026-12-17T09:00:00Z");
     assert_eq!(
         body["text"],
-        "Water sensors · the last 24 hours\n\
+        "sensorpod · the last 24 hours\n\
          • pH 6.20 · up 0.10 over 3 h · low 6.10, high 6.20 · inside its target of 5.5 to 6.5\n\
          • EC 1.50 mS/cm · steady over 1 h · low 1.50, high 1.50 · inside its target of 1 to 2 mS/cm\n\
          Nothing to do: the water is inside its targets."

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# seedypod sensors (sensorsd) installer for a Raspberry Pi on Raspberry Pi OS (64-bit).
-# Usage: curl -fsSL https://github.com/seedypod/sensors/releases/latest/download/install | sudo bash
+# sensorpod (sensorsd) installer for a Raspberry Pi on Raspberry Pi OS (64-bit).
+# Usage: curl -fsSL https://github.com/seedypod/sensorpod/releases/latest/download/install | sudo bash
 #        sudo scripts/install [--channel stable|dev] [--version vX.Y.Z] [--local ./sensorsd]
 #        sudo scripts/install --uninstall
 #
-# Downloads the sensorsd binary from a GitHub release of seedypod/sensors and checks
+# Downloads the sensorsd binary from a GitHub release of seedypod/sensorpod and checks
 # its SHA-256, installs it to /usr/local/bin, creates the `sensorsd` service user in
 # the i2c, spi and gpio groups, writes /etc/sensorsd/config.toml if there isn't one,
 # enables I²C, installs and starts sensorsd.service, and installs the SSH login
@@ -21,7 +21,7 @@
 #                     banner; the config and history stay
 set -euo pipefail
 
-REPO="https://github.com/seedypod/sensors"
+REPO="https://github.com/seedypod/sensorpod"
 ASSET="sensorsd-aarch64-unknown-linux-gnu"
 BIN="/usr/local/bin/sensorsd"
 CONF_DIR="/etc/sensorsd"
@@ -76,7 +76,7 @@ banner() {
   cols="${cols:-80}"
   case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in *[Uu][Tt][Ff]-8*|*[Uu][Tt][Ff]8*) ;; *) cols=0 ;; esac
   if [ -z "$UI_OFF" ] || [ "$cols" -lt "$UI_LOGO_COLS" ]; then
-    printf '%sWater sensors %s%s\n\n' "$UI_BOLD" "$1" "$UI_OFF"
+    printf '%ssensorpod %s%s\n\n' "$UI_BOLD" "$1" "$UI_OFF"
     return 0
   fi
   [ "$cols" -gt $((UI_LOGO_COL + ${#1})) ] || beside=0
@@ -90,7 +90,7 @@ banner() {
   printf '\n'
 }
 # >>> logo: scripts/login-logo/generate.py writes this block
-UI_LOGO_COLS=45
+UI_LOGO_COLS=41
 UI_LOGO_COL=32
 UI_LOGO_ROW=8
 UI_LOGO=(
@@ -102,7 +102,7 @@ UI_LOGO=(
 '     \e[38;5;255m▄▄▄\e[38;5;181m▄\e[38;5;255;48;5;181m▀▀\e[38;5;181;48;5;209m▀▀\e[48;5;181m▀\e[38;5;182;48;5;182m▀\e[38;5;34;48;5;34m▀\e[38;5;181;48;5;181m▀▀\e[48;5;209m▀\e[38;5;255;48;5;181m▀▀▀\e[49m▄▄▄\e[0m'
 '  \e[38;5;253m▄\e[38;5;255;48;5;255m▀▀\e[38;5;181;48;5;248m▀\e[48;5;173m▀\e[38;5;173m▀▀▀▀\e[38;5;209m▀▀\e[38;5;173m▀▀\e[38;5;34m▀\e[38;5;173m▀\e[38;5;209m▀▀\e[38;5;173m▀▀\e[38;5;181m▀\e[38;5;173m▀▀\e[38;5;181m▀\e[38;5;255;48;5;255m▀▀▀\e[38;5;253;49m▄\e[0m'
 '  \e[38;5;252;48;5;252m▀\e[38;5;251;48;5;251m▀\e[38;5;252m▀\e[38;5;231;48;5;252m▀▀▀\e[48;5;188m▀\e[38;5;167;48;5;231m▀\e[38;5;173m▀\e[48;5;255m▀\e[38;5;167;48;5;231m▀\e[48;5;166m▀\e[48;5;167m▀▀\e[48;5;166m▀▀\e[48;5;231m▀▀\e[38;5;173m▀\e[38;5;167m▀\e[38;5;231;48;5;188m▀▀\e[48;5;252m▀▀\e[38;5;252;48;5;251m▀\e[38;5;251m▀\e[38;5;253;48;5;253m▀\e[0m'
-'  \e[38;5;252m▀\e[38;5;251m▀\e[48;5;252m▀\e[38;5;252m▀▀▀▀▀▀▀\e[38;5;231m▀\e[48;5;253m▀\e[48;5;224m▀▀\e[48;5;253m▀\e[48;5;188m▀\e[48;5;252m▀\e[38;5;252;48;5;251m▀\e[48;5;252m▀▀▀▀▀\e[38;5;251;48;5;251m▀▀\e[38;5;181;49m▀\e[38;5;251m▀   \e[1;38;5;108mWa\e[38;5;109mter\e[22m \e[1mse\e[38;5;110mnso\e[38;5;74mrs\e[0m'
+'  \e[38;5;252m▀\e[38;5;251m▀\e[48;5;252m▀\e[38;5;252m▀▀▀▀▀▀▀\e[38;5;231m▀\e[48;5;253m▀\e[48;5;224m▀▀\e[48;5;253m▀\e[48;5;188m▀\e[48;5;252m▀\e[38;5;252;48;5;251m▀\e[48;5;252m▀▀▀▀▀\e[38;5;251;48;5;251m▀▀\e[38;5;181;49m▀\e[38;5;251m▀   \e[1;38;5;108mse\e[38;5;109mnso\e[38;5;110mrp\e[38;5;74mod\e[0m'
 '  \e[38;5;147m▄\e[38;5;61m▄\e[38;5;60m▄\e[38;5;104;48;5;238m▀\e[38;5;61;48;5;237m▀\e[38;5;236;48;5;236m▀\e[38;5;252;48;5;235m▀▀\e[38;5;251m▀\e[48;5;188m▀\e[38;5;252;48;5;252m▀\e[38;5;253;48;5;188m▀\e[38;5;254;48;5;253m▀▀\e[38;5;253m▀\e[38;5;252;48;5;252m▀\e[38;5;251;48;5;251m▀\e[48;5;235m▀▀\e[38;5;252m▀▀\e[38;5;236;48;5;236m▀\e[38;5;237;48;5;237m▀\e[38;5;105;48;5;238m▀\e[38;5;60;49m▄\e[38;5;61m▄\e[38;5;147m▄\e[0m'
 '  \e[38;5;147;48;5;104m▀\e[38;5;60;48;5;239m▀\e[38;5;61;48;5;238m▀\e[38;5;239m▀\e[38;5;237m▀\e[38;5;236;48;5;24m▀\e[48;5;146m▀\e[48;5;238m▀\e[38;5;235;48;5;24m▀\e[48;5;236m▀▀\e[48;5;235m▀\e[38;5;253m▀\e[38;5;251m▀\e[38;5;235m▀▀▀▀\e[48;5;238m▀\e[38;5;236m▀\e[48;5;24m▀▀\e[38;5;238;48;5;237m▀\e[38;5;239;48;5;236m▀\e[38;5;60;48;5;237m▀\e[38;5;24;48;5;236m▀\e[38;5;104;48;5;104m▀\e[0m'
 '  \e[38;5;110;48;5;239m▀\e[38;5;60m▀\e[38;5;239;48;5;236m▀\e[38;5;236;48;5;235m▀▀\e[48;5;231m▀\e[38;5;60;48;5;111m▀\e[38;5;236;48;5;235m▀\e[38;5;61m▀▀\e[38;5;24;48;5;236m▀\e[38;5;238m▀\e[48;5;237m▀\e[38;5;236;48;5;60m▀\e[38;5;238;48;5;237m▀\e[38;5;237;48;5;236m▀\e[38;5;24m▀\e[48;5;235m▀\e[38;5;237m▀\e[38;5;236m▀\e[38;5;237;48;5;231m▀\e[38;5;236m▀\e[48;5;236m▀\e[38;5;239;48;5;235m▀\e[38;5;236;48;5;236m▀\e[38;5;60;48;5;237m▀\e[38;5;68;48;5;68m▀\e[0m'
@@ -247,7 +247,7 @@ enable_i2c() {
       return 0
     fi
     if ! grep -q '^dtparam=i2c_arm=on' "$boot_conf"; then
-      printf '\n# Added by seedypod/sensors scripts/install\ndtparam=i2c_arm=on\n' >> "$boot_conf"
+      printf '\n# Added by seedypod/sensorpod scripts/install\ndtparam=i2c_arm=on\n' >> "$boot_conf"
       step "enabled I²C in $boot_conf"
     fi
     echo i2c-dev > "$MODULES_CONF"

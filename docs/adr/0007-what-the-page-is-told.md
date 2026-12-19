@@ -4,7 +4,7 @@ title: "ADR 0007: What the box says about a reading"
 description: "Status, the reason a reading is suspect, whether a probe is calibrated, its target range and the reading interval over time are all decided on the box and served by its API, so the page, the display and every consumer agree."
 status: "draft"
 generated: {"by": "claude/fable-5.2", "at": "2026-12-18T21:00:00+00:00"}
-sources: [{"resource": "./0005-readings-and-publishing.md", "title": "ADR 0005: Readings, calibration and publishing"}, {"resource": "../api.md", "title": "Local API"}, {"resource": "../configuration.md", "title": "Configuration"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/knowledge/calibration/ph.md", "title": "pH calibration: one, two or three points are all valid calibrations"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/knowledge/calibration/ec.md", "title": "EC calibration: what Cal,? reports"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/probes.rs", "title": "crates/sensorsd/src/probes.rs: when a reading is suspect"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/crates/sensorsd/src/history.rs", "title": "crates/sensorsd/src/history.rs: the flag column and the intervals table"}]
+sources: [{"resource": "./0005-readings-and-publishing.md", "title": "ADR 0005: Readings, calibration and publishing"}, {"resource": "../api.md", "title": "Local API"}, {"resource": "../configuration.md", "title": "Configuration"}, {"resource": "https://github.com/seedypod/sensorpod/blob/dev/knowledge/calibration/ph.md", "title": "pH calibration: one, two or three points are all valid calibrations"}, {"resource": "https://github.com/seedypod/sensorpod/blob/dev/knowledge/calibration/ec.md", "title": "EC calibration: what Cal,? reports"}, {"resource": "https://github.com/seedypod/sensorpod/blob/dev/crates/sensorsd/src/probes.rs", "title": "crates/sensorsd/src/probes.rs: when a reading is suspect"}, {"resource": "https://github.com/seedypod/sensorpod/blob/dev/crates/sensorsd/src/history.rs", "title": "crates/sensorsd/src/history.rs: the flag column and the intervals table"}]
 ---
 
 # ADR 0007: What the box says about a reading
@@ -71,7 +71,7 @@ meaning.
    `mean`, `min`, `max`, which still cover everything.
 7. **A name.** `name` in the config is what the owner calls the box; it is
    in `/api/readings` and `/api/health`. The product name on the page stays
-   "Water sensors".
+   "sensorpod".
 
 The existing status words stay: the doc's "failing" is `error`.
 

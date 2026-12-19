@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# seedypod sensors login logo: the animation an SSH login opens with, printed
+# sensorpod login logo: the animation an SSH login opens with, printed
 # from the frames that generate.py pre-rendered. Run by sensorsd-login.sh, which
 # scripts/install puts in /etc/profile.d and which holds the guards that need
 # the login shell. Bash and stty only; each frame is one printf. The same screen
@@ -127,7 +127,7 @@ fact_lines() {
 
 plain() {
   gather
-  printf 'Water sensors%s  %s\n' "${version:+ $version}" "$url"
+  printf 'sensorpod%s  %s\n' "${version:+ $version}" "$url"
   [ "${term_cols:-0}" -gt 0 ] || term_cols=80
   fact_lines "$term_cols" 0
   [ "${#facts[@]}" -eq 0 ] || printf '%s\n' "${facts[@]}"

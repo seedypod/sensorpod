@@ -1,4 +1,4 @@
-# seedypod sensors
+# sensorpod
 
 A standalone water-quality monitor for hydroponic tanks: Atlas Scientific EZO
 pH and conductivity circuits on a Raspberry Pi, with its own display, local
@@ -46,7 +46,7 @@ The full parts list, with prices and calibration supplies, is in
 On a Raspberry Pi running Raspberry Pi OS (64-bit):
 
 ```sh
-curl -fsSL https://github.com/seedypod/sensors/releases/download/dev-latest/install | sudo bash
+curl -fsSL https://github.com/seedypod/sensorpod/releases/download/dev-latest/install | sudo bash
 ```
 
 That installs the newest build of the `dev` branch and has the box follow

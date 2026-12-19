@@ -34,7 +34,7 @@ PTY_RUN = Path(__file__).resolve().parent / "pty-run.py"
 PATH = os.pathsep.join(p for p in ["/opt/homebrew/bin" if sys.platform == "darwin" else "", os.environ["PATH"]] if p)
 BASH = shutil.which("bash", path=PATH)
 
-LINE = "Water sensors 0.1.0  http://tank.local\r\n"
+LINE = "sensorpod 0.1.0  http://tank.local\r\n"
 SHOW_CURSOR = "\x1b[?25h"
 HIDE_CURSOR = "\x1b[?25l"
 # Each record ends in a carriage return, which reading as text would fold into the newline.
@@ -321,10 +321,10 @@ class Frames(unittest.TestCase):
         self.assertGreater(len(mark), 300)
         self.assertEqual(set(mark.values()), {"▀", "▄", "█"})
         word = "".join(ch for cell, ch in sorted(screens[0].items()) if cell[1] >= TEXT_COL)
-        self.assertEqual(word, "Watersensors")
+        self.assertEqual(word, "sensorpod")
         # The word, and the facts under it, start level with the top of the logo.
         self.assertEqual(int(RECORDS[0].split()[2]), 0)
-        self.assertEqual(screens[0][(0, TEXT_COL)], "W")
+        self.assertEqual(screens[0][(0, TEXT_COL)], "s")
         self.assertTrue(any(row == 0 for row, _ in mark))
 
     def test_land_the_animation_exactly_on_the_final_frame_from_the_corner_it_started_in(self):
@@ -741,7 +741,7 @@ class LogoWithStats(FakeSensorsd):
         r = self.pty(env={"NO_COLOR": "1"})
         self.assertNotIn("\x1b", r["out"])
         self.assertEqual(r["out"].split("\r\n"), [
-            f"Water sensors 0.2.0  http://tank.local:{self.port}",
+            f"sensorpod 0.2.0  http://tank.local:{self.port}",
             f"web     http://192.168.2.19:{self.port}",
             "status  sensorsd up · for 38m",
             "clock   not synced · readings are marked suspect",
@@ -770,7 +770,7 @@ class LogoWithStats(FakeSensorsd):
         shutil.rmtree(self.root / "sys/fs/cgroup/system.slice/sensorsd.service")
         r = self.pty(env={"NO_COLOR": "1"})
         # The version file stands in for sensorsd's answer.
-        self.assertTrue(r["out"].startswith(f"Water sensors 0.1.0  http://tank.local:{self.port}\r\nweb     http"), r["out"])
+        self.assertTrue(r["out"].startswith(f"sensorpod 0.1.0  http://tank.local:{self.port}\r\nweb     http"), r["out"])
         self.assertIn("status  sensorsd down\r\nuptime ", r["out"])
         self.assertLess(r["ms"], 3000)
 
@@ -785,7 +785,7 @@ class LogoWithStats(FakeSensorsd):
     def test_stops_waiting_a_second_in_keeping_what_login_stats_had_said(self):
         (self.share / "login-stats").write_text('#!/bin/sh\nprintf "ph\\t-:6.21\\n"\nsleep 5\nprintf "late\\t-:never\\n"\n')
         r = self.pty(env={"NO_COLOR": "1", "SENSORSD_STATS_MS": None})
-        self.assertEqual(r["out"], f"Water sensors 0.1.0  http://tank.local:{self.port}\r\nph      6.21\r\n")
+        self.assertEqual(r["out"], f"sensorpod 0.1.0  http://tank.local:{self.port}\r\nph      6.21\r\n")
         self.assertGreater(r["ms"], 900)
         self.assertLess(r["ms"], 4000)
 
@@ -868,16 +868,16 @@ class Installer(Banner):
         for (row, col), ch in sorted(glyphs(screen).items()):
             rows[row] = rows.get(row, "").ljust(col) + ch
         self.assertIn("▀", rows[1])
-        word = next(row for row, text in rows.items() if text.endswith("Water sensors"))
+        word = next(row for row, text in rows.items() if text.endswith("sensorpod"))
         # What is being installed sits under the name, at the same column.
-        self.assertEqual(rows[word + 1].index("installing v1.2.3"), rows[word].index("Water sensors"))
+        self.assertEqual(rows[word + 1].index("installing v1.2.3"), rows[word].index("sensorpod"))
         self.assertIn("\x1b[36m→\x1b[0m one\n\x1b[32m✓\x1b[0m two\n\x1b[32m✓\x1b[0m \x1b[1mthree\x1b[0m\n", out)
         self.assertEqual(err, "\x1b[33m⚠ four\x1b[0m\n")
 
     def test_stays_plain_off_a_terminal_and_where_the_blocks_cannot_show(self):
         self.assertEqual(self.output('banner "installing v1.2.3"; step one; ok two; success three; warn four'), ("→ one\n✓ two\n✓ three\n", "⚠ four\n"))
         out, _ = self.output('banner "installing v1.2.3"', SENSORSD_COLOR="always", LANG="C", LC_ALL="C")
-        self.assertEqual(out, "\x1b[1mWater sensors installing v1.2.3\x1b[0m\n\n")
+        self.assertEqual(out, "\x1b[1msensorpod installing v1.2.3\x1b[0m\n\n")
 
     @unittest.skipUnless(shutil.which("curl"), "curl isn't installed")
     def test_takes_the_files_from_the_release_when_there_is_no_clone_beside_it(self):

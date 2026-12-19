@@ -134,7 +134,8 @@ svg { flex: none; }
 .logo { width: 32px; height: 32px; flex: none; display: block; }
 .brand-text { display: flex; flex-direction: column; min-width: 0; }
 .brand-name { display: block; line-height: 0; }
-.wordmark { display: block; height: 15px; width: auto; margin: 2px 0 4px; }
+/* The x-height is 15px; the d and the p reach past it, into the margins that were there. */
+.wordmark { display: block; height: 24.8px; width: auto; margin: -2.6px 0 -1.1px; }
 .brand-host { font-size: 10px; color: var(--lp-fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .glance {
   display: flex; flex-direction: column; gap: 10px; padding: 12px; font-size: 11px;

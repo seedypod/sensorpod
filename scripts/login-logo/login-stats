@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# seedypod sensors login stats: the live facts login-logo writes beside the logo.
+# sensorpod login stats: the live facts login-logo writes beside the logo.
 # One line per fact, in display order: the label, then tab-separated segments,
 # each "state:text" with state ok, warn, bad, dim or - for none, or
 # "bar-state:percent" for a bar, drawn before the text after it. A fact with no

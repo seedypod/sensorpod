@@ -27,7 +27,7 @@ the code or script exists but hasn't been exercised where it has to work;
 
 | # | Task | ∥ | Notes |
 |---|---|---|---|
-| 0.1 | `seedypod/sensors`, public, AGPL-3.0; `dev` default, `main` for releases; ruleset requires a PR and `validate` | | done 2026-12-17 |
+| 0.1 | `seedypod/sensorpod` (created as `seedypod/sensors`, renamed 2026-12-19), public, AGPL-3.0; `dev` default, `main` for releases; ruleset requires a PR and `validate` | | done 2026-12-17 |
 | 0.2 | OKF bundles (`docs/`, `knowledge/`), validator and CI; ADRs 0001–0005; [bill of materials](hardware/bom.md) | | done 2026-12-17 |
 | 0.3 | Cargo workspace; CI `rust.yml`: fmt, clippy `-D warnings`, test, `cross` build for `aarch64-unknown-linux-gnu`; add its checks to the ruleset | ∥ 0.2 | done 2026-12-18, except the ruleset, which still requires only `validate`: add `fmt + clippy + test` and `build aarch64-unknown-linux-gnu` once they've run on `dev` |
 | 0.4 | `release.yml`: semantic-release on `main`, attach the `aarch64` binary and its SHA-256 | ⛔ 0.3 | written 2026-12-18; not exercised: no release has been cut yet |
@@ -160,7 +160,7 @@ For bring-up and the core track to check:
 
 - **EC above 999 µS/cm.** The EC datasheet's example reply shows `1,413` with a comma, and the driver takes the first comma-separated field as the reading. Read a solution above 999 µS/cm in 1.4 and look at the raw bytes.
 - **The fake bus answers as the datasheets say**, not as the hardware has been seen to. Correct its replies and timings from 1.5.
-- **Temperature during EC calibration.** With an RTD configured, every round sends `T,<°C>` to the EC circuit, also between calibration steps, which [EC calibration](https://github.com/seedypod/sensors/blob/dev/knowledge/calibration/ec.md) says not to do. Fix it in `crates/sensorsd/src/probes.rs` before fitting an RTD.
+- **Temperature during EC calibration.** With an RTD configured, every round sends `T,<°C>` to the EC circuit, also between calibration steps, which [EC calibration](https://github.com/seedypod/sensorpod/blob/dev/knowledge/calibration/ec.md) says not to do. Fix it in `crates/sensorsd/src/probes.rs` before fitting an RTD.
 - **The display's rotation, offsets and pin labels** come from Adafruit's drivers and are unverified: the list is in [Display wiring](hardware/display.md#to-check-on-the-real-panel).
 - **The SSH login banner** has run over a real `sshd` in Debian containers, not on the Pi: check an interactive login, `ssh host true`, the `wifi` and `power` lines and how long a login takes ([SSH login banner](login-banner.md#not-checked-on-the-box)).
 - **What core's C.2 has to match** (request body, the `refused` reply, status codes) is in the module doc of `crates/sensorsd/src/publish/seedypod.rs`.

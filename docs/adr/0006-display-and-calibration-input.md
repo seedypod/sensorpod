@@ -4,7 +4,7 @@ title: "ADR 0006: Display and calibration input"
 description: "The on-box display only shows; calibration stays on the local page. No buttons. The display is an ST7789 driven by mipidsi over rppal."
 status: "draft"
 generated: {"by": "claude/fable-5.2", "at": "2026-12-18T07:05:00+00:00"}
-sources: [{"resource": "./0005-readings-and-publishing.md", "title": "ADR 0005: Readings, calibration and publishing"}, {"resource": "../hardware/display.md", "title": "Display wiring"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/knowledge/calibration/ph.md", "title": "pH calibration"}, {"resource": "https://github.com/seedypod/sensors/blob/dev/knowledge/calibration/ec.md", "title": "EC calibration"}, {"resource": "https://www.adafruit.com/product/5394", "title": "Adafruit: 1.9\" 320x170 Color IPS TFT Display (ST7789), product 5394"}, {"resource": "https://docs.rs/mipidsi/0.10.0/mipidsi/", "title": "mipidsi 0.10.0: MIPI DCS display driver for embedded-graphics"}]
+sources: [{"resource": "./0005-readings-and-publishing.md", "title": "ADR 0005: Readings, calibration and publishing"}, {"resource": "../hardware/display.md", "title": "Display wiring"}, {"resource": "https://github.com/seedypod/sensorpod/blob/dev/knowledge/calibration/ph.md", "title": "pH calibration"}, {"resource": "https://github.com/seedypod/sensorpod/blob/dev/knowledge/calibration/ec.md", "title": "EC calibration"}, {"resource": "https://www.adafruit.com/product/5394", "title": "Adafruit: 1.9\" 320x170 Color IPS TFT Display (ST7789), product 5394"}, {"resource": "https://docs.rs/mipidsi/0.10.0/mipidsi/", "title": "mipidsi 0.10.0: MIPI DCS display driver for embedded-graphics"}]
 ---
 
 # ADR 0006: Display and calibration input

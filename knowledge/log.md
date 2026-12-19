@@ -1,5 +1,9 @@
 # Knowledge update log
 
+## 2026-12-19
+
+- **Update**: the bundle's title and the link in [EC calibration protocol](calibration/ec.md) follow the repository's new name, `seedypod/sensorpod`.
+
 ## 2026-12-18
 
 - **Update**: [i3 InterLink and isolation](hardware/i3-interlink.md) no longer says the BOM and ADR 0003 are wrong about the slots: the BOM is corrected, and ADR 0003 carries a 2026-12-18 amendment.

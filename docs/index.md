@@ -2,7 +2,7 @@
 okf_version: "0.2"
 ---
 
-# seedypod sensors docs
+# sensorpod docs
 
 Developer and builder documentation, authored as an OKF v0.2 bundle (same
 profile as `knowledge/` and as seedypod/core). Concepts carry frontmatter with
