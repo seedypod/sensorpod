@@ -78,10 +78,20 @@ const reading = (sensor, v) => (v == null ? "–" : fmt(sensor, v) + (sensor ===
 
 // ---- the record ------------------------------------------------------------
 
+// What a response the box doubts most likely means. One side short of the 90 % a healthy probe gives
+// (the box's own rule) points at that side's buffer before it points at the probe.
+function offResponse(slope) {
+  const acid = slope.acid_pct < 90, base = slope.base_pct < 90;
+  if (base && !acid) return "The base side came out at " + slope.base_pct.toFixed(1) + " %, a little under the 90 % a healthy probe gives. With the acid side fine, suspect the pH 10.00 buffer first: it takes up carbon dioxide from the air and drifts down once opened. Redo that point with fresh buffer.";
+  if (acid && !base) return "The acid side came out at " + slope.acid_pct.toFixed(1) + " %, a little under the 90 % a healthy probe gives. With the base side fine, suspect the pH 4.00 buffer or a point saved before the reading settled. Redo that point with fresh buffer.";
+  if (acid && base) return "Both sides of the probe's response are under 90 %. Calibrate again with fresh buffers; if it stays, the probe is ageing and due for replacement.";
+  return "The probe's offset at pH 7 is larger than a healthy probe's. Calibrate again starting with fresh 7.00 buffer; if it stays, the probe is ageing.";
+}
+
 function nudge(s) {
   if (s.error) return ["bad", "The box can't ask the circuit right now: " + s.error];
   if (s.points === 0) return ["act", "Not calibrated. Don't rely on these readings until it is."];
-  if (s.slope && s.slope.health === "check") return ["act", "The probe's response is off. It may be ageing, or a buffer was contaminated: calibrate again with fresh buffers, and replace the probe if this stays."];
+  if (s.slope && s.slope.health === "check") return ["act", offResponse(s.slope)];
   if (s.sensor === "ph" && s.points < s.max_points) return ["", PLANS.ph.partial(s.points)];
   if (s.sensor === "ec" && s.points < s.max_points) return ["", "Calibrated with a single solution: accurate near it, less so across the whole range."];
   if (s.last_calibrated == null) return ["", "Calibrated, but this box has no record of when. Calibrating again will start one."];

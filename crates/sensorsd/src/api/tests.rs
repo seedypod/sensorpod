@@ -2602,6 +2602,7 @@ async fn clearing_history_deletes_one_sensors_readings_or_everyones() {
     );
     let (status, body) = b.post("/api/history/orp/clear", "").await;
     assert_eq!((status, error(&body).0), (StatusCode::NOT_FOUND, "not_found"));
+}
 
 /// A sensor's snapshots as the API lists them: (id, why, points), newest first.
 async fn snapshots(b: &Box, sensor: &str) -> Vec<(i64, String, u64)> {
