@@ -51,7 +51,9 @@ use serde_json::json;
 
 use super::calibration::{calibrates, points_of, Event, RESET};
 use super::error::ApiError;
+use super::snapshots::{BEFORE_RESTORE, RESTORED};
 use super::ApiState;
+use crate::history::Snapshot;
 use crate::probes::ProbeError;
 use crate::reading::SensorKind;
 use crate::settings::{Overrides, SaveError};
@@ -275,10 +277,48 @@ impl ApiState {
         }
     }
 
+    /// A calibration the box kept itself (see `snapshots`), back onto its
+    /// circuit by the way a backup's goes. The caller holds the bus. `Ok` is
+    /// the warnings; `Err` says why it wasn't restored.
+    pub(super) async fn restore_kept(&self, snapshot: Snapshot) -> Result<Vec<String>, String> {
+        let probe = Probe {
+            sensor: snapshot.sensor,
+            circuit: Some(snapshot.circuit),
+            firmware: Some(snapshot.firmware),
+            points: Some(snapshot.points),
+            strings: None,
+            // Written by this box; one it can't read back is restored without its dates.
+            record: serde_json::from_str(&snapshot.record).unwrap_or_default(),
+            error: None,
+        };
+        let part = self.restore_calibration(probe, snapshot.strings).await;
+        match part.error {
+            Some(why) => Err(why),
+            None => Ok(part.warnings),
+        }
+    }
+
     /// One probe's calibration, onto its circuit and into the log. The caller holds the bus.
     async fn restore_calibration(&self, probe: Probe, strings: Vec<String>) -> Part {
         let sensor = probe.sensor;
         let (name, part) = (sensor.as_str(), format!("calibration.{}", sensor.as_str()));
+        // What the circuit holds is about to be replaced: kept first, if it holds anything.
+        let mut warnings = Vec::new();
+        let kept = match self.circuit_status(sensor).await {
+            Ok(before) if before.points == 0 => Ok(None),
+            Ok(_) => self.keep_snapshot(sensor, BEFORE_RESTORE).await,
+            Err(e) => Err(e.message),
+        };
+        if let Err(why) = kept {
+            tracing::warn!(
+                sensor = name,
+                error = why,
+                "no snapshot of the calibration being replaced"
+            );
+            warnings.push(format!(
+                "The calibration this replaced wasn't kept, so the box can't put it back: no snapshot                  could be taken ({why})."
+            ));
+        }
         if let Err(e) = self.history.record_calibration(sensor, RESET, self.now_ms()) {
             return Part::failed(
                 part,
@@ -315,7 +355,6 @@ impl ApiState {
         };
         self.remember_points(after);
 
-        let mut warnings = Vec::new();
         if probe.points.is_some_and(|points| points != after.points) {
             warnings.push(format!(
                 "The backup was made with {} point(s) on the circuit, and it now holds {}.",
@@ -356,6 +395,9 @@ impl ApiState {
             points = after.points,
             "calibration restored from a backup"
         );
+        if after.points > 0 {
+            self.keep_snapshot_or_log(sensor, RESTORED).await;
+        }
         Part {
             part,
             restored: true,

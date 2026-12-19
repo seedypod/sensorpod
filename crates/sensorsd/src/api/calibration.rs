@@ -226,7 +226,7 @@ impl ApiState {
     }
 
     /// The circuit's side (or why it's missing) joined with the box's record.
-    fn calibration_status(
+    pub(super) fn calibration_status(
         &self,
         sensor: SensorKind,
         circuit: Result<CalStatus, ApiError>,
@@ -291,7 +291,7 @@ impl ApiState {
         })
     }
 
-    async fn circuit_status(&self, sensor: SensorKind) -> Result<CalStatus, ApiError> {
+    pub(super) async fn circuit_status(&self, sensor: SensorKind) -> Result<CalStatus, ApiError> {
         let status = self
             .probes
             .cal_status(sensor)
@@ -333,7 +333,7 @@ impl ApiState {
         DateTime::from_timestamp_millis(now.timestamp_millis()).unwrap_or(now)
     }
 
-    fn calibrated_sensor(&self, name: &str) -> Result<SensorKind, ApiError> {
+    pub(super) fn calibrated_sensor(&self, name: &str) -> Result<SensorKind, ApiError> {
         let sensor = self.sensor(name)?;
         if calibrates(sensor) {
             Ok(sensor)
@@ -512,6 +512,30 @@ async fn store(
     let before = state.circuit_status(sensor).await?;
     in_order(point, before.points, &state.calibration_log(sensor)?)?;
 
+    // What the probe said of the solution before the point changes what it says: the
+    // wizard's last live sample. Nothing more is asked of the circuit for it, and it is
+    // taken now, before a snapshot's seconds on the bus make it old.
+    let reading = match point {
+        CalPoint::Clear => None,
+        _ => state.just_read(sensor),
+    };
+
+    // What this step is about to replace, kept first (see `snapshots`).
+    let mut warnings = Vec::new();
+    if before.points > 0 && matches!(point, CalPoint::Clear | CalPoint::PhMid(_) | CalPoint::EcDry) {
+        if let Err(why) = state.keep_snapshot(sensor, &format!("before:{name}")).await {
+            tracing::warn!(
+                sensor = sensor.as_str(),
+                point = name,
+                error = why,
+                "no snapshot of the calibration being replaced"
+            );
+            warnings.push(format!(
+                "The calibration this step replaced wasn't kept, so the box can't put it back: no                  snapshot could be taken ({why})."
+            ));
+        }
+    }
+
     if sensor == SensorKind::Ec && matches!(point, CalPoint::EcDry | CalPoint::Clear) {
         let started = state.now_ms();
         state
@@ -529,19 +553,12 @@ async fn store(
             })?;
     }
 
-    // What the probe said of the solution before the point changes what it says: the
-    // wizard's last live sample. Nothing more is asked of the circuit for it.
-    let reading = match point {
-        CalPoint::Clear => None,
-        _ => state.just_read(sensor),
-    };
     let reference = match point {
         CalPoint::PhMid(v) | CalPoint::PhLow(v) | CalPoint::PhHigh(v) => Some(v),
         CalPoint::EcLow(v) | CalPoint::EcHigh(v) => Some(v),
         CalPoint::EcDry | CalPoint::Clear => None,
     };
 
-    let mut warnings = Vec::new();
     let after = match state.probes.calibrate(sensor, point).await {
         Ok(after) => {
             state.remember_points(after);
@@ -615,6 +632,9 @@ async fn store(
         points = after.points,
         "calibrated"
     );
+    if after.points > 0 {
+        state.keep_snapshot_or_log(sensor, &format!("after:{name}")).await;
+    }
     Ok(Calibrated {
         status: state.calibration_status(sensor, Ok(after))?,
         recorded: Event {
