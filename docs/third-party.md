@@ -39,7 +39,13 @@ fonts in `crates/sensorsd/assets/app.css`.
 
 The page's colours and spacing follow seedypod/core's design tokens
 (`web/src/globals.css`, AGPL-3.0 like this repository); they were written
-out again by hand, not copied as a file. Its icons are drawn for this page.
+out again by hand, not copied as a file.
+
+The page's icons are [Lucide](https://lucide.dev)'s (version 0.555.0, ISC
+licence, `vendor/lucide/LICENSE`): the shapes of the ones used are written
+into `util.js` and `index.html`, since the page loads nothing but its own
+files. The brand mark and the chart legend's swatches are drawn for this
+page.
 
 ## The display
 

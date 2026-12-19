@@ -148,7 +148,7 @@ a.glance { text-decoration: none; color: inherit; }
 .glance-row span:first-child svg { color: var(--lp-fg-2); }
 .glance-row span:nth-child(2) { color: var(--lp-fg-1); }
 .glance-row.old span:nth-child(2) { color: var(--lp-fg-3); }
-.glance-row svg { width: 12px; height: 12px; flex: none; color: var(--lp-fg-1); }
+.glance-row svg { width: 14px; height: 14px; flex: none; color: var(--lp-fg-1); }
 .nav { display: flex; flex-direction: column; gap: 2px; padding-top: 12px; border-top: 1px solid var(--lp-line-1); }
 .nav .label { font-size: 10px; padding: 0 10px 4px; }
 .nav a + .label { margin-top: 10px; }
@@ -203,11 +203,32 @@ noscript .notice { display: block; max-width: 1100px; margin: 0 auto 16px; }
 /* A figure in the verdict's sentence, set apart so the numbers can be found at a glance. */
 .figure { padding: 1px 6px; border: 1px solid var(--lp-line-1); border-radius: 6px; background: var(--lp-ink-glance); color: var(--lp-fg-1); white-space: nowrap; font-size: .92em; }
 .figure.off { border-color: var(--status-warn-border); background: var(--status-warn-bg); }
+/* A pH on its side of neutral, in the colours of the 4, 7 and 10 solutions. Said in the number too, never by colour alone. */
+:root { --ph-acid: var(--lp-red); --ph-neutral: var(--lp-amber); --ph-base: var(--lp-blue); }
+.figure.acid, .figure.neutral, .figure.base { border-left-width: 3px; }
+.figure.acid { border-left-color: var(--ph-acid); background: color-mix(in srgb, var(--ph-acid) 14%, transparent); }
+.figure.neutral { border-left-color: var(--ph-neutral); background: color-mix(in srgb, var(--ph-neutral) 14%, transparent); }
+.figure.base { border-left-color: var(--ph-base); background: color-mix(in srgb, var(--ph-base) 14%, transparent); }
+.glance-row span.ph-acid { color: var(--ph-acid); }
+.glance-row span.ph-neutral { color: var(--ph-neutral); }
+.glance-row span.ph-base { color: var(--ph-base); }
+/* Which way a reading is heading: green back toward its target, amber away from it. */
+svg.trend-icon.t-good { color: var(--lp-green); }
+svg.trend-icon.t-warn { color: var(--lp-amber); }
+svg.trend-icon.t-plain { color: var(--lp-fg-2); }
+.advice .figure { font-size: .9em; }
 .head-side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: 100%; }
 .next { display: flex; align-items: center; gap: 10px; font-size: 11px; color: var(--lp-fg-2); }
 .next-bar { flex: none; width: 72px; height: 3px; border-radius: 2px; background: var(--lp-line-2); overflow: hidden; position: relative; }
-.next button.link { color: var(--lp-fg-2); }
-.next button.link:disabled { text-decoration: none; cursor: default; }
+.head-controls { display: flex; align-items: center; gap: 8px; max-width: 100%; }
+.fast { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--lp-line-1); border-radius: 8px; background: none; color: var(--lp-fg-3); padding: 0 10px; min-height: 34px; font-size: 12px; white-space: nowrap; }
+.fast:hover { color: var(--lp-fg-1); }
+.fast-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--lp-fg-3); }
+.fast[aria-pressed="true"] { color: var(--lp-fg-1); background: var(--lp-ink-2); }
+.fast[aria-pressed="true"] .fast-dot { background: var(--lp-green); animation: fast-pulse 1.6s ease-in-out infinite; }
+.fast:disabled { cursor: default; }
+@keyframes fast-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .fast[aria-pressed="true"] .fast-dot { animation: none; } }
 .next-bar::after {
   content: ""; position: absolute; inset: 0; background: var(--lp-fg-3); transform-origin: left;
   transform: scaleX(var(--left, 0)); transition: transform 1s linear;
@@ -256,7 +277,7 @@ select, .field input {
 .facts { display: flex; flex-wrap: wrap; gap: 2px 14px; font: 400 11px/1.5 var(--font-mono); color: var(--lp-fg-2); min-height: 1.5em; }
 .facts span:empty { display: none; }
 .facts span { display: inline-flex; align-items: center; gap: 5px; }
-.facts svg { width: 12px; height: 12px; flex: none; }
+.facts svg { width: 14px; height: 14px; flex: none; }
 .figures { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
 .figures .stats { flex: 1 1 200px; }
 .since { font-size: 11px; color: var(--lp-fg-2); }

@@ -70,6 +70,11 @@ for a probe in a buffer and wrong for water in the tank.
 8. **From the page.** A "Read faster" control beside the countdown asks for
    ten minutes as `manual`, and ends them.
 
+**Amended 2026-12-18: the control is a button named Live.** The text link
+beside the countdown went unseen on the first box. It is now a button
+beside the time ranges, lit with the time it ends whenever the box is
+reading fast, whoever asked.
+
 ## Consequences
 
 - The API has no login, so anyone on the LAN can have the box read fast,

@@ -58,17 +58,26 @@ const CHIP = {
 const range2 = (t) => String(t.low) + " to " + String(t.high);
 const valued = (r) => fmt(r.sensor, r.value) + (r.sensor === "ph" ? "" : " " + r.unit);
 // A figure inside the verdict's sentence, set apart as a chip: marked here, drawn by `chips`.
-// `off` is for a value outside its target.
-const chip = (text, off) => (off ? "\u0002" : "\u0001") + text + "\u0003";
-const chips = (text) => text.split(/([\u0001\u0002][^\u0003]*\u0003)/).map((part) =>
-  (part[0] === "\u0001" || part[0] === "\u0002" ? el("span", { class: "figure mono" + (part[0] === "\u0002" ? " off" : ""), text: part.slice(1, -1) }) : part));
+// `off` is for a value outside its target, and a pH carries its side of neutral.
+const chip = (text, off, tone) => "\u0001" + (off ? "off " : "") + (tone || "") + "\u0002" + text + "\u0003";
+const chips = (text) => text.split(/(\u0001[^\u0003]*\u0003)/).map((part) => {
+  if (part[0] !== "\u0001") return part;
+  const [cls, words] = part.slice(1, -1).split("\u0002");
+  return el("span", { class: ("figure mono " + cls).trim(), text: words });
+});
+// Acid, neutral or base, in the colours of the 4, 7 and 10 calibration solutions: red, yellow, blue.
+const phTone = (value) => (value == null ? "" : value < 6 ? "acid" : value > 8 ? "base" : "neutral");
+// A reading as a chip, coloured when it is a pH.
+const valueChip = (r, off) => chip(valued(r), off, r.sensor === "ph" ? phTone(r.value) : "");
+// The numbers in a line of the box's advice, as chips: the range to get within, and how long to wait.
+const figures = (text) => text.replace(/(\d+(?:\.\d+)? to \d+(?:\.\d+)?(?: mS\/cm| minutes)?)/g, (found) => chip(found));
 
 // What a probe that isn't the headline gets said about it.
 function aside(r, s) {
   const m = meta(r.sensor);
   return {
-    good: m.short + " is " + chip(valued(r)) + ", inside its target",
-    off: m.short + " is " + r.position + " target at " + chip(valued(r), true),
+    good: m.short + " is " + valueChip(r) + ", inside its target",
+    off: m.short + " is " + r.position + " target at " + valueChip(r, true),
     suspect: "the " + m.short + " reading is doubted",
     uncal: "the " + m.probe.toLowerCase() + " isn't calibrated",
     stale: "the " + m.short + " reading is stale",
@@ -114,12 +123,12 @@ function verdict() {
       : meta(hit[0].r.sensor).short + " is " + hit[0].r.position + " target"),
       // Each value against its target, then the trend: once, when the probes share it.
       (hit) => {
-        const said = hit.map(({ r }) => [meta(r.sensor).short + " " + chip(valued(r), true) + " against " + chip(range2(r.target)), heading(state.cards[r.sensor])]);
+        const said = hit.map(({ r }) => [meta(r.sensor).short + " " + valueChip(r, true) + " against " + chip(range2(r.target)), heading(state.cards[r.sensor])]);
         if (said.every(([, trend]) => trend.words === said[0][1].words)) {
           return sentence(said.slice(0, -1).map(([text]) => text).join(", ") + (said.length > 1 ? ", and " : "") + said[said.length - 1][0])
-            + (said[0][1].words ? " " + said[0][1].words + ended(said.map(([, trend]) => trend)) + "." : "");
+            + (said[0][1].words ? " " + rich(said[0][1]) + ended(said.map(([, trend]) => trend)) + "." : "");
         }
-        return said.map(([text, trend]) => sentence(text + (trend.words ? ", " + trend.words.toLowerCase() + ended([trend]) : ""))).join(" ");
+        return said.map(([text, trend]) => sentence(text + (trend.words ? ", " + rich(trend, true) + ended([trend]) : ""))).join(" ");
       }],
   ];
   // Water has just gone in and is still mixing: where the readings sit against their targets
@@ -134,12 +143,12 @@ function verdict() {
   }
   if (all.every((one) => one.s === "waiting")) return { tone: "quiet", icon: "waiting", short: "Waiting", title: "Waiting for the first reading", more: "" };
   if (mixing) {
-    const now = all.filter((one) => one.s === "good" || one.s === "off").map(({ r, s }) => meta(r.sensor).short + " " + chip(valued(r), s === "off")).join(" · ");
+    const now = all.filter((one) => one.s === "good" || one.s === "off").map(({ r, s }) => meta(r.sensor).short + " " + valueChip(r, s === "off")).join(" · ");
     return { tone: "quiet", icon: "waiting", short: "Settling", title: "Top-off detected, waiting for it to settle",
       more: "EC fell from " + chip(fmt("ec", mixing.before.ec) + " mS/cm") + " at " + clock(Date.parse(mixing.at)) + ", so water went in." + (now ? " Now " + now + ", still mixing." : "") + " Wait for it to settle before adjusting anything." };
   }
   return { tone: "good", icon: "check", short: "In target", title: "The water is fine",
-    more: all.filter((one) => one.s === "good").map(({ r }) => meta(r.sensor).short + " " + chip(valued(r))).join(" · ") + (all.length > 1 ? ", all inside target." : ", inside its target.") };
+    more: all.filter((one) => one.s === "good").map(({ r }) => meta(r.sensor).short + " " + valueChip(r)).join(" · ") + (all.length > 1 ? ", all inside target." : ", inside its target.") };
 }
 
 // Rewritten only when it changes, so a screen reader hears a change once and not every minute.
@@ -153,7 +162,7 @@ function showVerdict() {
   once($("verdict-more"), v.more + (v.calibrate ? "+" : ""), () => [...chips(v.more), ...(v.calibrate ? [" ", el("a", { href: "#calibration", text: "Calibrate" })] : [])]);
   // What to do next, in the box's own words and order. A settling top-off has said its one thing already.
   const data = state.readings, todo = data && state.online !== false && v.short !== "Settling" ? data.advice || [] : [];
-  once($("advice"), todo.map((a) => a.text).join("|"), () => todo.map((a) => el("li", { text: a.text })));
+  once($("advice"), todo.map((a) => a.text).join("|"), () => todo.map((a) => el("li", null, chips(figures(a.text)))));
   $("advice").hidden = todo.length === 0;
   return v;
 }
@@ -161,10 +170,14 @@ function showVerdict() {
 // The same verdict on every view: a block in the sidebar, and on a phone a dot on the Readings tab.
 function showOutside(v, rows) {
   const dot = { good: "", warn: " warn", bad: " bad", quiet: " off" }[v.tone];
-  once($("glance"), v.tone + v.icon + v.short + rows.join(), () => [
+  once($("glance"), v.tone + v.icon + v.short + rows.map((row) => row.map((part) => (part && part.way ? part.way + part.tone : part)).join()).join(), () => [
     el("span", { class: "glance-verdict s-" + v.tone }, icon(v.icon), v.short),
-    ...rows.map(([cls, name, value, way, sensor]) => el("span", { class: "glance-row " + cls }, el("span", null, icon(sensor), name), el("span", { text: value }), way ? icon(way) : null))]);
-  $("glance").setAttribute("aria-label", v.title + ". " + rows.map(([, name, value, way]) => name + " " + value + (way ? ", " + (way === "steady" ? "steady" : "going " + way) : "")).join(". ") + ".");
+    ...rows.map(([cls, name, value, going, sensor, tone]) => {
+      const arrow = going ? icon(going.way) : null;
+      if (arrow) arrow.classList.add("trend-icon", going.tone);
+      return el("span", { class: "glance-row " + cls }, el("span", null, icon(sensor), name), el("span", { class: tone ? "ph-" + tone : "", text: value }), arrow);
+    })]);
+  $("glance").setAttribute("aria-label", v.title + ". " + rows.map(([, name, value, going]) => name + " " + value + (going ? ", " + (going.way === "steady" ? "steady" : "going " + going.way) : "")).join(". ") + ".");
   $("glance").hidden = rows.length === 0;
   $("tab-dot").className = "dot" + dot;
   $("tab-dot").hidden = !state.readings && state.online !== false;
@@ -172,6 +185,26 @@ function showOutside(v, rows) {
 }
 
 // ---- trend ---------------------------------------------------------------------
+
+// A trend's words with its amount as a chip, for the verdict; `inside` is mid-sentence.
+function rich(trend, inside) {
+  const words = inside ? trend.words.toLowerCase() : trend.words;
+  return trend.amount ? words.replace(trend.amount, chip(trend.amount)) : words;
+}
+// Which arrow, and what colour: green when the reading is heading back to its target, amber
+// when it is leaving it or already outside and going further, and plain otherwise.
+function heading2(trend, r) {
+  const way = trend.change > 0 ? "up" : trend.change < 0 ? "down" : "steady";
+  const back = (r.position === "above" && way === "down") || (r.position === "below" && way === "up");
+  const away = (r.position === "above" && way === "up") || (r.position === "below" && way === "down");
+  return { way, tone: back ? "t-good" : away ? "t-warn" : "t-plain" };
+}
+function trendIcon(trend, r) {
+  const { way, tone } = heading2(trend, r);
+  const svg = icon(way);
+  svg.classList.add("trend-icon", tone);
+  return svg;
+}
 
 // The newest reading against the one an hour before it, from the hour the page
 // holds. Nothing until the box has a quarter of an hour of readings.
@@ -184,7 +217,7 @@ function trendOf(c) {
     const first = c.hour.find((p) => p.t > c.calEnd), change = newest.v - first.v;
     const settled = newest.t - first.t >= LIMITS.trendAfterMin * 60e3 && Math.abs(change) >= (LIMITS.trend[c.sensor] || 0);
     if (!settled) return { change: 0, words: "Steady since calibration", ended: c.calEnd };
-    return { change, words: (change > 0 ? "Up " : "Down ") + fmt(c.sensor, Math.abs(change)) + " since calibration", ended: c.calEnd };
+    return { change, amount: fmt(c.sensor, Math.abs(change)), words: (change > 0 ? "Up " : "Down ") + fmt(c.sensor, Math.abs(change)) + " since calibration", ended: c.calEnd };
   }
   // A top-off is a step, not a drift: nothing is said across it. While the water mixes the
   // trend is that it is settling, and afterwards it counts from where it settled.
@@ -196,7 +229,7 @@ function trendOf(c) {
       const first = c.hour.find((p) => p.t >= rested) || newest, change = newest.v - first.v;
       const moved = newest.t - first.t >= LIMITS.trendAfterMin * 60e3 && Math.abs(change) >= (LIMITS.trend[c.sensor] || 0);
       if (!moved) return { change: 0, words: "Steady since the top-off" };
-      return { change, words: (change > 0 ? "Up " : "Down ") + fmt(c.sensor, Math.abs(change)) + " since the top-off" };
+      return { change, amount: fmt(c.sensor, Math.abs(change)), words: (change > 0 ? "Up " : "Down ") + fmt(c.sensor, Math.abs(change)) + " since the top-off" };
     }
   }
   const want = newest.t - HOUR;
@@ -209,7 +242,7 @@ function trendOf(c) {
   const change = newest.v - then.v, minutes = Math.round((newest.t - then.t) / 60e3);
   const over = minutes >= 55 ? "the last hour" : "the last " + minutes + " min";
   if (Math.abs(change) < (LIMITS.trend[c.sensor] || 0)) return { change: 0, words: "Steady over " + over };
-  return { change, words: (change > 0 ? "Up " : "Down ") + fmt(c.sensor, Math.abs(change)) + " over " + over };
+  return { change, amount: fmt(c.sensor, Math.abs(change)), words: (change > 0 ? "Up " : "Down ") + fmt(c.sensor, Math.abs(change)) + " over " + over };
 }
 
 // ---- current readings ----------------------------------------------------
@@ -303,7 +336,7 @@ function showReadings() {
     c.root.dataset.state = s;
     const read = age == null ? "" : "Read " + ago(age) + ".";
     const trend = live ? trendOf(c) : null;
-    once(c.trend, trend ? trend.words : "", () => (trend ? [icon(trend.change > 0 ? "up" : trend.change < 0 ? "down" : "steady"), trend.words] : []));
+    once(c.trend, trend ? trend.words + heading2(trend, r).tone : "", () => (trend ? [trendIcon(trend, r), trend.words] : []));
     c.target.textContent = "Target " + range2(r.target) + (r.sensor === "ph" ? "" : " " + r.unit);
     let note = read, link = null;
     if (s === "lost") note = "No word from the box. " + (read && "This was read " + ago(age) + ".");
@@ -318,7 +351,7 @@ function showReadings() {
     c.r = r;
     if (c.look !== look) { const fresh = c.look != null && c.look.split("/")[2] !== range2(r.target); c.look = look; c.isLive = live; drawChart(c, fresh); }
     showSince(c);
-    glance.push([live && s !== "suspect" ? "" : "old", meta(r.sensor).short, fmt(r.sensor, trusted ? trusted.v : r.value), trend ? (trend.change > 0 ? "up" : trend.change < 0 ? "down" : "steady") : "", r.sensor]);
+    glance.push([live && s !== "suspect" ? "" : "old", meta(r.sensor).short, fmt(r.sensor, trusted ? trusted.v : r.value), trend ? heading2(trend, r) : null, r.sensor, r.sensor === "ph" ? phTone(trusted ? trusted.v : r.value) : ""]);
   }
   showOutside(v, glance);
   $("clock-note").hidden = data.clock_synchronized !== false;
@@ -338,12 +371,18 @@ function showNext() {
   $("next-text").textContent = left > 0.5 ? "next reading in " + span(left) : left > -data.interval_s ? "reading now…" : "no reading lately";
   $("next").title = n + (n === 1 ? " probe" : " probes") + ", read every " + span(data.interval_s) + (data.boost ? " until " + clock(Date.parse(data.boost.until)) + ", then at the regular interval" : "");
   $("next-bar").style.setProperty("--left", Math.max(0, Math.min(1, left / data.interval_s)).toFixed(3));
-  // Asked for from here, it can be ended from here; the pump's or a top-off's run their course.
-  const mine = !!data.boost && data.boost.reasons.some((r) => r.reason === "manual");
-  $("faster").textContent = mine ? "Stop reading faster" : data.boost ? "Faster until " + clock(Date.parse(data.boost.until)) : "Read faster";
-  $("faster").disabled = !!data.boost && !mine;
-  $("faster").dataset.mine = mine ? "1" : "";
+  // Live: asked for from here, it can be ended from here; the pump's or a top-off's run their course.
+  const mine = !!data.boost && data.boost.reasons.some((r) => r.reason === "manual"), live = $("faster");
+  live.hidden = false;
+  live.setAttribute("aria-pressed", String(!!data.boost));
+  live.disabled = !!data.boost && !mine;
+  live.dataset.mine = mine ? "1" : "";
+  $("faster-text").textContent = data.boost ? "Live until " + clock(Date.parse(data.boost.until)) : "Live";
+  live.title = mine ? "Reading every " + span(data.interval_s) + ". Press to go back to the regular interval."
+    : data.boost ? "Reading every " + span(data.interval_s) + " because " + data.boost.reasons.map((r) => WHY_FAST[r.reason] || r.reason).join(" and ") + "."
+      : "Read every 10 seconds for ten minutes, to watch something as it happens.";
 }
+const WHY_FAST = { pump: "the pump is running", top_off: "a top-off is settling" };
 
 // Ten minutes of fast readings, or the end of them.
 async function readFaster() {

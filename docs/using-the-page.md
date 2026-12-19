@@ -63,11 +63,18 @@ above target", then each value against its target ("pH 7.67 against 5.5 to
 share it. The reason a reading is doubted is said here and nowhere else;
 the cards carry only the status word.
 
-Beside the time ranges, the page counts down to the next reading. **Read
-faster** there has the box read every ten seconds for ten minutes, for
-when you are at the tank adding something and want to watch it mix; the
-same control stops it. When seedypod has asked, because the pump is
-running, it says until when instead.
+Beside the time ranges is **Live**. Press it and the box reads every ten
+seconds for ten minutes, for when you are at the tank adding something
+and want to watch it mix; press it again to stop. It lights by itself,
+with the time it ends, when seedypod has asked because the pump is running
+or the box is watching a top-off settle; those run their course. Under it
+the page counts down to the next reading.
+
+Numbers in the verdict and in the list under it are set apart as chips. A
+pH chip carries a coloured edge for its side of neutral, in the colours of
+the calibration solutions: red below 6, yellow from 6 to 8, blue above 8.
+The colour is a reminder of the scale, not a judgement; whether a reading
+is right for the tank is what the target says.
 
 The same verdict shows on every view. On a wide screen it is a block in the
 sidebar: the verdict in two words, then each probe's value with an arrow
@@ -83,6 +90,9 @@ chart.
   target, Below target, Doubted, Not calibrated, Stale, Not answering,
   Waiting (no reading yet) or No contact. A value the page can't vouch for
   is dimmed.
+- **The trend's arrow** is green when the reading is heading back toward
+  its target, amber when it is outside and moving further away, and plain
+  otherwise. The sidebar's arrows follow the same rule.
 - **The trend** compares the newest good reading with the one an hour
   before: "Up 0.12 over the last hour", or "Steady" when the change is
   under 0.05 pH or 0.025 mS/cm. It shows nothing until the box has a

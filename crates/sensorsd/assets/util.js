@@ -59,32 +59,37 @@ export function sv(tag, attrs, text) {
   if (text != null) node.textContent = text;
   return node;
 }
-// A different shape per status, so it never rests on colour alone.
+// A different shape per status, so it never rests on colour alone. The shapes are
+// Lucide's (ISC, docs/third-party.md), copied in: nothing is loaded from anywhere else.
+// A string is a path; an array is a circle's cx, cy and r.
+const SHAPES = {
+  good: [[12, 12, 10], "m9 12 2 2 4-4"],
+  suspect: ["m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3", "M12 9v4", "M12 17h.01"],
+  stale: ["M12 6v6l4 2", [12, 12, 10]],
+  error: [[12, 12, 10], "m15 9-6 6", "m9 9 6 6"],
+  waiting: [[12, 12, 10], "M17 12h.01", "M12 12h.01", "M7 12h.01"],
+  // A link with its middle missing: the page has lost the box.
+  lost: ["m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71",
+    "m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71", "M8 2v3", "M2 8h3", "M16 19v3", "M19 16h3"],
+  check: ["M20 6 9 17l-5-5"],
+  // Which way a reading is heading.
+  steady: ["M18 8L22 12L18 16", "M2 12H22"],
+  up: ["M16 7h6v6", "m22 7-8.5 8.5-5-5L2 17"],
+  down: ["M16 17h6v-6", "m22 17-8.5-8.5-5 5L2 7"],
+  cross: ["M18 6 6 18", "m6 6 12 12"],
+  // Something worth knowing, not a fault.
+  info: [[12, 12, 10], "M12 16v-4", "M12 8h.01"],
+  // The measurements: a drop for pH, a bolt for conductivity, a thermometer for temperature.
+  ph: ["M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"],
+  ec: ["M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"],
+  water_temp: ["M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"],
+};
 export function icon(status) {
-  const svg = sv("svg", { viewBox: "0 0 16 16", "aria-hidden": "true", fill: "none", stroke: "currentColor",
-    "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round" });
-  const shapes = {
-    good: ["M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z", "M4.8 8.2l2.2 2.2l4.3-4.6"],
-    suspect: ["M8 2L14.8 14H1.2z", "M8 6.5v3.5", "M8 12v.2"],
-    stale: ["M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z", "M8 4.5V8l2.6 1.6"],
-    error: ["M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z", "M5.6 5.6l4.8 4.8", "M10.4 5.6l-4.8 4.8"],
-    waiting: ["M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z", "M5 8h.1", "M8 8h.1", "M11 8h.1"],
-    // A link with its middle missing: the page has lost the box.
-    lost: ["M6.6 9.4L5.1 10.9a2.1 2.1 0 0 1-3-3L3.9 6.1", "M9.4 6.6l1.5-1.5a2.1 2.1 0 0 1 3 3L12.1 9.9", "M5.2 2.2v1.6", "M2.2 5.2h1.6", "M10.8 13.8v-1.6", "M13.8 10.8h-1.6"],
-    check: ["M2.8 8.6l3.4 3.4l7-7.6"],
-    // Which way a reading is heading.
-    steady: ["M2 8h12", "M10 4l4 4-4 4"],
-    up: ["M3.5 12.5l9-9", "M6 3.5h6.5V10"],
-    down: ["M3.5 3.5l9 9", "M6 12.5h6.5V6"],
-    cross: ["M3.5 3.5l9 9", "M12.5 3.5l-9 9"],
-    // Something worth knowing, not a fault.
-    info: ["M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z", "M8 7.2v4", "M8 4.8v.2"],
-    // The measurements: a drop for pH, a bolt for conductivity, a thermometer for temperature.
-    ph: ["M8 1.8C6 4.6 3.8 7 3.8 9.8a4.2 4.2 0 0 0 8.4 0C12.2 7 10 4.6 8 1.8z", "M6.3 10.2a1.8 1.8 0 0 0 1.5 1.6"],
-    ec: ["M9.2 1.5L3.6 9h4l-.8 5.5L12.4 7h-4z"],
-    water_temp: ["M8 1.8a1.6 1.6 0 0 0-1.6 1.6v5.4a3 3 0 1 0 3.2 0V3.4A1.6 1.6 0 0 0 8 1.8z", "M8 6v5"],
-  };
-  for (const d of shapes[status] || shapes.waiting) svg.append(sv("path", { d }));
+  const svg = sv("svg", { viewBox: "0 0 24 24", "aria-hidden": "true", fill: "none", stroke: "currentColor",
+    "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round" });
+  for (const shape of SHAPES[status] || SHAPES.waiting) {
+    svg.append(typeof shape === "string" ? sv("path", { d: shape }) : sv("circle", { cx: shape[0], cy: shape[1], r: shape[2] }));
+  }
   return svg;
 }
 
