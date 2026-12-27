@@ -16,17 +16,31 @@ permissions:
 
 jobs:
   check:
+    permissions:
+      contents: read
+      id-token: write
     name: fmt + clippy + test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
+          components: rustfmt, clippy, llvm-tools-preview
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
-      - run: cargo test --locked --workspace --all-features
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@cargo-llvm-cov
+      - run: cargo llvm-cov --locked --workspace --all-features --lcov --output-path lcov.info
+      - name: Upload Rust coverage to Codecov
+        uses: codecov/codecov-action@v5
+        with:
+          use_oidc: true
+          use_pypi: true
+          fail_ci_if_error: false
+          disable_search: true
+          files: lcov.info
+          flags: rust
       # The SSH login banner (docs/login-banner.md): its scripts linted, then run on a
       # pseudo-terminal against a fake sensorsd, with the check that logo.frames is
       # what the generator makes of logo.png. rsvg-convert is for a logo that is an SVG.

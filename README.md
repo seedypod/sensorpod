@@ -6,10 +6,19 @@ page and history. It works on its own, and it can post its readings to
 [seedypod](https://github.com/seedypod/core) or to anything else that accepts
 them.
 
+<p align="center">
+  <a href="https://github.com/seedypod/sensorpod/actions/workflows/rust.yml"><img src="https://github.com/seedypod/sensorpod/actions/workflows/rust.yml/badge.svg?branch=dev" alt="Rust tests and ARM64 build" /></a>
+  <a href="https://github.com/seedypod/sensorpod/actions/workflows/knowledge.yml"><img src="https://github.com/seedypod/sensorpod/actions/workflows/knowledge.yml/badge.svg?branch=dev" alt="Knowledge validation" /></a>
+  <a href="https://codecov.io/gh/seedypod/sensorpod"><img src="https://codecov.io/gh/seedypod/sensorpod/branch/dev/graph/badge.svg" alt="Codecov" /></a>
+  <a href="https://github.com/seedypod/sensorpod/releases/tag/dev-latest"><img src="https://github.com/seedypod/sensorpod/actions/workflows/dev-release.yml/badge.svg?branch=dev" alt="Dev release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL_v3-blue.svg" alt="License: AGPL v3" /></a>
+  <a href="docs/index.md"><img src="https://img.shields.io/badge/docs-sensorpod-blue" alt="Docs" /></a>
+  <a href="https://sensorpod.vercel.app"><img src="https://img.shields.io/badge/live_demo-sensorpod.vercel.app-brightgreen" alt="Live demo" /></a>
+</p>
+
 **[Try the demo](https://sensorpod.vercel.app)**: the box's own page in your
 browser, on a made-up tank with simulated readings.
-**[Read the docs](https://seedypod.github.io/sensorpod/)**: the guides below,
-on seedypod's documentation site.
+**[Read the docs](docs/index.md)** for setup, calibration and troubleshooting.
 
 **Status:** the first box is running: it reads, has been calibrated from
 its page, updates itself, and posts to a seedypod tower. There is no stable

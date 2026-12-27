@@ -320,11 +320,15 @@ mod tests {
         frames: Arc<Mutex<Vec<Framebuffer>>>,
         opens: Arc<AtomicUsize>,
         unplugged: Arc<AtomicBool>,
+        write_failed: Arc<tokio::sync::Notify>,
     }
 
     impl Panel for Fake {
         fn show(&mut self, frame: &Framebuffer) -> anyhow::Result<()> {
-            anyhow::ensure!(!self.unplugged.load(Ordering::SeqCst), "write failed");
+            if self.unplugged.load(Ordering::SeqCst) {
+                self.write_failed.notify_one();
+                anyhow::bail!("write failed");
+            }
             self.frames.lock().unwrap().push(frame.clone());
             Ok(())
         }
@@ -457,15 +461,16 @@ mod tests {
         assert!((2..=6).contains(&opens), "{opens} opens");
 
         fake.unplugged.store(false, Ordering::SeqCst);
-        tokio::time::sleep(SOON * 2).await;
-        tx.send_replace(round(7.0));
         fake.wait_for_frames(1).await;
 
         // A write that fails drops the panel; the next frame opens it again.
         let opens = fake.opens.load(Ordering::SeqCst);
         fake.unplugged.store(true, Ordering::SeqCst);
         tx.send_replace(round(7.1));
-        tokio::time::sleep(SOON * 2).await;
+        // Rendering can take longer than the retry delay under coverage.
+        tokio::time::timeout(Duration::from_secs(10), fake.write_failed.notified())
+            .await
+            .expect("the unplugged panel should fail a write");
         fake.unplugged.store(false, Ordering::SeqCst);
         tx.send_replace(round(7.2));
         fake.wait_for_frames(2).await;
