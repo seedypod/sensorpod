@@ -206,10 +206,9 @@ noscript .notice { display: block; max-width: 1100px; margin: 0 auto 16px; }
 .figure.off { border-color: var(--status-warn-border); background: var(--status-warn-bg); }
 /* A pH on its side of neutral, in the colours of the 4, 7 and 10 solutions. Said in the number too, never by colour alone. */
 :root { --ph-acid: var(--lp-red); --ph-neutral: var(--lp-amber); --ph-base: var(--lp-blue); }
-.figure.acid, .figure.neutral, .figure.base { border-left-width: 3px; }
-.figure.acid { border-left-color: var(--ph-acid); background: color-mix(in srgb, var(--ph-acid) 14%, transparent); }
-.figure.neutral { border-left-color: var(--ph-neutral); background: color-mix(in srgb, var(--ph-neutral) 14%, transparent); }
-.figure.base { border-left-color: var(--ph-base); background: color-mix(in srgb, var(--ph-base) 14%, transparent); }
+.figure.acid { background: color-mix(in srgb, var(--ph-acid) 14%, transparent); }
+.figure.neutral { background: color-mix(in srgb, var(--ph-neutral) 14%, transparent); }
+.figure.base { background: color-mix(in srgb, var(--ph-base) 14%, transparent); }
 .glance-row span.ph-acid { color: var(--ph-acid); }
 .glance-row span.ph-neutral { color: var(--ph-neutral); }
 .glance-row span.ph-base { color: var(--ph-base); }
