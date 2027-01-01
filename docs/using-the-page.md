@@ -3,7 +3,7 @@ type: "Guide"
 title: "Using the page"
 description: "A tour of the box's local page for the person looking after a tank: what the Readings, Calibration, Settings and API views show, what each word and warning means and what to do about it, and a first calibration from dry probe to pH 10."
 status: "draft"
-generated: {"by": "claude/fable-5.2", "at": "2026-12-19T04:30:00+00:00"}
+generated: {"by": "claude/fable-5.2", "at": "2027-01-01T23:10:00+00:00"}
 sources: [{"resource": "https://github.com/seedypod/sensorpod/blob/dev/crates/sensorsd/assets/app.js", "title": "crates/sensorsd/assets/app.js: the Readings view, the verdict line, trends and charts"}, {"resource": "https://github.com/seedypod/sensorpod/blob/dev/crates/sensorsd/assets/calibrate.js", "title": "crates/sensorsd/assets/calibrate.js: the calibration record, the wizard, clearing and earlier states"}, {"resource": "https://github.com/seedypod/sensorpod/blob/dev/crates/sensorsd/assets/settings.js", "title": "crates/sensorsd/assets/settings.js: the Settings view"}, {"resource": "https://github.com/seedypod/sensorpod/blob/dev/crates/sensorsd/assets/backup.js", "title": "crates/sensorsd/assets/backup.js: the Backup card"}, {"resource": "https://github.com/seedypod/sensorpod/blob/dev/crates/sensorsd/assets/update.js", "title": "crates/sensorsd/assets/update.js: the Software card"}, {"resource": "https://github.com/seedypod/sensorpod/blob/dev/crates/sensorsd/assets/util.js", "title": "crates/sensorsd/assets/util.js: the thresholds the page judges by"}, {"resource": "https://github.com/seedypod/sensorpod/blob/dev/knowledge/calibration/ph.md", "title": "pH calibration protocol: order, buffers by temperature, slope, probe care"}, {"resource": "https://github.com/seedypod/sensorpod/blob/dev/knowledge/calibration/ec.md", "title": "EC calibration protocol: dry, low and high, and when readings change"}, {"resource": "./adr/0008-watching-a-probe.md", "title": "ADR 0008: Watching a probe (the steady rule, Save anyway, opening on a later point)"}, {"resource": "./adr/0013-calibration-snapshots.md", "title": "ADR 0013: Calibration snapshots"}]
 ---
 
@@ -102,6 +102,15 @@ chart.
   A top-off is treated the same way: "Settling after a top-off" while the
   water mixes, then "Steady since the top-off", counted from where it
   settled. A step is never reported as a trend.
+- **Change** is the line under the trend: how far the reading has moved
+  over the last hour, 6 hours, 24 hours and 7 days, side by side, as
+  `uptime` gives its load averages: "Change 1h +0.01 6h −0.32 24h −0.27".
+  Each figure is the average of the newest 15 minutes of good readings
+  less the average of the same 15 minutes that long ago, so one noisy
+  reading moves none of them. A top-off or a feed is in these figures: it
+  is a change, though not a trend. A stretch the box has no readings from
+  the start of is left out, and one with a calibration in it shows "–",
+  because what was read before it is on another scale.
 - **The target** is the range from Settings. It draws the band on the chart
   and decides "above" and "below". It never changes what is recorded or
   sent anywhere.
@@ -134,6 +143,28 @@ minimum, average and maximum, and not sent to seedypod.
 
 Pick a range above the cards: **1h, 6h, 24h, 7d, 30d**. The same range
 applies to every card.
+
+The box keeps every reading it takes, each at its own time: one per probe
+every interval (30 seconds by default, 10 while Live or while the pump or
+a top-off has it reading fast). Nothing is rolled up into minutes or hours
+when it is stored. Only the drawing is: a range with more than 500
+readings is drawn as averages, 5 minutes each over 24 hours and 2 hours
+each over 30 days, and zooming in gets back to the readings themselves.
+
+- **Point at the chart**, or tap it, and the reading there is marked with
+  its value and time beside it; drawn as averages, also the lowest and
+  highest in that average. The same words are on the line under the chart.
+  The arrow keys step through the readings.
+- **Zoom in** by dragging across the stretch you want, by pinching with
+  two fingers, or with Ctrl and the scroll wheel (a pinch on a trackpad).
+  From the keyboard, plus and minus zoom about the marked reading. Every
+  card zooms together. The box is asked for that stretch's own readings,
+  so a zoomed chart shows each one once the stretch holds 500 or fewer,
+  and closer averages until then. Zooming stops at two minutes.
+- **Zoom back out** with the button that appears beside the ranges and
+  names the stretch shown, by double-clicking a chart, by pressing 0, or
+  by picking a range. A stretch that reaches now keeps up with new
+  readings; one that ends earlier stays where it is.
 
 - A short range is drawn reading by reading. A long one is drawn as
   averages with their lowest and highest, so a spike still shows.

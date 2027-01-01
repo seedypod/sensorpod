@@ -3,7 +3,7 @@
 // No build step, nothing loaded from anywhere but this box.
 
 import { Chart, loadThree } from "./chart.js";
-import { $, el, sv, icon, api, post, meta, fmt, ago, span, day, clock, why, TABS, LIMITS, state, on } from "./util.js";
+import { $, el, sv, icon, api, post, meta, fmt, ago, span, day, clock, clockS, why, TABS, LIMITS, state, on } from "./util.js";
 import { loadCalibration } from "./calibrate.js";
 import { showSettings, buildSettings, leaveSettings } from "./settings.js";
 import { loadUpdate, updating, watching } from "./update.js";
@@ -19,6 +19,13 @@ const RANGES = [
 const SPAN_MS = { h: 3600e3, d: 86400e3 };
 const spanOf = (range) => parseInt(range.key, 10) * SPAN_MS[range.key.slice(-1)];
 const HOUR = 3600e3;
+// Zooming in stops at this much time, and a zoomed stretch with more readings than a chart draws comes as this many buckets.
+const ZOOM_MIN_MS = 2 * 60e3, ZOOM_BUCKETS = 300;
+// The stretches each card gives its change over, side by side as `uptime` gives its load averages. Each compares
+// two averages of CHANGE_EVERY_MIN minutes, so one noisy reading moves none of them.
+const CHANGES = [["1h", HOUR, "the last hour"], ["6h", 6 * HOUR, "6 hours"], ["24h", 24 * HOUR, "24 hours"], ["7d", 168 * HOUR, "7 days"]];
+// One bucket more than the longest stretch, so the newest has its counterpart that long before.
+const CHANGE_EVERY_MIN = 15, CHANGE_BUCKETS = (168 * 60) / CHANGE_EVERY_MIN + 1, CHANGE_LAST = CHANGE_BUCKETS * CHANGE_EVERY_MIN + "m";
 
 // Rebuild what a node holds only when what it says has changed, so a link in it keeps
 // its focus and a screen reader isn't told the same thing every second.
@@ -245,6 +252,32 @@ function trendOf(c) {
   return { change, amount: fmt(c.sensor, Math.abs(change)), words: (change > 0 ? "Up " : "Down ") + fmt(c.sensor, Math.abs(change)) + " over " + over };
 }
 
+// How far the reading has moved over each of CHANGES: the newest quarter of an hour of good readings against
+// the same quarter that long before. A stretch the box has no readings from the start of is left out, and one
+// with a calibration in it says so: what was read before it is on another scale.
+function changesOf(c) {
+  const long = c.long;
+  if (!long) return [];
+  const newest = long.buckets[long.buckets.length - 1];
+  if (!newest || long.to - newest.t > long.width * 3) return [];
+  const out = [];
+  for (const [label, ms, words] of CHANGES) {
+    const then = long.buckets.find((b) => Math.abs(b.t - (newest.t - ms)) < long.width / 2);
+    if (long.calibrated.some((t) => t > newest.t - ms)) out.push({ label, words, change: null });
+    else if (then) out.push({ label, words, change: newest.v - then.v });
+  }
+  return out;
+}
+function showChanges(c) {
+  const list = changesOf(c), signed = (v) => (v > 0 ? "+" : v < 0 ? "\u2212" : "") + fmt(c.sensor, Math.abs(v));
+  const shown = list.map((x) => ({ ...x, text: x.change == null ? "\u2013" : fmt(c.sensor, Math.abs(x.change)) === fmt(c.sensor, 0) ? fmt(c.sensor, 0) : signed(x.change) }));
+  once(c.changes, shown.map((x) => x.label + x.text).join(), () => (shown.length ? [el("span", { class: "over", text: "Change" }),
+    ...shown.map((x) => el("span", { class: x.change == null ? "none" : "", title: x.change == null ? "Calibrated within " + x.words + ", so there is nothing to compare with" : "Over " + x.words },
+      el("span", { class: "over", text: x.label + " " }), x.text))] : []));
+  c.changes.setAttribute("aria-label", shown.length ? "Change " + shown.map((x) => "over " + x.words + ": " + (x.change == null ? "calibrated since" :
+    x.text === fmt(c.sensor, 0) ? "none" : (x.change > 0 ? "up " : "down ") + fmt(c.sensor, Math.abs(x.change)))).join("; ") : "");
+}
+
 // ---- current readings ----------------------------------------------------
 
 function card(sensor, unit) {
@@ -256,6 +289,7 @@ function card(sensor, unit) {
   c.src = el("span", { class: "src", text: m.circuit });
   c.trend = el("span");
   c.target = el("span");
+  c.changes = el("p", { class: "changes", title: "The average of the newest " + CHANGE_EVERY_MIN + " minutes of good readings against the same " + CHANGE_EVERY_MIN + " minutes that long ago" });
   c.note = el("p", { class: "note" });
   c.box = el("div", { class: "chart" });
   c.since = el("p", { class: "since" });
@@ -265,7 +299,7 @@ function card(sensor, unit) {
     el("div", { class: "reading-head" }, el("h2", { id: "h-" + sensor, text: m.name }), c.src),
     el("div", { class: "reading-now" }, c.value, c.status),
     el("p", { class: "facts" }, c.trend, c.target),
-    c.note, c.box,
+    c.changes, c.note, c.box,
     el("div", { class: "figures" },
       el("dl", { class: "stats" }, el("div", null, el("dt", { text: "min" }), c.low), el("div", null, el("dt", { text: "avg" }), c.avg), el("div", null, el("dt", { text: "max" }), c.high)),
       c.since),
@@ -281,7 +315,7 @@ function card(sensor, unit) {
     c.dated = !!(c.range && c.range.dated);
     showSince(c);
     showLegend();
-  });
+  }, zoomTo);
   drawChart(c, true);
   return c;
 }
@@ -337,6 +371,7 @@ function showReadings() {
     const read = age == null ? "" : "Read " + ago(age) + ".";
     const trend = live ? trendOf(c) : null;
     once(c.trend, trend ? trend.words + heading2(trend, r).tone : "", () => (trend ? [trendIcon(trend, r), trend.words] : []));
+    showChanges(c);
     c.target.textContent = "Target " + range2(r.target) + (r.sensor === "ph" ? "" : " " + r.unit);
     let note = read, link = null;
     if (s === "lost") note = "No word from the box. " + (read && "This was read " + ago(age) + ".");
@@ -411,7 +446,7 @@ async function loadReadings() {
     showReadings();
     for (const r of data.readings) arrived(state.cards[r.sensor], r, now);
     showReadings();
-    if (back) { loadTrends(); loadHours(); loadCalibration(); loadHealth(); loadUpdate(); }
+    if (back) { loadTrends(); loadHours(); loadChanges(); loadCalibration(); loadHealth(); loadUpdate(); }
     // One question per reading: ask again just after the box is due to have read, and
     // sooner only if this answer had nothing new in it.
     const newest = Math.max(0, ...data.readings.map((r) => (r.ts ? Date.parse(r.ts) : 0)));
@@ -474,30 +509,90 @@ function arrived(c, r, now) {
   c.seen = true;
 }
 
+// The box's clock as far as the page has heard it: the newest of what the cards hold.
+const boxNow = () => Math.max(0, ...Object.values(state.cards).map((c) => Math.max(c.series ? c.series.to : 0, c.now || 0))) || Date.now();
+
+// Another stretch of the range, for every chart at once as they share the range: never wider than
+// the range nor later than now, and no closer than ZOOM_MIN_MS. Nothing, or all of it, is the range again.
+// The charts are redrawn at once from what the page holds, and the stretch's own readings follow.
+function zoomTo(from, to) {
+  const range = RANGES.find((r) => r.key === state.range), full = spanOf(range), now = boxNow();
+  let zoom = null;
+  if (from != null && to > from) {
+    const width = Math.max(ZOOM_MIN_MS, to - from), start = Math.max(now - full, Math.min(from - (width - (to - from)) / 2, now - width));
+    // Up against now, it keeps up with the readings as they come.
+    if (width < full * 0.98) zoom = { from: start, to: start + width, follow: start + width >= now - state.interval * 2000 };
+  }
+  if (!zoom && !state.zoom) return;
+  state.zoom = zoom;
+  clearTimeout(state.zoomTimer);
+  if (zoom) state.zoomTimer = setTimeout(loadZoom, 250);
+  showZoom();
+  for (const c of Object.values(state.cards)) {
+    if (!zoom) c.detail = null;
+    drawChart(c, !zoom);
+  }
+}
+
+// The stretch's own readings: reading by reading when there are few enough, as the range's are.
+async function loadZoom() {
+  const zoom = state.zoom;
+  if (!zoom) return;
+  const asked = ++state.zooms, iso = (t) => encodeURIComponent(new Date(Math.round(t)).toISOString());
+  const to = zoom.follow ? boxNow() + 1 : zoom.to, from = to - (zoom.to - zoom.from);
+  await Promise.all(Object.values(state.cards).map(async (c) => {
+    try {
+      const data = await series(c.sensor, to - from, "from=" + iso(from) + "&to=" + iso(to), ZOOM_BUCKETS);
+      if (asked !== state.zooms || state.zoom !== zoom) return;
+      c.detail = { ...data, from };
+      drawChart(c, true);
+    } catch (e) { /* the range's own readings stay on the chart */ }
+  }));
+}
+
+// Beside the ranges while zoomed: the stretch shown, and the way back out.
+function showZoom() {
+  const zoom = state.zoom, button = $("zoom-out");
+  button.hidden = !zoom;
+  if (!zoom) return;
+  const range = RANGES.find((r) => r.key === state.range), width = zoom.to - zoom.from, at = width <= 30 * 60e3 ? clockS : clock;
+  const when = (t) => (width > 36 * HOUR || range.dated ? day(t) + ", " : "") + at(t);
+  const words = zoom.follow ? "Last " + span(width / 1000) : when(zoom.from) + " \u2013 " + at(zoom.to);
+  once(button, words, () => [words, icon("out")]);
+  button.setAttribute("aria-label", "Showing " + (zoom.follow ? "the last " + span(width / 1000) : when(zoom.from) + " to " + when(zoom.to)) + ". Show all of " + range.words);
+  button.title = "Show all of " + range.words;
+}
+
 function drawChart(c, fresh) {
   const range = c.range || RANGES.find((r) => r.key === state.range);
-  const data = c.series, m = meta(c.sensor), r = c.r;
+  const m = meta(c.sensor), r = c.r, zoom = state.zoom;
   // While the box is out of reach the chart stops where its last answer left it.
-  const to = Math.max(data ? data.to : 0, c.now || Date.now());
+  const now = Math.max(c.series ? c.series.to : 0, c.now || Date.now());
+  const to = !zoom ? now : zoom.follow ? Math.max(zoom.to, now) : zoom.to, from = zoom ? to - (zoom.to - zoom.from) : to - spanOf(range);
+  // Zoomed, the stretch's own readings once they have come and while they still cover it; the range's until then.
+  const detail = zoom && c.detail && c.detail.from <= from + 1 && (zoom.follow || c.detail.to >= to - 1) ? c.detail : null;
+  const data = detail || c.series, fine = to - from <= 30 * 60e3;
   c.chart.update({
-    name: m.name, unit: c.unit, range, from: to - spanOf(range), to, pending: !data,
-    pts: data ? data.pts.concat(c.live) : [], bucketMs: data ? data.bucketMs : 0, intervals: data ? data.intervals : [],
+    name: m.name, unit: c.unit, range: zoom ? { key: "zoom", words: "this stretch", dated: to - from > 36 * HOUR } : range, from, to, pending: !data,
+    pts: data ? data.pts.concat(c.live.filter((p) => p.t >= data.to)) : [], bucketMs: data ? data.bucketMs : 0, intervals: data ? data.intervals : [],
     interval: state.interval, target: r ? r.target : null, calibrated: r ? r.calibrated : null, minSpan: m.minSpan, floor: 0,
-    live: !!c.isLive, events: c.events || [], current: c.current,
+    // A stretch that ends before now has no newest reading to speak for: its last point is only its last.
+    live: !!c.isLive && (!zoom || zoom.follow), events: c.events || [], current: zoom && !zoom.follow ? null : c.current,
     series: getComputedStyle(c.box).getPropertyValue(c.isLive === false ? "--lp-fg-3" : m.series).trim(),
-    format: (v) => fmt(c.sensor, v), why, day, clock,
+    format: (v) => fmt(c.sensor, v), why, day, clock: zoom && fine ? clockS : clock,
   }, fresh);
 }
 
 // A range the box holds few enough readings for is drawn reading by reading;
 // a longer one comes as buckets, each an average with its lowest and highest.
-async function series(sensor, range) {
+// `when` is the span as the API takes it: `last=24h`, or `from` and `to`.
+async function series(sensor, spanMs, when, buckets) {
   const times = (list) => list.map((change) => ({ from: Date.parse(change.from), interval_s: change.interval_s }));
-  if (spanOf(range) / 1000 / state.interval <= LIMITS.chartPoints) {
-    const raw = await api("/api/history/" + sensor + "?last=" + range.key + "&limit=" + LIMITS.chartPoints * 2);
+  if (spanMs / 1000 / state.interval <= LIMITS.chartPoints) {
+    const raw = await api("/api/history/" + sensor + "?" + when + "&limit=" + LIMITS.chartPoints * 2);
     if (!raw.truncated) return { to: Date.parse(raw.to), bucketMs: 0, intervals: times(raw.intervals), pts: raw.readings.map(rawPoint) };
   }
-  const data = await api("/api/history/" + sensor + "/buckets?last=" + range.key + "&buckets=" + range.buckets);
+  const data = await api("/api/history/" + sensor + "/buckets?" + when + "&buckets=" + buckets);
   const end = Date.parse(data.to), half = data.bucket_s * 500;
   return { to: end, bucketMs: data.bucket_s * 1000, intervals: times(data.intervals), pts: data.buckets.map((b) => {
     // The newest bucket is still filling: a reading stands where it was taken, not mid-bucket.
@@ -532,7 +627,7 @@ async function loadTrends() {
   loadEvents(range, asked);
   await Promise.all(Object.values(state.cards).map(async (c) => {
     try {
-      const data = await series(c.sensor, range);
+      const data = await series(c.sensor, spanOf(range), "last=" + range.key, range.buckets);
       if (asked !== state.trends) return;
       const fresh = !c.range || c.range.key !== range.key;
       c.series = data;
@@ -560,6 +655,19 @@ async function loadHours() {
   showReadings();
 }
 
+// A week in quarters of an hour, good readings only, for the change over each of CHANGES.
+async function loadChanges() {
+  await Promise.all(Object.values(state.cards).map(async (c) => {
+    try {
+      const data = await api("/api/history/" + c.sensor + "/buckets?last=" + CHANGE_LAST + "&buckets=" + CHANGE_BUCKETS);
+      c.long = { to: Date.parse(data.to), width: data.bucket_s * 1000,
+        buckets: data.buckets.filter((b) => b.good_mean != null).map((b) => ({ t: Date.parse(b.start), v: b.good_mean })),
+        calibrated: data.buckets.filter((b) => b.calibration).map((b) => Date.parse(b.start)) };
+    } catch (e) { /* the line stays as it was */ }
+  }));
+  showReadings();
+}
+
 function buildRanges() {
   const group = $("ranges");
   for (const r of RANGES) {
@@ -567,6 +675,7 @@ function buildRanges() {
       "aria-label": "Show " + r.words, onclick: (event) => {
         state.range = r.key;
         for (const b of group.children) b.setAttribute("aria-pressed", String(b === event.currentTarget));
+        zoomTo(null);
         loadTrends();
       } }));
   }
@@ -624,12 +733,13 @@ function showTab() {
 async function go() {
   on("calibration", showReadings);
   on("recalibrated", loadReadings);
-  on("forgotten", () => { loadTrends(); loadHours(); });
+  on("forgotten", () => { loadTrends(); loadHours(); loadChanges(); });
   on("settings", loadReadings);
   on("restored", () => { loadReadings(); loadCalibration(); });
   buildSettings();
   buildRanges();
   $("faster").addEventListener("click", readFaster);
+  $("zoom-out").addEventListener("click", () => zoomTo(null));
   buildApi();
   $("host").textContent = location.host;
   showTab();
@@ -647,7 +757,7 @@ async function go() {
     if (state.online && state.tab === "api") tickApi();
   }, 1000);
   setInterval(() => { if (seen() && state.online && state.tab === "settings") { loadHealth(); loadUpdate(); } }, 10000);
-  setInterval(() => { if (seen() && state.online) { loadTrends(); loadHealth(); loadUpdate(); } }, 300000);
+  setInterval(() => { if (seen() && state.online) { loadTrends(); loadChanges(); loadHealth(); loadUpdate(); if (state.zoom) loadZoom(); } }, 300000);
   // An update or a check in progress is followed closely, through the restart in the middle of it.
   setInterval(() => { if (seen() && watching()) loadUpdate(); }, 1000);
   document.addEventListener("visibilitychange", () => { if (seen()) { loadReadings(); if (state.online) loadTrends(); } });
