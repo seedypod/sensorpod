@@ -77,6 +77,8 @@ const SHAPES = {
   up: ["M16 7h6v6", "m22 7-8.5 8.5-5-5L2 17"],
   down: ["M16 17h6v-6", "m22 17-8.5-8.5-5 5L2 7"],
   cross: ["M18 6 6 18", "m6 6 12 12"],
+  // Back out to the whole range.
+  out: ["M15 3h6v6", "m21 3-7 7", "M9 21H3v-6", "m3 21 7-7"],
   // Something worth knowing, not a fault.
   info: [[12, 12, 10], "M12 16v-4", "M12 8h.01"],
   // The measurements: a drop for pH, a bolt for conductivity, a thermometer for temperature.
@@ -148,12 +150,16 @@ export function bytes(n) {
 }
 export const day = (t) => new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 export const clock = (t) => new Date(t).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+// To the second, for a stretch short enough that readings share a minute.
+export const clockS = (t) => new Date(t).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 export const date = (t) => new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 export const moment = (t) => date(t) + ", " + clock(t);
 
 export const TABS = ["readings", "calibration", "settings", "api"];
 export const state = { tab: "readings", range: "24h", cards: {}, readings: null, fetchedAt: 0, interval: 60, unitOf: {}, online: null,
-  asking: false, askedAt: 0, nextAsk: 0, misses: 0, answeredAt: null, trends: 0, health: null, calibration: null, webgl: false };
+  asking: false, askedAt: 0, nextAsk: 0, misses: 0, answeredAt: null, trends: 0, health: null, calibration: null, webgl: false,
+  // The stretch of the range the charts are zoomed to, { from, to (ms), follow }, or null for all of it.
+  zoom: null, zooms: 0 };
 
 export const rowline = (label, value, hint, soft) => el("div", { class: "rowline" },
   el("div", { class: "rowtext" }, label, hint ? el("p", { class: "hint", text: hint }) : null),

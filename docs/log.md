@@ -1,5 +1,9 @@
 # Docs update log
 
+## 2027-01-01
+
+- **Update**: [Using the page](using-the-page.md): the picked reading's value beside its point; zooming a chart by dragging, pinching, Ctrl and the wheel or plus and minus, with the stretch's own readings asked for; the Change line under the trend, over 1 hour, 6 hours, 24 hours and 7 days; and that the box stores every reading and only the drawing averages them.
+
 ## 2026-12-19
 
 - **Update**: [Connecting to seedypod](seedypod.md) and [Configuration](configuration.md) link to seedypod's own guide to external sources and to core ADRs 0033 and 0034, for the tower's side of readings, events and pump hints.

@@ -2,7 +2,7 @@
 // in pixels, and two renderers draw that list: three.js where WebGL works
 // (chart-gl.js), SVG where it doesn't (chart-svg.js). Neither renderer decides
 // where anything goes, so the two can't drift apart. All text is HTML laid over
-// the plot either way, so it stays sharp, selectable and themed by the stylesheet.
+// the plot either way, so it stays sharp and themed by the stylesheet.
 
 import { SvgPlot } from "./chart-svg.js";
 
@@ -41,6 +41,11 @@ const GAP_WORDS_PX = 56;
 // Intervals narrower than this many pixels are drawn this wide, and ones that
 // then touch are drawn as one.
 const EVENT_MIN_PX = 1.5;
+// A press that moves this far across the plot is a stretch to zoom to, not a pick;
+// two fingers closer together than this aren't a pinch yet.
+const DRAG_MIN_PX = 6, PINCH_MIN_PX = 12;
+// The picked reading's label stands this far from its point.
+const TIP_ROOM = 46;
 
 function step(raw) {
   const pow = Math.pow(10, Math.floor(Math.log10(raw)));
@@ -214,10 +219,13 @@ const still = window.matchMedia("(prefers-reduced-motion: reduce)");
 // `host` is an empty positioned box. `model` is as `layout` takes it, plus
 // name, unit, range { key, words, dated }, format(value), day(t), clock(t), pending.
 // `onReadout(text, plot)` gets the line for under the chart: empty, or the picked point.
+// `onZoom(from, to)` is asked for another stretch of time (ms), or with nothing for the
+// whole range again. The chart only asks: whoever gives it its model decides what it gets.
 export class Chart {
-  constructor(host, onReadout) {
+  constructor(host, onReadout, onZoom) {
     this.host = host;
     this.onReadout = onReadout;
+    this.onZoom = onZoom || (() => {});
     this.model = null;
     this.plot = null;
     this.scale = null;
@@ -225,17 +233,35 @@ export class Chart {
     this.labels = document.createElement("div");
     this.ring = document.createElement("span");
     this.ring.className = "ping";
+    // The picked reading's value, beside its point, and the stretch being dragged out.
+    this.tip = document.createElement("span");
+    this.tip.className = "tip";
+    this.tip.hidden = true;
+    this.brush = document.createElement("span");
+    this.brush.className = "brush";
+    this.brush.hidden = true;
+    this.touches = new Map();
+    this.pinch = null;
+    this.drag = null;
     this.engine = null;
     this.mount();
-    host.append(this.labels, this.ring);
+    host.append(this.labels, this.ring, this.brush, this.tip);
     host.setAttribute("role", "img");
     host.setAttribute("tabindex", "0");
     host.addEventListener("keydown", (event) => this.step(event));
-    const point = (event) => this.point(event);
-    host.addEventListener("pointermove", point);
-    host.addEventListener("pointerdown", point);
+    host.addEventListener("pointermove", (event) => this.moved(event));
+    host.addEventListener("pointerdown", (event) => this.pressed(event));
+    host.addEventListener("pointerup", (event) => this.lifted(event, true));
+    host.addEventListener("pointercancel", (event) => this.lifted(event, false));
     // A finger leaves as soon as it lifts; what it picked stays until the next tap.
-    host.addEventListener("pointerleave", (event) => { if (event.pointerType === "mouse") this.pick(-1); });
+    host.addEventListener("pointerleave", (event) => { if (event.pointerType === "mouse" && !this.drag) this.pick(-1); });
+    host.addEventListener("dblclick", () => this.onZoom(null));
+    // A pinch on a trackpad arrives as a wheel with Ctrl held. A plain scroll is the page's.
+    host.addEventListener("wheel", (event) => {
+      if (!this.plot || !(event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      this.zoomBy(Math.exp(Math.max(-50, Math.min(50, event.deltaY)) * 0.01), this.px(event.clientX));
+    }, { passive: false });
     this.watch = new ResizeObserver(() => this.draw());
     this.watch.observe(host);
   }
@@ -342,16 +368,27 @@ export class Chart {
     if (model.calibrated === false) words += "The probe isn't calibrated. ";
     const events = new Set((model.events || []).map((e) => e.kind));
     if (events.size) words += "Under the axis, marked where " + [...events].map((k) => (k === "light" ? "the light was on" : k === "pump" ? "the pump ran" : k)).join(" and ") + ". ";
-    if (plot.pts.length) words += "The left and right arrow keys step through it.";
+    if (plot.pts.length) words += "The left and right arrow keys step through it, plus and minus zoom in and out, and 0 shows the whole range.";
     this.host.setAttribute("aria-label", words.trim());
     this.say();
   }
 
   say() {
     const { model, plot } = this, p = plot.pts[this.picked];
+    this.tip.hidden = !p;
     if (!p) return this.onReadout("", plot);
     const f = model.format;
     const spread = p.n > 1 && p.hi > p.lo ? " (" + f(p.lo) + " to " + f(p.hi) + ")" : "";
+    // The value beside its point: on whichever side of it has the room.
+    const value = document.createElement("b"), when = document.createElement("span");
+    value.textContent = f(p.v) + " " + model.unit;
+    when.textContent = (model.range.dated ? model.day(p.t) + ", " : "") + model.clock(p.t);
+    this.tip.replaceChildren(value, ...(spread ? [Object.assign(document.createElement("span"), { textContent: spread.trim() })] : []), when);
+    this.tip.style.setProperty("--x", p.x + "px");
+    this.tip.style.setProperty("--y", p.y + "px");
+    this.tip.classList.toggle("left", p.x > (plot.x0 + plot.x1) / 2);
+    this.tip.classList.toggle("under", p.y < plot.y0 + TIP_ROOM);
+    this.tip.classList.toggle("doubted", !!p.doubt);
     const doubt = !p.doubts ? "" : p.n > 1 ? ", " + (p.doubts === p.of ? "all" : p.doubts + " of " + p.of) + " doubted" : ", doubted: " + model.why(p.flag);
     this.onReadout(model.day(p.t) + ", " + model.clock(p.t) + ": " + f(p.v) + " " + model.unit + spread + doubt, plot);
   }
@@ -363,20 +400,101 @@ export class Chart {
     this.say();
   }
 
+  // Where across the plot a pointer is, in the layout's pixels and never outside it.
+  px(clientX) {
+    const plot = this.plot, box = this.host.getBoundingClientRect();
+    return Math.max(plot.x0, Math.min(plot.x1, ((clientX - box.left) / box.width) * plot.W));
+  }
+
+  // A mouse pressed and moved across the plot drags out a stretch to zoom to; two fingers
+  // pinch one. Anything less picks the nearest reading, as before.
+  pressed(event) {
+    if (!this.plot) return;
+    if (event.pointerType === "touch") {
+      this.touches.set(event.pointerId, event.clientX);
+      if (this.touches.size === 2) {
+        const [a, b] = [...this.touches.values()].map((x) => this.px(x));
+        this.pinch = Math.abs(b - a) >= PINCH_MIN_PX ? { a: this.plot.t(a), b: this.plot.t(b) } : null;
+        return this.pick(-1);
+      }
+    } else if (event.button === 0) {
+      this.drag = { id: event.pointerId, from: this.px(event.clientX), to: null };
+      try { this.host.setPointerCapture(event.pointerId); } catch (e) { /* the drag ends at the edge instead */ }
+    }
+    this.point(event);
+  }
+
+  moved(event) {
+    const plot = this.plot;
+    if (!plot) return;
+    if (this.touches.has(event.pointerId)) {
+      this.touches.set(event.pointerId, event.clientX);
+      if (this.touches.size === 2) {
+        // The two moments under the fingers when they came down stay under them.
+        const [a, b] = [...this.touches.values()].map((x) => this.px(x));
+        if (this.pinch && Math.abs(b - a) >= PINCH_MIN_PX) {
+          const span = (this.pinch.b - this.pinch.a) / ((b - a) / (plot.x1 - plot.x0));
+          const from = this.pinch.a - ((a - plot.x0) / (plot.x1 - plot.x0)) * span;
+          this.onZoom(from, from + span);
+        }
+        return;
+      }
+    }
+    const drag = this.drag;
+    if (drag && drag.id === event.pointerId) {
+      drag.to = this.px(event.clientX);
+      const wide = Math.abs(drag.to - drag.from) >= DRAG_MIN_PX;
+      this.brush.hidden = !wide;
+      if (wide) {
+        const place = { "--x": Math.min(drag.from, drag.to), "--w": Math.abs(drag.to - drag.from), "--y": plot.y0, "--h": plot.y1 - plot.y0 };
+        for (const [k, v] of Object.entries(place)) this.brush.style.setProperty(k, v + "px");
+        return this.pick(-1);
+      }
+    }
+    this.point(event);
+  }
+
+  lifted(event, done) {
+    this.touches.delete(event.pointerId);
+    if (this.touches.size < 2) this.pinch = null;
+    const drag = this.drag;
+    if (!drag || drag.id !== event.pointerId) return;
+    this.drag = null;
+    this.brush.hidden = true;
+    if (done && this.plot && drag.to != null && Math.abs(drag.to - drag.from) >= DRAG_MIN_PX) {
+      this.onZoom(this.plot.t(Math.min(drag.from, drag.to)), this.plot.t(Math.max(drag.from, drag.to)));
+    }
+  }
+
+  // `factor` times the stretch of time shown, keeping the moment at `px` where it is.
+  zoomBy(factor, px) {
+    const { model, plot } = this, at = plot.t(px), share = (at - model.from) / (model.to - model.from);
+    const span = (model.to - model.from) * factor;
+    this.onZoom(at - share * span, at + (1 - share) * span);
+  }
+
   point(event) {
     const plot = this.plot;
     if (!plot || !plot.pts.length) return;
-    const box = this.host.getBoundingClientRect();
-    const px = ((event.clientX - box.left) / box.width) * plot.W;
+    const px = this.px(event.clientX);
     let best = 0;
     plot.pts.forEach((p, i) => { if (Math.abs(p.x - px) < Math.abs(plot.pts[best].x - px)) best = i; });
     this.pick(best);
   }
 
   // From the keyboard: arrows step a reading at a time from the newest, Home and End jump, Escape lets go.
+  // Plus and minus zoom about the picked reading, or the middle without one; 0 is the whole range again.
   step(event) {
     const plot = this.plot;
-    if (!plot || !plot.pts.length) return;
+    if (!plot) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const zoom = { "+": 0.5, "=": 0.5, "-": 2, "_": 2 }[event.key];
+    if (zoom || event.key === "0") {
+      const p = plot.pts[this.picked];
+      if (zoom) this.zoomBy(zoom, p ? p.x : (plot.x0 + plot.x1) / 2); else this.onZoom(null);
+      return event.preventDefault();
+    }
+    if (!plot.pts.length) return;
     const last = plot.pts.length - 1, picked = this.picked;
     const to = { ArrowLeft: picked < 0 ? last : Math.max(0, picked - 1), ArrowRight: picked < 0 ? last : Math.min(last, picked + 1), Home: 0, End: last }[event.key];
     if (to != null) { this.pick(to); event.preventDefault(); }
